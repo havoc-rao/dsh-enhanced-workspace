@@ -26,6 +26,23 @@ export function normalizeProbePath(p: string): string {
   return collapsed === '' ? '/' : collapsed
 }
 
+/** Only registered workspace accounts own background git probes. Historical
+ * sessions survive workspace removal and must not keep remote paths alive. */
+export function collectRegisteredGitPaths(
+  workspaces: readonly { readonly path: string; readonly sessionIds: readonly string[] }[],
+  sessions: Readonly<Record<string, { readonly cwd?: string }>>,
+): string[] {
+  const paths = new Set<string>()
+  for (const workspace of workspaces) {
+    if (workspace.path !== '') paths.add(workspace.path)
+    for (const id of workspace.sessionIds) {
+      const cwd = sessions[id]?.cwd
+      if (cwd !== undefined && cwd !== '') paths.add(cwd)
+    }
+  }
+  return [...paths]
+}
+
 /** The tree covering one cwd, per the probe bindings; undefined = no git. */
 export function treeOfCwd(index: GitProbeResultJSON, cwd: string | undefined): GitTreeInfoJSON | undefined {
   if (cwd === undefined || cwd === '') return undefined

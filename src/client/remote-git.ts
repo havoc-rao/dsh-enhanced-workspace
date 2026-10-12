@@ -19,10 +19,12 @@
  * row pill (`⎇ branch`, no counts) and the hover card's remote section.
  *
  * Failure posture (task contract): every failure — transport, credential /
- * registry (HTTP 500/501), non-mirror (`marker: null`), `isRepo: false`,
- * malformed body — degrades to "no marker" silently. Markers are
+ * registry (HTTP 500/501), malformed body — degrades to unknown identity.
+ * Non-repo markers retain remote identity; null requires resolve-mirror
+ * confirmation before being classified as local. Markers are
  * decoration: they never block or error the workspace browser. Fetch
- * results are memoized per normalized path with a TTL (`?refresh=1`
+ * successes use a 5s TTL; unavailable results pause for 30s–5min and retry
+ * on a timer or connection reset. Manual refresh bypasses a pause (`?refresh=1`
  * bypasses both the client memo and the endpoint cache).
  * @module dsh-enhanced-workspace/client/remote-git
  */
@@ -36,6 +38,9 @@ import {
   type RemoteGitMachineJSON,
 } from '../shared/git.ts'
 import { normalizeProbePath } from './git-model.ts'
+
+/** null = confirmed local; missing key = pending/unavailable, never local. */
+export type WorkspaceMachineMarkers = ReadonlyMap<string, RemoteGitMarker | null>
 
 /* ------------------------------------------------------------------ *
  * Pure marker → tree / presentation layer (unit-testable, no I/O)
@@ -97,7 +102,7 @@ export function remoteTreeInfo(marker: RemoteGitMarker): GitTreeInfoJSON | undef
  */
 export function overlayRemoteMarkers(
   probe: GitProbeResultJSON | null,
-  markers: ReadonlyMap<string, RemoteGitMarker>,
+  markers: WorkspaceMachineMarkers,
   paths: readonly string[],
 ): GitProbeResultJSON | null {
   if (probe === null || markers.size === 0) return probe
@@ -111,7 +116,7 @@ export function overlayRemoteMarkers(
     const marker = mirrorRoots.find(key => path === key || path.startsWith(`${key}/`))
     if (marker === undefined) continue
     const info = markers.get(marker)
-    if (info === undefined) continue
+    if (info === undefined || info === null) continue
     const tree = remoteTreeInfo(info)
     if (tree === undefined) continue
     trees ??= { ...probe.trees }
@@ -145,6 +150,8 @@ export function remoteBranchLabel(marker: RemoteGitMarker): string {
  *  the default 22). */
 export function remoteMachineLabel(machine: RemoteGitMachineJSON | null): string {
   if (machine === null) return ''
+  if (machine.connectionLabel) return machine.connectionLabel
+  if (!machine.host) return ''
   const at = `${machine.username}@${machine.host}`
   return Number(machine.port) === 22 || Number(machine.port) === 0 ? at : `${at}:${machine.port}`
 }
@@ -155,12 +162,17 @@ export function remoteMachineLabel(machine: RemoteGitMachineJSON | null): string
 
 /** The browser-side face of the remote git markers. */
 export interface RemoteGitSource {
-  /** Fetch repo markers for the given local paths (memoized; a path whose
-   *  marker is null — not a mirror — is memoized as absent too). Resolves
-   *  a map of normalized path → repo marker; never rejects. */
-  fetchMarkers(paths: readonly string[]): Promise<ReadonlyMap<string, RemoteGitMarker>>
+  /** Fetch identity/git markers (memoized): null = confirmed local,
+   *  non-repo markers retain remote identity, absent = unavailable.
+   *  Resolves normalized path keys; never rejects. */
+  fetchMarkers(paths: readonly string[], signal?: AbortSignal): Promise<WorkspaceMachineMarkers>
   /** Same, bypassing the memo AND the endpoint cache (`?refresh=1`). */
-  refresh(paths: readonly string[]): Promise<ReadonlyMap<string, RemoteGitMarker>>
+  refresh(paths: readonly string[], signal?: AbortSignal): Promise<WorkspaceMachineMarkers>
+  /** Earliest paused-path retry, used by the browser's bounded recovery timer. */
+  getRetryDelay?(paths: readonly string[]): number | undefined
+  /** Clear pauses on a real host connection generation reset, not window focus. */
+  resetUnavailable?(): void
+  subscribeRecovery?(listener: () => void): () => void
 }
 
 /** Cache TTL of one fetched marker (mirrors dsh-remote's own client). */
@@ -169,9 +181,16 @@ export const REMOTE_GIT_MARKER_TTL_MS = 5000
 /** Cache entry cap (oldest evicted). */
 export const REMOTE_GIT_MARKER_MAX = 128
 
+export const REMOTE_GIT_RETRY_MIN_MS = 30_000
+export const REMOTE_GIT_RETRY_MAX_MS = 300_000
+
 interface MarkerCacheEntry {
   at: number
-  promise: Promise<RemoteGitMarker | null>
+  pending: boolean
+  retryAt: number
+  failures: number
+  value: RemoteGitMarker | null | undefined
+  promise: Promise<RemoteGitMarker | null | undefined>
 }
 
 export interface RemoteGitSourceOptions {
@@ -186,72 +205,171 @@ export interface RemoteGitSourceOptions {
  * @param fetcher - injected `fetch` (tests stub it; defaults to the global).
  */
 export function createRemoteGitSource(
-  fetcher: (input: string, init?: { method?: string; headers?: Record<string, string> }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> = (input, init) => fetch(input, init),
+  fetcher: (input: string, init?: { method?: string; headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }> = (input, init) => fetch(input, init),
   options: RemoteGitSourceOptions = {},
 ): RemoteGitSource {
   const ttlMs = options.ttlMs ?? REMOTE_GIT_MARKER_TTL_MS
   const cache = new Map<string, MarkerCacheEntry>()
+  const recoveryListeners = new Set<() => void>()
   // Desktop's private carrier exposes Connection routes under /api;
   // legacy Web hosts retain the direct dsh-remote route.
   const endpoint = typeof window !== 'undefined' && window.location.protocol === 'dsh-app:'
     ? `/api${REMOTE_GIT_WORKSPACE_PATH}`
     : REMOTE_GIT_WORKSPACE_PATH
 
-  const fetchOne = (path: string, refresh: boolean): Promise<RemoteGitMarker | null> => {
+  const fetchOne = (path: string, refresh: boolean): Promise<RemoteGitMarker | null | undefined> => {
     const key = normalizeProbePath(path)
-    if (key === '') return Promise.resolve(null)
+    if (key === '') return Promise.resolve(undefined)
     const hit = cache.get(key)
-    if (!refresh && hit !== undefined && Date.now() - hit.at < ttlMs) return hit.promise
+    if (hit?.pending) return hit.promise
+    if (!refresh && hit !== undefined && (Date.now() < hit.retryAt || Date.now() - hit.at < ttlMs)) return hit.promise
+    const transport = new AbortController()
+    let deadline!: ReturnType<typeof setTimeout>
+    const timeout = new Promise<undefined>(resolve => {
+      deadline = setTimeout(() => {
+        unavailable = true
+        transport.abort()
+        warnOnce('git-workspace marker request timed out')
+        resolve(undefined)
+      }, 15_000)
+    })
+    let unavailable = false
+    let retryHint = 0
+    const entry: MarkerCacheEntry = {
+      at: 0, pending: true, retryAt: 0, failures: hit?.failures ?? 0,
+      value: hit?.value, promise: Promise.resolve(undefined),
+    }
+    const warnOnce = (message: string): void => {
+      if (entry.failures === 0) console.warn(`dsh-enhanced-workspace: ${message}`)
+    }
     const params = new URLSearchParams()
     params.set('local', key)
     if (refresh) params.set('refresh', '1')
-    const promise = fetcher(`${endpoint}?${params.toString()}`, { method: 'GET' })
+    const resolveIdentity = async (): Promise<RemoteGitMarker | null | undefined> => {
+      const resolveEndpoint = endpoint.replace('/git-workspace', '/resolve-mirror')
+      const response = await fetcher(`${resolveEndpoint}?local=${encodeURIComponent(key)}`, { method: 'GET', signal: transport.signal })
+      if (!response.ok) return undefined
+      const value: unknown = await response.json()
+      if (value === null || typeof value !== 'object') return undefined
+      const identity = value as Record<string, unknown>
+      if (identity.mode === 'local' && identity.remotePath === '' && identity.mirrorDir === null) return null
+      if (identity.mode !== 'remote' || typeof identity.remotePath !== 'string' || !identity.remotePath
+        || typeof identity.mirrorDir !== 'string') return undefined
+      const target = typeof identity.connectorTargetIdentity === 'string' ? identity.connectorTargetIdentity : ''
+      const host = typeof identity.host === 'string' ? identity.host : ''
+      const machineId = typeof identity.machineId === 'string' ? identity.machineId : ''
+      return {
+        isRepo: false, identityOnly: true, root: '', remotePath: identity.remotePath,
+        mirrorDir: identity.mirrorDir, at: Date.now(),
+        machine: {
+          id: machineId, name: target ? 'SSH carrier' : machineId, host,
+          port: typeof identity.port === 'number' ? identity.port : 0,
+          username: typeof identity.username === 'string' ? identity.username : '',
+          ...(target ? { connectionLabel: target } : {}),
+        },
+      }
+    }
+    const lookup = fetcher(`${endpoint}?${params.toString()}`, { method: 'GET', signal: transport.signal })
       .then(async (response) => {
         if (!response.ok) {
           // 500/501: credential-less / offline machine, machine not saved,
           // registry trouble — silent degrade to "no marker".
-          console.warn(`dsh-enhanced-workspace: git-workspace marker unavailable (HTTP ${response.status}) for ${key}`)
-          return null
+          unavailable = true
+          warnOnce(`git-workspace marker unavailable (HTTP ${response.status})`)
+          return undefined
         }
         let body: unknown
         try { body = await response.json() } catch {
-          console.warn(`dsh-enhanced-workspace: git-workspace marker body is not JSON for ${key}`)
-          return null
+          unavailable = true
+          warnOnce('git-workspace marker body is not JSON')
+          return undefined
         }
         if (!isRemoteGitWorkspaceResponse(body)) {
-          console.warn(`dsh-enhanced-workspace: git-workspace marker shape mismatch for ${key}`)
-          return null
+          unavailable = true
+          warnOnce('git-workspace marker shape mismatch')
+          return undefined
         }
-        const marker = body.marker
-        // marker null = not a mirror; isRepo:false = remote non-repo —
-        // both are "no git state" (absent from the returned map).
-        return marker !== null && marker.isRepo === true ? marker : null
+        if (body.probe !== undefined) {
+          unavailable = true
+          retryHint = body.probe.retryAfterMs
+        }
+        if (body.marker !== null) return body.marker
+        // git-workspace also returns null for orphaned mirrors. Only the
+        // metadata-only resolver can confirm that this is genuinely local;
+        // never label a deleted remote owner as the DSH host.
+        return undefined
       })
-      .catch((error: unknown) => {
-        console.warn(`dsh-enhanced-workspace: git-workspace marker fetch failed for ${key}`, error)
-        return null
+      .catch(() => {
+        unavailable = true
+        warnOnce('git-workspace marker transport unavailable')
+        return undefined
       })
-    if (cache.size >= REMOTE_GIT_MARKER_MAX) {
-      const oldest = cache.keys().next().value
+      .then(async marker => {
+        if (transport.signal.aborted) return undefined
+        if (marker !== undefined && marker.machine?.host) return marker
+        try {
+          const identity = await resolveIdentity()
+          if (identity != null && marker !== undefined) return { ...marker, machine: identity.machine }
+          return identity !== undefined ? identity : marker
+        } catch { return marker }
+      })
+    const promise = Promise.race([lookup, timeout]).then(marker => {
+        clearTimeout(deadline)
+        // Unknown identity/null from a remote probe is not proof of non-repo.
+        if (marker === undefined || marker?.identityOnly) unavailable = true
+        entry.pending = false
+        entry.at = Date.now() // success TTL starts at completion, never request start
+        entry.failures = unavailable ? Math.min(entry.failures + 1, 5) : 0
+        const delay = Math.min(REMOTE_GIT_RETRY_MAX_MS, Math.max(
+          REMOTE_GIT_RETRY_MIN_MS * 2 ** (entry.failures - 1), retryHint,
+        ))
+        entry.retryAt = unavailable ? entry.at + delay : 0
+        entry.value = marker === undefined && hit?.value !== null ? hit?.value : marker
+        return entry.value
+      })
+    if (!cache.has(key) && cache.size >= REMOTE_GIT_MARKER_MAX) {
+      const oldest = [...cache].find(([, item]) => !item.pending)?.[0]
       if (oldest !== undefined) cache.delete(oldest)
     }
-    cache.set(key, { at: Date.now(), promise })
+    entry.promise = promise
+    cache.set(key, entry)
     return promise
   }
 
-  const collect = async (paths: readonly string[], refresh: boolean): Promise<ReadonlyMap<string, RemoteGitMarker>> => {
-    const out = new Map<string, RemoteGitMarker>()
+  const collect = async (paths: readonly string[], refresh: boolean, signal?: AbortSignal): Promise<WorkspaceMachineMarkers> => {
+    const out = new Map<string, RemoteGitMarker | null>()
+    const seen = new Set<string>()
     for (const raw of paths) {
+      // In-flight memo entries may be shared with the next batch. Do not
+      // abort their transport, but never start another path for a stale batch.
+      if (signal?.aborted) break;
       const key = normalizeProbePath(raw)
-      if (key === '' || out.has(key)) continue
+      if (key === '' || seen.has(key)) continue
+      seen.add(key)
       const marker = await fetchOne(raw, refresh)
-      if (marker !== null) out.set(key, marker)
+      if (signal?.aborted) break
+      if (marker !== undefined) out.set(key, marker)
     }
     return out
   }
 
   return {
-    fetchMarkers: paths => collect(paths, false),
-    refresh: paths => collect(paths, true),
+    fetchMarkers: (paths, signal) => collect(paths, false, signal),
+    refresh: (paths, signal) => collect(paths, true, signal),
+    getRetryDelay: paths => {
+      const retries = paths.map(path => cache.get(normalizeProbePath(path)))
+        .filter((entry): entry is MarkerCacheEntry => entry !== undefined && !entry.pending && entry.retryAt > 0)
+      return retries.length === 0 ? undefined : Math.max(0, Math.min(...retries.map(entry => entry.retryAt)) - Date.now())
+    },
+    resetUnavailable: () => {
+      for (const entry of cache.values()) {
+        if (!entry.pending && entry.retryAt > 0) { entry.retryAt = 0; entry.at = -Infinity }
+      }
+      for (const listener of recoveryListeners) listener()
+    },
+    subscribeRecovery: listener => {
+      recoveryListeners.add(listener)
+      return () => { recoveryListeners.delete(listener) }
+    },
   }
 }

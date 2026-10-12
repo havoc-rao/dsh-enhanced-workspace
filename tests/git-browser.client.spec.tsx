@@ -216,9 +216,52 @@ afterEach(() => {
   act(() => { root?.unmount() })
   container.remove()
   vi.restoreAllMocks()
+  vi.useRealTimers()
 })
 
 describe('git-worktree browser layer', () => {
+  it('schedules paused-source recovery, reacts to host reset, and disposes on unmount', async () => {
+    vi.useFakeTimers()
+    await renderBrowser()
+    const fetchMarkers = vi.fn(async () => new Map([[REMOTE_PATH, REMOTE_MARKER]]))
+    let recover!: () => void
+    const dispose = vi.fn()
+    latestProps = { ...latestProps, remoteGit: {
+      fetchMarkers, refresh: vi.fn(async () => new Map()),
+      getRetryDelay: vi.fn().mockReturnValueOnce(30_000).mockReturnValue(undefined),
+      subscribeRecovery: listener => { recover = listener; return dispose },
+    } }
+    await rerender()
+    expect(fetchMarkers).toHaveBeenCalledTimes(1)
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    expect(fetchMarkers).toHaveBeenCalledTimes(2)
+    await act(async () => { recover() })
+    expect(fetchMarkers).toHaveBeenCalledTimes(3)
+    act(() => { root.unmount() })
+    expect(dispose).toHaveBeenCalledOnce()
+    await act(async () => { vi.advanceTimersByTime(300_000) })
+    expect(fetchMarkers).toHaveBeenCalledTimes(3)
+  })
+
+  it('removing a workspace excludes its retained session from subsequent probes and cancels the old batch', async () => {
+    await renderBrowser()
+    const fetchMarkers = vi.mocked(latestProps.remoteGit.fetchMarkers)
+    const previousSignal = fetchMarkers.mock.calls.at(-1)?.[1]
+    expect(fetchMarkers.mock.calls.at(-1)?.[0]).toContain(REMOTE_PATH)
+    latestProps = {
+      ...latestProps,
+      useWorkspaces: selector => selector({
+        ...WORKSPACES_STATE,
+        items: WORKSPACES.filter(w => w.workspaceId !== W('w-rm')),
+      } as never),
+    }
+    await rerender()
+    expect(previousSignal?.aborted).toBe(true)
+    expect(SESSIONS_BY_ID.r1?.cwd).toBe(REMOTE_PATH)
+    expect(fetchMarkers.mock.calls.at(-1)?.[0]).not.toContain(REMOTE_PATH)
+    expect(vi.mocked(latestProps.probeGit).mock.calls.at(-1)?.[0]).not.toContain(REMOTE_PATH)
+  })
+
   it('renders only the cross-tree count on rows (no branch tag — hover card only)', async () => {
     await renderBrowser()
     // user feedback: workspace rows carry no branch tag; homogeneous
@@ -384,6 +427,41 @@ describe('git-worktree browser layer', () => {
     expect(card).toContain('/srv/acme')
     // the remote section REPLACES the no-git notice
     expect(card).not.toContain('未检测到 git 仓库')
+    await act(async () => { hoverRoot.unmount() })
+    holder.remove()
+  })
+
+  it('shows machine identity independently of git and never calls unknown local', async () => {
+    const holder = document.createElement('div')
+    document.body.appendChild(holder)
+    const hoverRoot = createRoot(holder)
+    const render = async (remote: RemoteGitMarker | null | undefined) => {
+      await act(async () => {
+        hoverRoot.render(<WorkspaceHoverContent label="plain" cwd={REMOTE_PATH} createdAt={NOW} t={t}
+          git={null} {...(remote === undefined ? {} : { remote })} />)
+      })
+    }
+    await render({ ...REMOTE_MARKER, isRepo: false, machine: { ...REMOTE_MARKER.machine!, name: 'build-server', port: 2222 } })
+    expect(holder.textContent).toContain('远端 · build-server')
+    expect(holder.textContent).toContain('root@1.2.3.4:2222')
+    expect(holder.textContent).toContain('/srv/acme')
+    expect(holder.textContent).toContain('未检测到 git 仓库')
+    expect(holder.textContent).not.toContain('分支')
+    expect(holder.textContent).not.toContain('同步')
+    await render({ ...REMOTE_MARKER, isRepo: false, identityOnly: true, machine: {
+      id: 'tunnel', name: 'SSH carrier', host: '', port: 0, username: 'dev',
+      connectionLabel: 'devtunnel:cluster/tunnel:22',
+    } })
+    expect(holder.textContent).toContain('devtunnel:cluster/tunnel:22')
+    expect(holder.textContent).not.toContain('未知／暂不可用')
+    expect(holder.textContent).not.toContain('未检测到 git 仓库')
+    expect(holder.textContent).not.toContain('分支')
+    await render(null)
+    expect(holder.textContent).toContain('本机（DSH 宿主）')
+    expect(holder.textContent).not.toContain('远端路径')
+    await render(undefined)
+    expect(holder.textContent).toContain('未知／暂不可用')
+    expect(holder.textContent).not.toContain('本机')
     await act(async () => { hoverRoot.unmount() })
     holder.remove()
   })

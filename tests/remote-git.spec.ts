@@ -107,6 +107,13 @@ describe('wire validators (shared/git.ts)', () => {
   it('validates the response body wrapper', () => {
     expect(isRemoteGitWorkspaceResponse({ ok: true, marker: repoMarker() })).toBe(true)
     expect(isRemoteGitWorkspaceResponse({ ok: true, marker: null })).toBe(true)
+    const probe = { state: 'unavailable', reason: 'tunnel_unavailable', retryAfterMs: 30_000 }
+    expect(isRemoteGitWorkspaceResponse({ ok: true, marker: null, probe })).toBe(true)
+    for (const invalid of [
+      { ...probe, retryAfterMs: 0 }, { ...probe, retryAfterMs: Infinity },
+      { ...probe, reason: 'secret error details / path' }, { ...probe, state: 'other' },
+    ]) expect(isRemoteGitWorkspaceResponse({ ok: true, marker: null, probe: invalid })).toBe(false)
+    expect(isRemoteGitWorkspaceResponse({ ok: true, marker: repoMarker(), probe })).toBe(false)
     expect(isRemoteGitWorkspaceResponse({ ok: true })).toBe(false)
     expect(isRemoteGitWorkspaceResponse({ ok: false, error: 'boom', credential: true })).toBe(false)
     expect(isRemoteGitWorkspaceResponse({ ok: true, marker: { nope: 1 } })).toBe(false)

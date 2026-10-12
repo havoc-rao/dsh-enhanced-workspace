@@ -211,6 +211,9 @@ export function apply(ctx: ClientContext): void {
   // endpoint directly (same origin); the source owns the per-path memo/TTL
   // and the silent-degrade posture.
   const remoteGit = createRemoteGitSource()
+  // Public Connection event: a new host generation may restore the route.
+  // This does not reconnect/start any SSH carrier or Dev Tunnel.
+  ctx.on('connection/reset', () => { remoteGit.resetUnavailable?.() })
 
   // Optional fileTreeUi v2 service seat: one per apply() (per fiber
   // lifecycle), so the warn-once state survives repeated snapshot reads

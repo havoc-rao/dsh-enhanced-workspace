@@ -87,6 +87,8 @@ export interface RemoteGitMachineJSON {
   host: string
   port: number
   username: string
+  /** Stable carrier target, not a transient localhost forwarding address. */
+  connectionLabel?: string
 }
 
 /** The workspace git marker of a remote-mirror workspace, as served by
@@ -99,6 +101,8 @@ export interface RemoteGitMachineJSON {
 export interface RemoteGitMarker {
   /** Whether the remote dir is a git repository (false is NOT an error). */
   isRepo: boolean
+  /** Identity resolved without a successful git probe. */
+  identityOnly?: boolean
   /** HEAD ref basename on the remote (e.g. `dev`); absent when detached. */
   branch?: string
   /** Short detached HEAD sha; absent when on a branch. */
@@ -132,6 +136,8 @@ export interface RemoteGitMarker {
 export interface RemoteGitWorkspaceResponse {
   ok: true
   marker: RemoteGitMarker | null
+  /** Optional offline-probe envelope; old hosts omit it on success. */
+  probe?: { state: 'unavailable'; reason: string; retryAfterMs: number }
 }
 
 function isCountNumber(value: unknown): value is number {
@@ -176,6 +182,13 @@ export function isRemoteGitMarker(value: unknown): value is RemoteGitMarker {
 export function isRemoteGitWorkspaceResponse(value: unknown): value is RemoteGitWorkspaceResponse {
   if (!isPlainRecord(value)) return false
   if (value.ok !== true) return false
+  if (value.probe !== undefined) {
+    if (!isPlainRecord(value.probe) || value.marker !== null
+      || value.probe.state !== 'unavailable'
+      || typeof value.probe.reason !== 'string' || !/^[a-z][a-z0-9_-]{0,63}$/.test(value.probe.reason)
+      || typeof value.probe.retryAfterMs !== 'number'
+      || !Number.isFinite(value.probe.retryAfterMs) || value.probe.retryAfterMs <= 0) return false
+  }
   return value.marker === null || isRemoteGitMarker(value.marker)
 }
 

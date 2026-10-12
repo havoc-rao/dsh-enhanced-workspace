@@ -130,6 +130,7 @@ import {
 } from './model.ts'
 import {
   aggregateWorkspaceTrees,
+  collectRegisteredGitPaths,
   basename,
   deriveRepoGroups,
   deriveSubworkspaceGroups,
@@ -138,7 +139,7 @@ import {
   unregisteredTrees,
   type GitRepoGroupDerived,
 } from './git-model.ts'
-import { overlayRemoteMarkers } from './remote-git.ts'
+import { overlayRemoteMarkers, type WorkspaceMachineMarkers } from './remote-git.ts'
 import {
   WORKSPACE_REFERENCE_MIME,
   encodeDragReference,
@@ -424,27 +425,48 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // (no .git in the mirror), so the dsh-remote marker source runs in
   // parallel and its results overlay the probe as virtual remote trees.
   const [gitProbe, setGitProbe] = useState<GitProbeResultJSON | null>(null)
-  const [gitMarkers, setGitMarkers] = useState<ReadonlyMap<string, RemoteGitMarker>>(() => new Map())
-  const collectGitPaths = useCallback((): string[] => {
-    const paths = new Set<string>()
-    for (const workspace of workspaces.items) paths.add(workspace.path)
-    for (const session of Object.values(sessions.byId)) {
-      if (session.cwd !== undefined && session.cwd !== '') paths.add(session.cwd)
-    }
-    return [...paths]
-  }, [workspaces.items, sessions.byId])
+  const [gitMarkers, setGitMarkers] = useState<WorkspaceMachineMarkers>(() => new Map())
+  const collectGitPaths = useCallback((): string[] => (
+    collectRegisteredGitPaths(workspaces.items, sessions.byId)
+  ), [workspaces.items, sessions.byId])
+  const gitRequestRef = useRef<AbortController | null>(null)
+  const remoteRetryTimerRef = useRef<number | null>(null)
   const refreshGit = useCallback((hard = false): void => {
+    gitRequestRef.current?.abort()
+    if (remoteRetryTimerRef.current !== null) window.clearTimeout(remoteRetryTimerRef.current)
+    if (workspaces.phase !== 'ready') return
+    const request = new AbortController()
+    gitRequestRef.current = request
     const paths = collectGitPaths()
-    void probeGit(paths).then(setGitProbe)
+    if (paths.length === 0) {
+      setGitProbe(null)
+      setGitMarkers(new Map())
+      return
+    }
+    void probeGit(paths).then(result => {
+      if (!request.signal.aborted) setGitProbe(result)
+    })
     // hard = manual "重新检测 git": bypass the client memo AND the endpoint
     // cache (?refresh=1); soft refreshes (mount / focus) reuse the TTL.
     const fetch = hard ? remoteGit.refresh : remoteGit.fetchMarkers
-    void fetch(paths).then(setGitMarkers)
-  }, [collectGitPaths, probeGit, remoteGit])
+    void fetch(paths, request.signal).then(result => {
+      if (request.signal.aborted) return
+      setGitMarkers(result)
+      const delay = remoteGit.getRetryDelay?.(paths)
+      if (delay !== undefined) {
+        remoteRetryTimerRef.current = window.setTimeout(() => { refreshGit() }, Math.max(1, delay))
+      }
+    })
+  }, [collectGitPaths, probeGit, remoteGit, workspaces.phase])
   useEffect(() => {
-    if (workspaces.phase !== 'ready') return
     refreshGit()
-  }, [workspaces.phase === 'ready', refreshGit])
+    const unsubscribe = remoteGit.subscribeRecovery?.(() => { refreshGit() })
+    return () => {
+      gitRequestRef.current?.abort()
+      if (remoteRetryTimerRef.current !== null) window.clearTimeout(remoteRetryTimerRef.current)
+      unsubscribe?.()
+    }
+  }, [refreshGit, remoteGit])
   const focusTimerRef = useRef<number | null>(null)
   useEffect(() => {
     const onFocus = (): void => {
@@ -1402,7 +1424,7 @@ function GroupedView(props: {
    *  its no-git fallback. `markers` carries the dsh-remote workspace
    *  markers (mirror rows show their branch in the hover card only — no
    *  row pill). */
-  git: { probe: GitProbeResultJSON | null; markers: ReadonlyMap<string, RemoteGitMarker>; onRefresh: () => void }
+  git: { probe: GitProbeResultJSON | null; markers: WorkspaceMachineMarkers; onRefresh: () => void }
   /** The optional fileTreeUi v2 service (undefined → built-in rows). When
    *  present the WHOLE tree renders through the provider's FileTree
    *  framework (this module builds the row models per section). */
@@ -1904,7 +1926,7 @@ function FolderRow(props: {
   /** Git probe seat forwarded to the subtree's workspace rows. */
   git?: GitProbeResultJSON | null
   /** Remote-mirror marker map forwarded to the subtree's workspace rows. */
-  gitMarkers?: ReadonlyMap<string, RemoteGitMarker>
+  gitMarkers?: WorkspaceMachineMarkers
   /** Workspace → session cwd list (git aggregation source). */
   sessionsForGit?: (workspaceId: WorkspaceId | undefined) => readonly { id: SessionId; cwd?: string }[]
   /** Expanded group keys forwarded to the subtree's workspace rows. */
@@ -2158,7 +2180,7 @@ function LeafRow(props: {
   /** Remote-mirror marker map: a row whose cwd holds a marker carries its
    *  REMOTE git state (mirrors have no local .git) — shown in the hover
    *  card only; the workspace row itself renders no branch tag. */
-  gitMarkers?: ReadonlyMap<string, RemoteGitMarker>
+  gitMarkers?: WorkspaceMachineMarkers
   /** The workspace's sessions with cwd, for the git aggregation. */
   sessionsForGit?: readonly { id: SessionId; cwd?: string }[]
   /** Expanded group keys (subworkspace headers toggle through these). */
@@ -2816,7 +2838,7 @@ function repoMatch(
 /** The "按仓库分组" body: repo groups + no-git workspaces, filtered by query. */
 function RepoForestView(props: {
   props: EnhancedWorkspaceBrowserProps
-  git: { probe: GitProbeResultJSON | null; markers: ReadonlyMap<string, RemoteGitMarker>; onRefresh: () => void }
+  git: { probe: GitProbeResultJSON | null; markers: WorkspaceMachineMarkers; onRefresh: () => void }
   callbacks: RowCallbacks
   sessionSeat: SessionRowSeat
   sessionsOverflow: readonly string[]
@@ -2928,7 +2950,7 @@ function RepoGroupRow(props: {
   repo: GitRepoGroupDerived
   probe: GitProbeResultJSON
   /** Remote-mirror marker map forwarded to the member rows. */
-  gitMarkers: ReadonlyMap<string, RemoteGitMarker>
+  gitMarkers: WorkspaceMachineMarkers
   workspaceById: Map<WorkspaceId, WorkspaceView>
   sessions: SessionListState
   state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean> }
@@ -3358,7 +3380,7 @@ function leafRowModel(props: {
   /** Git probe seat: subworkspace grouping + the cross-tree count row pill. */
   git?: GitProbeResultJSON | null
   /** Remote-mirror marker map (hover card only). */
-  gitMarkers?: ReadonlyMap<string, RemoteGitMarker>
+  gitMarkers?: WorkspaceMachineMarkers
   /** The workspace's sessions with cwd, for the git aggregation. */
   sessionsForGit?: readonly { id: SessionId; cwd?: string }[]
   /** Expanded group keys (subworkspace headers toggle through these). */
@@ -3761,7 +3783,7 @@ function folderRowModel(props: {
   /** Git probe seat forwarded to the subtree's workspace rows. */
   git?: GitProbeResultJSON | null
   /** Remote-mirror marker map forwarded to the subtree's workspace rows. */
-  gitMarkers?: ReadonlyMap<string, RemoteGitMarker>
+  gitMarkers?: WorkspaceMachineMarkers
   /** Workspace → session cwd list (git aggregation source). */
   sessionsForGit?: (workspaceId: WorkspaceId | undefined) => readonly { id: SessionId; cwd?: string }[]
   /** Expanded group keys forwarded to the subtree's workspace rows. */
@@ -3950,7 +3972,7 @@ function folderRowModel(props: {
 function repoGroupRowModel(props: {
   repo: GitRepoGroupDerived
   probe: GitProbeResultJSON
-  gitMarkers: ReadonlyMap<string, RemoteGitMarker>
+  gitMarkers: WorkspaceMachineMarkers
   workspaceById: Map<WorkspaceId, WorkspaceView>
   sessions: SessionListState
   state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean> }
@@ -4115,7 +4137,7 @@ function ServiceGroupedView(props: {
   onCollapseAll: () => void
   state: EnhancedWorkspaceState
   query: string
-  git: { probe: GitProbeResultJSON | null; markers: ReadonlyMap<string, RemoteGitMarker>; onRefresh: () => void }
+  git: { probe: GitProbeResultJSON | null; markers: WorkspaceMachineMarkers; onRefresh: () => void }
   callbacks: RowCallbacks
   sessionSeat: SessionRowSeat
   drag: DragSeat

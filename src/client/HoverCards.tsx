@@ -239,13 +239,13 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
   /** Remote-mirror marker (dsh-remote): the workspace's REMOTE git state —
    *  branch + sync + owning machine. Takes precedence over
    *  `git` (a mirror's local `.git` walk is never authoritative). */
-  remote?: RemoteGitMarker
+  remote?: RemoteGitMarker | null
 }) {
   // Remote section: `⎇ branch`, the upstream sync row, and the owning
   // machine + remote path. Counts (dirty/staged) are intentionally absent —
   // user feedback; dsh-remote's own chip dropped them too.
   const syncParts: string[] = []
-  if (remote !== undefined && remote.upstream !== undefined && remote.upstream !== '') {
+  if (remote != null && remote.upstream !== undefined && remote.upstream !== '') {
     if ((remote.ahead ?? 0) > 0) syncParts.push(`↑${remote.ahead}`)
     if ((remote.behind ?? 0) > 0) syncParts.push(`↓${remote.behind}`)
     if (remote.gone === true) syncParts.push('gone')
@@ -255,7 +255,27 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
       <div className={css.hoverHeading}>
         <div className={css.hoverTitle}>{label}</div>
       </div>
-      {cwd !== undefined && <div className={css.hoverPath}>{cwd}</div>}
+      {cwd !== undefined && <>
+        <div className={css.hoverGitRow}>
+          <span className={css.hoverGitKey}>{t('hoverMachine')}</span>
+          <span className={css.hoverGitValue}>
+            {remote === null ? t('hoverLocalMachine') : remote === undefined
+              ? t('hoverMachineUnavailable')
+              : `${t('hoverRemote')}${remote.machine?.name ? ` · ${remote.machine.name}` : ''}`}
+          </span>
+        </div>
+        {remote != null && <>
+          <div className={css.hoverGitRow}>
+            <span className={css.hoverGitKey}>{t('hoverConnection')}</span>
+            <span className={css.hoverGitValue}>{remoteMachineLabel(remote.machine) || t('hoverMachineUnavailable')}</span>
+          </div>
+          <div className={css.hoverGitRow}>
+            <span className={css.hoverGitKey}>{t('hoverRemotePath')}</span>
+            <span className={css.hoverGitPath}>{remote.remotePath}</span>
+          </div>
+        </>}
+        <div className={css.hoverPath}>{cwd}</div>
+      </>}
       <div className={css.hoverTime}>{createdLabel(createdAt, t)}</div>
       {/* The collapsed-dir marker's detail: each nonzero session-state count
           renders a live status line in the session card's own status-line
@@ -270,7 +290,7 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
           </div>
         )
       })}
-      {remote !== undefined && (
+      {remote != null && remote.isRepo && (
         <div className={css.hoverGit}>
           <div className={css.hoverGitRow}>
             <span className={css.hoverGitKey}>{t('hoverBranch')}</span>
@@ -285,18 +305,10 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
               <span className={css.hoverGitValue}>{syncParts.join(' ')}</span>
             </div>
           )}
-          <div className={css.hoverGitRow}>
-            <span className={css.hoverGitKey}>{t('hoverRemote')}</span>
-            <span className={css.hoverGitValue}>{remoteMachineLabel(remote.machine)}</span>
-          </div>
-          <div className={css.hoverGitRow}>
-            <span className={css.hoverGitKey}>{t('hoverRemotePath')}</span>
-            <span className={css.hoverGitPath}>{remote.remotePath}</span>
-          </div>
         </div>
       )}
-      {remote === undefined && git === null && <div className={css.hoverNoGit}>{t('hoverNoGit')}</div>}
-      {remote === undefined && git !== undefined && git !== null && (
+      {((remote == null && git === null) || (remote?.isRepo === false && remote.identityOnly !== true)) && <div className={css.hoverNoGit}>{t('hoverNoGit')}</div>}
+      {remote == null && git !== undefined && git !== null && (
         <div className={css.hoverGit}>
           <div className={css.hoverGitRow}>
             <span className={css.hoverGitKey}>{t('hoverBranch')}</span>
