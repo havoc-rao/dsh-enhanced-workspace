@@ -1049,6 +1049,22 @@ describe('fileTreeUi service path (container continuity + subws headers)', () =>
     expect(layer, 'the button sits inside the framework layer container').not.toBeNull()
     expect(layer!.style.backgroundImage, 'the layer keeps painting the full stroke set').toContain('linear-gradient')
     expect(overflow!.style.backgroundImage, 'the button itself carries no row background').toBe('')
+
+    // The recent copy uses three ordinary names plus all status-bearing ones;
+    // the ordinary tree copy above still has its five-row budget.
+    const recentSection = [...container.querySelectorAll('section')]
+      .find(section => section.querySelector('h3')?.textContent === zh.recents)!
+    click(recentSection.querySelector<HTMLElement>('[role="treeitem"]')!)
+    const names = () => [...recentSection.querySelectorAll('[class*="rowLabel"]')].map(row => row.textContent)
+    expect(recentSection.querySelector('[class*="overflowButton"]')?.textContent).toBe(zh.sessionsExpand.replace('{n}', '3'))
+    statusState = new Map([
+      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false }],
+    ])
+    await rerender()
+    expect(names()).toContain('参考图收集')
+    expect(names()).toContain('导出脚本')
+    expect(recentSection.querySelector('[class*="overflowButton"]')?.textContent).toBe(zh.sessionsExpand.replace('{n}', '1'))
   })
 
   it('renders the subwsRow header with no baseline strokes of its own, hover lights the column', async () => {

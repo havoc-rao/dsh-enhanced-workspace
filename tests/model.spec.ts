@@ -742,6 +742,125 @@ describe('deriveRecentWorkspaces', () => {
     expect(rows.map(row => row.workspaceId)).toEqual([W('a')])
   })
 
+  it('unions the recent budget with all status-bearing workspaces without a cap, duplicates, or status promotion', () => {
+    const base = Date.parse('2026-09-01T00:00:00.000Z')
+    const ids = Array.from({ length: 18 }, (_, index) => `retained-${index}`)
+    const workspaces = [
+      ...ids.map(id => workspace(id, [id], '2026-01-01T00:00:00.000Z')),
+      workspace('idle-outside-budget', [], '2026-08-31T00:00:00.000Z'),
+      workspace('recent-running', ['recent-running'], '2026-01-01T00:00:00.000Z'),
+      workspace('touched', [], '2026-01-01T00:00:00.000Z'),
+    ].reverse() // Host order must not become the final status-row order.
+    const sessions = sessionState([
+      summary('recent-running', base + 1_000, { running: true }),
+      ...ids.map((id, index) => summary(id, base - index * 1_000, { running: index % 3 === 1 })),
+    ])
+    const statuses = new Map<SessionId, SessionStatusView>(ids.map((id, index) => [S(id), {
+      pendingInteraction: index % 3 === 0 ? { kind: 'question' } : undefined,
+      completionUnread: index % 3 === 2,
+    }]))
+    const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
+    const rows = deriveRecentWorkspaces(workspaces, sessions, { touched: base + 2_000 }, 2, view, [], statuses)
+    expect(rows.map(row => row.workspaceId)).toEqual(['touched', 'recent-running', ...ids].map(W))
+    expect(rows).toHaveLength(20) // More than both the budget and a conventional 10-row cap.
+    expect(new Set(rows.map(row => row.workspaceId)).size).toBe(rows.length)
+    expect(rows.map(row => row.updatedAt)).toEqual([base + 2_000, base + 1_000, ...ids.map((_, index) => base - index * 1_000)])
+    expect(rows.slice(2).map(row => row.status)).toEqual(ids.map((_, index) => (
+      index % 3 === 0 ? { warning: 1 } : index % 3 === 1 ? { ongoing: 1 } : { done: 1 }
+    )))
+    // Collapsing removes session rows, never the aggregate status or membership.
+    expect(rows.every(row => !row.expanded && row.sessions.length === 0)).toBe(true)
+    expect(deriveRecentWorkspaces(workspaces, sessions, { touched: base + 2_000 }, 0, view, [], statuses).map(row => row.workspaceId))
+      .toEqual(['recent-running', ...ids].map(W))
+  })
+
+  it.each(['warning', 'ongoing', 'done'] as const)('drops an out-of-budget %s workspace when its last status clears', (kind) => {
+    const workspaces = [workspace('recent', [], NOW), workspace('old', ['s'], '2026-01-01T00:00:00.000Z')]
+    const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
+    const before = sessionState([summary('s', 100, { running: kind === 'ongoing' })])
+    const statuses = new Map<SessionId, SessionStatusView>([
+      [S('s'), { pendingInteraction: kind === 'warning' ? { kind: 'approval' } : undefined, completionUnread: kind === 'done' }],
+    ])
+    const retained = deriveRecentWorkspaces(workspaces, before, {}, 1, view, [], statuses)
+    expect(retained.map(row => row.workspaceId)).toEqual([W('recent'), W('old')])
+    expect(retained[1]?.status).toEqual({ [kind]: 1 })
+    const cleared = new Map<SessionId, SessionStatusView>([
+      [S('s'), { pendingInteraction: undefined, completionUnread: false }],
+    ])
+    expect(deriveRecentWorkspaces(workspaces, sessionState([summary('s', 100)]), {}, 1, view, [], cleared).map(row => row.workspaceId))
+      .toEqual([W('recent')])
+  })
+
+  it('keeps an old workspace continuously across running → completion-unread until the reminder is read', () => {
+    const workspaces = [workspace('recent', [], NOW), workspace('old', ['s'], '2026-01-01T00:00:00.000Z')]
+    const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
+    const running = deriveRecentWorkspaces(workspaces, sessionState([summary('s', 100, { running: true })]), {}, 1, view)
+    const stopped = sessionState([summary('s', 100)])
+    const unread = new Map<SessionId, SessionStatusView>([[S('s'), { pendingInteraction: undefined, completionUnread: true }]])
+    const completed = deriveRecentWorkspaces(workspaces, stopped, {}, 1, view, [], unread)
+    expect(running.map(row => row.workspaceId)).toEqual([W('recent'), W('old')])
+    expect(completed.map(row => row.workspaceId)).toEqual(running.map(row => row.workspaceId))
+    expect(running[1]?.status).toEqual({ ongoing: 1 })
+    expect(completed[1]?.status).toEqual({ done: 1 })
+    expect(completed[1]?.updatedAt).toBe(running[1]?.updatedAt)
+    expect(deriveRecentWorkspaces(workspaces, stopped, {}, 1, view).map(row => row.workspaceId)).toEqual([W('recent')])
+  })
+
+  it('retains a multi-session workspace while any member has a status, even when its newest member is idle', () => {
+    const workspaces = [workspace('recent', [], NOW), workspace('old', ['newest-idle', 'waiting', 'completed'], '2026-01-01T00:00:00.000Z')]
+    const sessions = sessionState([summary('newest-idle', 300), summary('waiting', 200), summary('completed', 100)])
+    const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
+    const statuses = new Map<SessionId, SessionStatusView>([
+      [S('waiting'), { pendingInteraction: { kind: 'question' }, completionUnread: false }],
+      [S('completed'), { pendingInteraction: undefined, completionUnread: true }],
+    ])
+    const both = deriveRecentWorkspaces(workspaces, sessions, {}, 1, view, [], statuses)
+    expect(both.map(row => row.workspaceId)).toEqual([W('recent'), W('old')])
+    expect(both[1]?.status).toEqual({ warning: 1, done: 1 })
+    statuses.delete(S('waiting'))
+    const one = deriveRecentWorkspaces(workspaces, sessions, {}, 1, view, [], statuses)
+    expect(one.map(row => row.workspaceId)).toEqual([W('recent'), W('old')])
+    expect(one[1]?.status).toEqual({ done: 1 })
+    statuses.delete(S('completed'))
+    expect(deriveRecentWorkspaces(workspaces, sessions, {}, 1, view, [], statuses).map(row => row.workspaceId)).toEqual([W('recent')])
+  })
+
+  it.each(['warning', 'ongoing', 'done'] as const)('does not retain archived or blank sessions with a %s status', (kind) => {
+    const workspaces = [workspace('recent', [], NOW), ...['archived', 'blank', 'current-blank'].map(id => workspace(id, [id], '2026-01-01T00:00:00.000Z'))]
+    const sessions = sessionState([
+      summary('archived', 100, { running: kind === 'ongoing' }),
+      summary('blank', 100, { blank: true, running: kind === 'ongoing' }),
+      // A retained blank is visible under the existing leaf rules, but has no status dot.
+      summary('current-blank', 100, { blank: true, running: kind === 'ongoing', retainedBy: { mainView: 1 } }),
+    ])
+    const statuses = new Map<SessionId, SessionStatusView>(['archived', 'blank', 'current-blank'].map(id => [S(id), {
+      pendingInteraction: kind === 'warning' ? { kind: 'question' } : undefined,
+      completionUnread: kind === 'done',
+    }]))
+    const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
+    expect(deriveRecentWorkspaces(workspaces, sessions, {}, 1, view, [S('archived')], statuses).map(row => row.workspaceId)).toEqual([W('recent')])
+    // Archive/blank rules remove status retention, not ordinary recency eligibility.
+    const all = deriveRecentWorkspaces(workspaces, sessions, {}, 4, view, [S('archived')], statuses)
+    expect(all).toHaveLength(4)
+    expect(all.slice(1).every(row => Object.keys(row.status).length === 0)).toBe(true)
+  })
+
+  it('retains a collapsed idle parent through running subagent descendants using the existing aggregation', () => {
+    const workspaces = [workspace('recent', [], NOW), workspace('old', ['parent', 'child', 'grandchild'], '2026-01-01T00:00:00.000Z')]
+    const members = [
+      summary('parent', 100),
+      summary('child', 100, { origin: 'subagent', parentId: S('parent') }),
+      summary('grandchild', 100, { origin: 'subagent', parentId: S('child'), running: true }),
+    ]
+    const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
+    const rows = deriveRecentWorkspaces(workspaces, sessionState(members), {}, 1, view)
+    expect(rows.map(row => row.workspaceId)).toEqual([W('recent'), W('old')])
+    expect(rows[1]).toMatchObject({ expanded: false, sessions: [], sessionCount: 1, status: { ongoing: 1 } })
+    const stopped = sessionState(members.map(member => ({ ...member, running: false })))
+    expect(deriveRecentWorkspaces(workspaces, stopped, {}, 1, view).map(row => row.workspaceId)).toEqual([W('recent')])
+    expect(deriveRecentWorkspaces(workspaces, sessionState(members), {}, 1, view, [S('parent')]).map(row => row.workspaceId)).toEqual([W('recent')])
+  })
+
   it('threads the status table into the recency rows (amber waiting state ON the recents section)', () => {
     const workspaces = [workspace('w', ['s1'], '2026-01-01T00:00:00.000Z')]
     const sessions = sessionState([{

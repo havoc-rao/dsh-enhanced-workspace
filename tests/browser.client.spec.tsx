@@ -622,7 +622,7 @@ describe('enhanced workspace browser', () => {
     expect(document.querySelector('[role="dialog"]'), 'dialog closes after the committed delete').toBeNull()
   })
 
-  it('renders recency rows as workspace-style rows: capped at five, expandable, and count-free', async () => {
+  it('renders five ordinary recent workspace rows with a section total, expandable and without per-row counts', async () => {
     // Six dirs total — the recency section must show exactly the five most
     // recent ones; the sixth stays in the tree below the bottom border.
     workspacesState = {
@@ -640,6 +640,7 @@ describe('enhanced workspace browser', () => {
     expect(section, 'recency section should render with workspaces present').toBeDefined()
     const recentRows = [...section!.querySelectorAll<HTMLElement>('[class*="workspaceRow"]')]
     expect(recentRows.length).toBe(5)
+    expect(section!.querySelector('[class*="sectionCount"]')?.textContent).toBe('5')
     expect(recentRows[0]!.textContent).toContain('绘画收集')
     expect(section!.querySelector('[role="treeitem"]')!.getAttribute('aria-expanded')).toBe('false')
     expect(section!.querySelector('[class*="rowCount"]'), 'recency rows carry no session-count badge').toBeNull()
@@ -654,6 +655,61 @@ describe('enhanced workspace browser', () => {
       .find(row => row.textContent?.includes('画布草图'))
     expect(expandedSession, 'recency row expands the workspace session list').toBeDefined()
     expect(treeRowByText('绘画收集')!.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('shows three recent session names plus every status-bearing session and counts only genuinely hidden rows', async () => {
+    await renderBrowser()
+    const section = container.querySelector('section')!
+    click([...section.querySelectorAll<HTMLElement>('[class*="workspaceRow"]')][0]!)
+    const titles = () => [...section.querySelectorAll<HTMLElement>('[class*="sessionRow"]')].map(row => row.textContent)
+    expect(titles()).toHaveLength(3)
+    statusState = new Map([
+      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false }],
+    ])
+    await rerenderWith({})
+    expect(titles()).toHaveLength(5)
+    expect(titles().some(title => title?.includes('参考图收集'))).toBe(true)
+    expect(titles().some(title => title?.includes('导出脚本'))).toBe(true)
+    const more = section.querySelector<HTMLButtonElement>('[class*="overflowButton"]')!
+    expect(more.textContent).toBe(t('sessionsExpand', { n: 1 }))
+    click(more)
+    expect(titles()).toHaveLength(6)
+    click(section.querySelector<HTMLButtonElement>('[class*="overflowButton"]')!)
+    expect(titles()).toHaveLength(5)
+  })
+
+  it('keeps an overflow workspace for ten minutes after its last status clears and expires without another event', async () => {
+    vi.useFakeTimers()
+    try {
+      const extra = {
+        ...workspace('w-old', '缓退工作区', ['old']),
+        createdAt: new Date(NOW - 172_800_000).toISOString(),
+      }
+      workspacesState = {
+        ...WORKSPACES_STATE,
+        items: [...WORKSPACES, ...['a', 'b', 'c'].map(id => workspace(id, id, [])), extra],
+      }
+      sessionsState = {
+        ...SESSIONS_STATE,
+        ids: [...SESSIONS_STATE.ids, 'old'],
+        byId: { ...SESSIONS_BY_ID, old: session('old', '旧任务', 172_800_000) },
+      }
+      statusState = new Map([['old' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }]])
+      await renderBrowser()
+      const recentCount = () => container.querySelector('section [class*="sectionCount"]')?.textContent
+      expect(recentCount()).toBe('6')
+      statusState = new Map()
+      await rerenderWith({})
+      expect(recentCount()).toBe('6')
+      await act(async () => { await vi.advanceTimersByTimeAsync(9 * 60_000) })
+      await rerenderWith({}) // Unrelated renders must not extend the deadline.
+      expect(recentCount()).toBe('6')
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(recentCount()).toBe('5')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('collapses each section from its own header: the all-button folds folders and tree rows only, the recents-button only the recency rows', async () => {

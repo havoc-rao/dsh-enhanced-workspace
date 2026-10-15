@@ -105,6 +105,8 @@ import {
   deriveFlat,
   deriveFolderForest,
   deriveRecentWorkspaces,
+  compactWorkspaceSessions,
+  observeRecentRetention,
   dirActive,
   filterFlatByQuery,
   filterForestByQuery,
@@ -151,10 +153,8 @@ import { FLAT_SESSION_ORDER_KEY } from './store.ts'
 import type { EnhancedWorkspaceState } from './store.ts'
 import css from './Browser.module.css'
 
-/** Recency-module row budget: only the five most recently queried dirs. */
+/** Base recency budget; workspaces with status indicators are retained beyond it. */
 const RECENTS_LIMIT = 5
-/** Session rows visible per Workspace before the local overflow control. */
-const COLLAPSED_SESSION_LIMIT = 5
 /** Rail→wide slide duration (the shell's AppFrame track transition); a rail
  *  search click lands the input focus only after the slide completes. */
 const EXPAND_SLIDE_MS = 300
@@ -816,9 +816,28 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
     [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],
   )
-  const recents = useMemo(
-    () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses),
+  // Observe every workspace, not only the five recent rows: status clearing
+  // starts a grace deadline even for a workspace outside the base budget.
+  // Keep this UI-only memory above the rail/search/mode branches so those
+  // switches neither clear nor prolong a running grace period.
+  const [recentRetention, setRecentRetention] = useState<ReadonlyMap<string, number | null>>(() => new Map())
+  const [recentClock, setRecentClock] = useState(() => Date.now())
+  const retentionRows = useMemo(
+    () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, Infinity, view, workspaces.archivedSessionIds, statuses),
     [workspaces.items, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses],
+  )
+  useEffect(() => {
+    setRecentRetention(previous => observeRecentRetention(previous, retentionRows, Date.now()))
+  }, [retentionRows, recentClock])
+  useEffect(() => {
+    const deadlines = [...recentRetention.values()].filter((deadline): deadline is number => deadline !== null)
+    if (deadlines.length === 0) return
+    const timer = setTimeout(() => setRecentClock(Date.now()), Math.max(0, Math.min(...deadlines) - Date.now()))
+    return () => clearTimeout(timer)
+  }, [recentRetention])
+  const recents = useMemo(
+    () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, recentRetention, Date.now()),
+    [workspaces.items, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, recentRetention, recentClock],
   )
   const flat = useMemo(
     () => deriveFlat(sessions, workspaces.archivedSessionIds, statuses),
@@ -1684,14 +1703,17 @@ function GroupedView(props: {
       <>
       {props.recents.length > 0
         ? (
-          // Top five most-recently-queried dirs as ordinary workspace rows —
+          // Recent five plus all status-bearing dirs as ordinary workspace rows —
           // expandable session list, row menu, new-session button. No session
           // count and no relative time on the UI (the recency stamps stay
           // recorded in the store for ordering); the bottom border divides
           // this section from the workspace list below.
           <section className={`${css.section} ${css.sectionDivider}`}>
             <div className={css.sectionHeader}>
-              <h3 className={css.sectionTitle}>{t('recents')}</h3>
+              <div className={css.sectionHeading}>
+                <h3 className={css.sectionTitle}>{t('recents')}</h3>
+                <span className={css.sectionCount}>{props.recents.length}</span>
+              </div>
               <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
                 <button
                   type="button"
@@ -2194,9 +2216,9 @@ function LeafRow(props: {
   const hasAccount = leaf.workspaceId !== undefined
   const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
-  const shownSessions = overflowExpanded
-    ? leaf.sessions
-    : leaf.sessions.slice(0, COLLAPSED_SESSION_LIMIT)
+  const recent = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX)
+  const compactSessions = compactWorkspaceSessions(leaf.sessions, recent)
+  const shownSessions = overflowExpanded ? leaf.sessions : compactSessions
   // Remote-mirror marker of THIS row (keyed by the normalized workspace
   // path — the dsh-remote fetch layer and the overlay share the spelling).
   const remoteMarker = hasAccount && leaf.cwd !== undefined && props.gitMarkers !== undefined
@@ -2500,9 +2522,8 @@ function LeafRow(props: {
                 const subKey = `${SUBWS_GROUP_KEY_PREFIX}${leaf.key}:${group.key}`
                 const groupOpen = props.expandedKeys?.has(subKey) ?? false
                 const groupSessions = leaf.sessions.filter(session => group.sessionIds.includes(session.id))
-                const shown = props.sessionsOverflow.includes(subKey)
-                  ? groupSessions
-                  : groupSessions.slice(0, COLLAPSED_SESSION_LIMIT)
+                const compactGroup = compactWorkspaceSessions(groupSessions, recent)
+                const shown = props.sessionsOverflow.includes(subKey) ? groupSessions : compactGroup
                 const label = group.own
                   ? callbacks.t('subwsOwn', { name: leaf.label })
                   : (group.tree?.branch ?? group.tree?.detached ?? callbacks.t('subwsNogit'))
@@ -2541,7 +2562,7 @@ function LeafRow(props: {
                         {shown.map(session => (
                           <SessionRow key={session.id} session={session} seat={props.sessionSeat} onOpen={props.sessionSeat.onOpen} indent={indentPx + 16} columns={sessionColumns} guide={props.guide} now={props.now} />
                         ))}
-                        {groupSessions.length > COLLAPSED_SESSION_LIMIT && (
+                        {groupSessions.length > compactGroup.length && (
                           <button
                             type="button"
                             className={css.overflowButton}
@@ -2551,7 +2572,7 @@ function LeafRow(props: {
                           >
                             {props.sessionsOverflow.includes(subKey)
                               ? callbacks.t('sessionsCollapse')
-                              : callbacks.t('sessionsExpand', { n: groupSessions.length - COLLAPSED_SESSION_LIMIT })}
+                              : callbacks.t('sessionsExpand', { n: groupSessions.length - compactGroup.length })}
                           </button>
                         )}
                       </>
@@ -2568,7 +2589,7 @@ function LeafRow(props: {
               {shownSessions.map(session => (
                 <SessionRow key={session.id} session={session} seat={props.sessionSeat} onOpen={props.sessionSeat.onOpen} indent={indentPx} columns={sessionColumns} guide={props.guide} now={props.now} />
               ))}
-              {leaf.sessions.length > COLLAPSED_SESSION_LIMIT && (
+              {leaf.sessions.length > compactSessions.length && (
                 <button
                   type="button"
                   className={css.overflowButton}
@@ -2578,7 +2599,7 @@ function LeafRow(props: {
                 >
                   {overflowExpanded
                     ? callbacks.t('sessionsCollapse')
-                    : callbacks.t('sessionsExpand', { n: leaf.sessions.length - COLLAPSED_SESSION_LIMIT })}
+                    : callbacks.t('sessionsExpand', { n: leaf.sessions.length - compactSessions.length })}
                 </button>
               )}
             </>,
@@ -3222,12 +3243,13 @@ function workspaceAppendHintNode(props: {
 function overflowButtonNode(props: {
   key: string
   total: number
+  compactCount: number
   expanded: boolean
   marginLeft: number
   t: EnhancedWorkspaceBrowserProps['t']
   onToggle: () => void
 }): FileTreeNode {
-  if (props.total <= COLLAPSED_SESSION_LIMIT) return null
+  if (props.total <= props.compactCount) return null
   return (
     <button
       key={props.key}
@@ -3239,7 +3261,7 @@ function overflowButtonNode(props: {
     >
       {props.expanded
         ? props.t('sessionsCollapse')
-        : props.t('sessionsExpand', { n: props.total - COLLAPSED_SESSION_LIMIT })}
+        : props.t('sessionsExpand', { n: props.total - props.compactCount })}
     </button>
   )
 }
@@ -3392,9 +3414,9 @@ function leafRowModel(props: {
   const hasAccount = leaf.workspaceId !== undefined
   const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
-  const shownSessions = overflowExpanded
-    ? leaf.sessions
-    : leaf.sessions.slice(0, COLLAPSED_SESSION_LIMIT)
+  const recent = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX)
+  const compactSessions = compactWorkspaceSessions(leaf.sessions, recent)
+  const shownSessions = overflowExpanded ? leaf.sessions : compactSessions
   const remoteMarker = hasAccount && leaf.cwd !== undefined && props.gitMarkers !== undefined
     ? props.gitMarkers.get(normalizeProbePath(leaf.cwd))
     : undefined
@@ -3543,6 +3565,7 @@ function leafRowModel(props: {
           ? callbacks.t('subwsOwn', { name: leaf.label })
           : (group.tree?.branch ?? group.tree?.detached ?? callbacks.t('subwsNogit')),
         groupOpen,
+        recent,
         groupSessions: leaf.sessions.filter(session => group.sessionIds.includes(session.id)),
         overflowExpanded: props.sessionsOverflow.includes(subKey),
         workspaceIndentPx: indentPx,
@@ -3572,6 +3595,7 @@ function leafRowModel(props: {
     const overflow = overflowButtonNode({
       key: `overflow:${leaf.key}`,
       total: leaf.sessions.length,
+      compactCount: compactSessions.length,
       expanded: overflowExpanded,
       marginLeft: indentPx + SESSION_INDENT_OFFSET_PX,
       t: callbacks.t,
@@ -3691,6 +3715,7 @@ function subwsRowModel(props: {
   label: string
   groupOpen: boolean
   groupSessions: readonly SessionNode[]
+  recent: boolean
   overflowExpanded: boolean
   workspaceIndentPx: number
   columns: readonly GuideColumn[]
@@ -3703,9 +3728,8 @@ function subwsRowModel(props: {
   menu: MenuSeat
   fileTreeUi: FileTreeUiServiceV2
 }): FileTreeRowModel {
-  const shown = props.overflowExpanded
-    ? props.groupSessions
-    : props.groupSessions.slice(0, COLLAPSED_SESSION_LIMIT)
+  const compactSessions = compactWorkspaceSessions(props.groupSessions, props.recent)
+  const shown = props.overflowExpanded ? props.groupSessions : compactSessions
   const children: FileTreeNode[] = []
   for (const session of shown) {
     children.push(sessionRowModel({
@@ -3722,6 +3746,7 @@ function subwsRowModel(props: {
   const overflow = overflowButtonNode({
     key: `overflow:${props.subKey}`,
     total: props.groupSessions.length,
+    compactCount: compactSessions.length,
     expanded: props.overflowExpanded,
     marginLeft: props.workspaceIndentPx + SESSION_INDENT_OFFSET_PX + 24,
     t: props.seat.t,
@@ -4353,7 +4378,10 @@ function ServiceGroupedView(props: {
       {props.recents.length > 0 && (
         <section className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
-            <h3 className={css.sectionTitle}>{t('recents')}</h3>
+            <div className={css.sectionHeading}>
+                <h3 className={css.sectionTitle}>{t('recents')}</h3>
+                <span className={css.sectionCount}>{props.recents.length}</span>
+              </div>
             <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
               <button
                 type="button"

@@ -1729,6 +1729,44 @@ export function observeSessionActivity(
   return { advanced, seen: nextSeen }
 }
 
+/** Compact session names in a workspace: recent rows use a three-row base
+ * plus every status-bearing session; ordinary tree rows keep their five-row
+ * budget. Filtering the original order avoids duplicates and status jumps. */
+export function compactWorkspaceSessions(
+  sessions: readonly SessionNode[],
+  recent: boolean,
+): readonly SessionNode[] {
+  const limit = recent ? 3 : 5
+  return sessions.filter((session, index) => index < limit || (recent && sessionStatusDot({ ...session, pendingInteraction: session.pendingInteraction }) !== undefined))
+}
+
+/** Grace period after a workspace's last status indicator clears. */
+export const RECENT_STATUS_GRACE_MS = 10 * 60 * 1000
+
+/** Observe status transitions without extending an already-running grace period.
+ * null = currently active; a timestamp = the grace deadline. Only live rows
+ * survive. Reusing the previous map on no-op observations keeps React effects
+ * stable. This is transient UI memory, not a recency touch or an unread flag. */
+export function observeRecentRetention(
+  previous: ReadonlyMap<string, number | null>,
+  rows: readonly WorkspaceLeaf[],
+  now: number,
+): ReadonlyMap<string, number | null> {
+  const next = new Map<string, number | null>()
+  for (const row of rows) {
+    if (row.workspaceId === undefined) continue
+    const id = row.workspaceId
+    if (Object.values(row.status).some(count => count > 0)) {
+      next.set(id, null)
+    } else if (previous.has(id)) {
+      const deadline = previous.get(id) === null ? now + RECENT_STATUS_GRACE_MS : previous.get(id)!
+      if (deadline > now) next.set(id, deadline)
+    }
+  }
+  if (next.size === previous.size && [...next].every(([id, deadline]) => previous.has(id) && previous.get(id) === deadline)) return previous
+  return next
+}
+
 /** One rendered row of the recency module: a workspace leaf (expandable session list, order, `containsCurrent`) plus its recency stamp. */
 export interface RecentsNode extends WorkspaceLeaf {
   /** The row's score: max(query-send touch, derived activity time). */
@@ -1737,7 +1775,8 @@ export interface RecentsNode extends WorkspaceLeaf {
 
 /**
  * Derive the recency module rows: the `limit` most recently queried
- * workspaces as full {@link WorkspaceLeaf} rows — the same expandable
+ * workspaces PLUS every workspace with a visible session-status indicator,
+ * as full {@link WorkspaceLeaf} rows — the same expandable
  * workspace row the forest renders (session list, row menu, contain
  * `containsCurrent`), plus the recency stamp for the trailing relative time.
  * Every workspace is scored by `max(touchAt, derivedAt)` where derived
@@ -1750,10 +1789,18 @@ export interface RecentsNode extends WorkspaceLeaf {
  * @param workspaces - real workspaces in stable Host order.
  * @param sessions - sessions list snapshot.
  * @param touches - recorded query-send timestamps by workspace id.
- * @param limit - maximum rows.
+ * Running (including subagents), waiting, and completion-unread workspaces
+ * remain reachable beyond the recency budget, even while collapsed. Reuse
+ * the leaf's status aggregation so archived/blank/hidden sessions follow the
+ * same rules as row indicators. Status affects membership, never ordering;
+ * clearing the last indicator returns a workspace to the ordinary budget
+ * after the observer's optional grace deadline expires.
+ * @param limit - base recency budget; status-bearing rows are uncapped.
  * @param view - expansion state and per-account session orders.
  * @param archivedSessionIds - registry-global archive set.
  * @param statuses - per-session UI-status facts (defaults to none).
+ * @param retention - transient status observations / grace deadlines.
+ * @param now - current time for expiry (injected by timer/tests).
  * @returns recency rows in display order.
  */
 export function deriveRecentWorkspaces(
@@ -1764,6 +1811,8 @@ export function deriveRecentWorkspaces(
   view: ForestView,
   archivedSessionIds: readonly SessionId[] = [],
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  retention: ReadonlyMap<string, number | null> = new Map(),
+  now: number = Date.now(),
 ): RecentsNode[] {
   const archived = new Set(archivedSessionIds)
   const expandedGroups = expandedGroupKeys(view)
@@ -1787,7 +1836,17 @@ export function deriveRecentWorkspaces(
   })
   scored.sort((left, right) => right.score - left.score
     || (left.node.key < right.node.key ? -1 : 1))
-  return scored.slice(0, limit).map(entry => entry.node)
+  return scored
+    .filter((entry, index) => {
+      if (index < limit || Object.values(entry.node.status).some(count => count > 0)) return true
+      const id = entry.node.workspaceId
+      if (id === undefined || !retention.has(id)) return false
+      const deadline = retention.get(id)
+      // Active in the last committed observation: bridge the clearing render
+      // until the observer records the deadline, with no one-frame disappearance.
+      return deadline === null || (deadline !== undefined && deadline > now)
+    })
+    .map(entry => entry.node)
 }
 
 /** One rendered row of the recent-files directory tree: a path segment at its depth. */
