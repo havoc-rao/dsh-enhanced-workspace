@@ -64,6 +64,30 @@ export default function installWorkspacePalette(ctx: Context): void {
           try { offWorkspaces(); } finally { try { offSessions(); } finally { offConnection(); } }
         };
       },
+      openRecentSession: async (workspaceId, signal) => {
+        if (signal.aborted) return;
+        const validate = () => {
+          if (!adapter.isConnected()) throw new Error(copy().disconnected);
+          const latest = adapter.getSnapshot();
+          if (latest.phase !== 'ready') throw new Error(copy().unavailable);
+          const workspace = latest.items.find(row => row.workspaceId === workspaceId);
+          if (!workspace) throw new Error(copy().missing);
+          return workspace;
+        };
+        validate();
+        // A loading catalogue is not proof that the workspace has no sessions.
+        if (sessions.list.getSnapshot().phase !== 'ready') await sessions.refresh();
+        if (signal.aborted) return;
+        const workspace = validate();
+        const catalogue = sessions.list.getSnapshot();
+        if (catalogue.phase !== 'ready') throw new Error(copy().unavailable);
+        const members = new Set<string>(workspace.sessionIds);
+        const recent = catalogue.ids.map(id => catalogue.byId[id])
+          .filter(row => row && members.has(row.id) && row.origin !== 'subagent')
+          .sort((a, b) => b.updatedAt - a.updatedAt)[0];
+        if (recent) paletteCtx.uiWorkspace.openSession(recent.id);
+        else await adapter.createNewSession(workspaceId, signal);
+      },
       // Explicit create never reuses a blank session (unlike openWorkspace/startSession).
       createNewSession: (workspaceId, signal) => createPaletteSession({
         create: () => paletteCtx.sessions.create({ workspaceId: workspaceId as WorkspaceId }),

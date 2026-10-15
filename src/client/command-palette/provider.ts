@@ -22,6 +22,8 @@ export interface WorkspaceAdapter {
   subscribe(listener: () => void): Disposer;
   /** Create a fresh session, then navigate only while still attached. */
   createNewSession(workspaceId: string, signal: AbortSignal): Promise<void>;
+  /** Open the most recently updated session, or create one if the catalogue is empty. */
+  openRecentSession(workspaceId: string, signal: AbortSignal): Promise<void>;
 }
 export interface WorkspaceCopy {
   commandTitle: string; category: string; pickerTitle: string; placeholder: string;

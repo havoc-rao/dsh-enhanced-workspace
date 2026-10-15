@@ -15,7 +15,7 @@ function fixture(items: WorkspaceRecord[] = []) {
   const createNewSession = vi.fn(async (_workspaceId: string, _signal: AbortSignal) => {})
   const adapter: WorkspaceAdapter = {
     getSnapshot: () => ({ phase, items }), isConnected: () => connected,
-    getCurrentSessionId: () => current, subscribe: vi.fn(() => vi.fn()), createNewSession,
+    getCurrentSessionId: () => current, subscribe: vi.fn(() => vi.fn()), createNewSession, openRecentSession: vi.fn(async () => {}),
   }
   const picker = createWorkspacePicker(adapter)
   const controller = new AbortController()
@@ -210,6 +210,8 @@ describe('optional palette installation', () => {
     let connected = true
     const createSession = vi.fn(async (_opts: { workspaceId: string }) => 'fresh-session'), openSession = vi.fn(),
       openWorkspace = vi.fn(), refresh = vi.fn()
+    let workspaceSessionIds = ['default']
+    let sessionCatalogue = { phase: 'ready', ids: [] as string[], byId: {} as Record<string, { id: string; updatedAt: number; origin?: 'subagent' }> }
     const ctx = {
       inject: vi.fn((_keys, callback) => { activate = callback }),
       effect: (effect: () => () => void) => { disposers.push(effect()) },
@@ -222,8 +224,8 @@ describe('optional palette installation', () => {
         bind: () => (key: string) => dictionaries[language]![key],
         subscribe: (fn: () => void) => { listeners.locale = fn; return off.locale },
       },
-      workspaces: { list: { getSnapshot: () => ({ phase: 'ready', items: [row('default', 'default-workspace')] }), subscribe: (fn: () => void) => { listeners.workspace = fn; return off.workspace } } },
-      sessions: { create: createSession, list: { getSnapshot: () => ({ byId: {} }), subscribe: (fn: () => void) => { listeners.session = fn; return off.session } } },
+      workspaces: { list: { getSnapshot: () => ({ phase: 'ready', items: [{ ...row('default', 'default-workspace'), sessionIds: workspaceSessionIds }] }), subscribe: (fn: () => void) => { listeners.workspace = fn; return off.workspace } } },
+      sessions: { create: createSession, refresh: vi.fn(async () => {}), list: { getSnapshot: () => sessionCatalogue, subscribe: (fn: () => void) => { listeners.session = fn; return off.session } } },
       uiWorkspace: { openSession, openWorkspace },
       commandPalette: {
         registerPanel: supportsPanels ? vi.fn((value: typeof panel) => { panel = value; return off.panel }) : undefined,
@@ -234,6 +236,8 @@ describe('optional palette installation', () => {
     }
     installWorkspacePalette(ctx as unknown as Context)
     return { ctx, off, listeners, commands, createSession, openSession, openWorkspace, refresh,
+      setWorkspaceSessions: (ids: string[]) => { workspaceSessionIds = ids },
+      setSessions: (value: typeof sessionCatalogue) => { sessionCatalogue = value },
       get picker() { return picker }, get panel() { return panel },
       activate: () => activate!(ctx as unknown as Context),
       setLanguage: (value: string) => { language = value; listeners.locale() },
@@ -242,6 +246,42 @@ describe('optional palette installation', () => {
       dispose: () => disposers.reverse().forEach(dispose => dispose()),
     }
   }
+
+  it('opens the latest workspace session, excludes foreign/subagent/retained-only rows and falls back only on an empty ready catalogue', async () => {
+    const f = installationFixture()
+    f.activate()
+    const args = { context: undefined, signal: new AbortController().signal }
+    const recent = () => f.picker!.getActions!('default' as ItemId, args).find(action => action.id === 'open-recent-session')!
+    try {
+      f.setWorkspaceSessions(['old', 'new', 'child', 'retained'])
+      f.setSessions({ phase: 'ready', ids: ['old', 'foreign', 'new', 'child'], byId: {
+        old: { id: 'old', updatedAt: 10 }, new: { id: 'new', updatedAt: 20 },
+        foreign: { id: 'foreign', updatedAt: 50 }, child: { id: 'child', updatedAt: 60, origin: 'subagent' },
+        retained: { id: 'retained', updatedAt: 70 },
+      } })
+      expect(recent().title).toBe('进入最近会话')
+      expect(await recent().execute(args)).toEqual({ kind: 'completed' })
+      expect(f.openSession).toHaveBeenLastCalledWith('new')
+      expect(f.createSession).not.toHaveBeenCalled()
+      f.setLanguage('en')
+      expect(recent().title).toBe('Open Most Recent Session')
+      f.setSessions({ phase: 'ready', ids: [], byId: {} })
+      expect(await recent().execute(args)).toEqual({ kind: 'completed' })
+      expect(f.createSession).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'default' })
+      expect(f.openSession).toHaveBeenLastCalledWith('fresh-session')
+      f.setSessions({ phase: 'loading', ids: [], byId: {} })
+      expect(await recent().execute(args)).toMatchObject({ kind: 'failed' })
+      expect(f.ctx.sessions.refresh).toHaveBeenCalledOnce()
+      expect(f.createSession).toHaveBeenCalledTimes(1)
+      const cancellation = new AbortController()
+      f.ctx.sessions.refresh.mockImplementationOnce(async () => { cancellation.abort() })
+      expect(await recent().execute({ ...args, signal: cancellation.signal })).toEqual({ kind: 'cancelled' })
+      expect(f.createSession).toHaveBeenCalledTimes(1)
+      f.setConnected(false)
+      expect(await recent().execute(args)).toEqual({ kind: 'cancelled' })
+      expect(f.openSession).toHaveBeenCalledTimes(2)
+    } finally { f.dispose() }
+  })
 
   it('waits for the optional service and installs only one browser command/panel with localized compatibility search and cleanup', () => {
     const f = installationFixture()

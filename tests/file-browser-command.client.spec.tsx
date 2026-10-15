@@ -27,7 +27,7 @@ describe('file browser palette panel', () => {
       getSnapshot: () => ({ phase: 'ready', items: ['first', 'second'].map(id => ({ workspaceId: id,
         title: `Project ${id}`, displayTitle: `Project ${id}`, path: `/projects/${id}`, sessionIds: [] })) }),
       getCurrentSessionId: () => undefined, subscribe: () => () => {}, isConnected: () => true,
-      createNewSession: vi.fn(async () => {}),
+      createNewSession: vi.fn(async () => {}), openRecentSession: vi.fn(async () => {}),
     }
     const palette = createPaletteController({ captureContext: () => ({}) })
     const off = registerFileBrowser(ctx, palette, workspaces)
@@ -93,7 +93,7 @@ describe('file browser palette panel', () => {
     const createNewSession = vi.fn(async (_workspaceId: string, _signal: AbortSignal) => {})
     const workspaces = {
       getSnapshot: () => ({ phase: 'ready', items: [{ workspaceId: 'other', title: 'Other', displayTitle: 'Other', path: '/other project', sessionIds: [] }] }),
-      subscribe: () => () => {}, isConnected: () => connected, createNewSession,
+      subscribe: () => () => {}, isConnected: () => connected, createNewSession, openRecentSession: vi.fn(async () => {}),
     } as unknown as WorkspaceAdapter
     const off = registerFileBrowser(ctx, palette, workspaces)
     const container = document.createElement('div'); document.body.append(container)
@@ -107,28 +107,30 @@ describe('file browser palette panel', () => {
       expect(command).toHaveBeenCalledWith(expect.objectContaining({ target: { kind: 'picker', pickerId: 'workspaces.find' } }))
       // Picker actions work before any tree RPC and capture insertion at actions entry.
       const workspaceActions = picker.getActions!('other' as ItemId, executeArgs)
-      expect(workspaceActions.map(action => action.id)).toEqual(['create-new-session', 'insert-reference', 'insert-path-reference', 'copy-absolute-path'])
-      expect(workspaceActions[1]!.title).toBe(browserZh.insertWorkspace)
-      expect(workspaceActions[2]!.title).toBe(browserZh.insertPath)
+      expect(workspaceActions.map(action => action.id)).toEqual(['create-new-session', 'open-recent-session', 'insert-reference', 'insert-path-reference', 'copy-absolute-path'])
+      expect(workspaceActions[2]!.title).toBe(browserZh.insertWorkspace)
+      expect(workspaceActions[3]!.title).toBe(browserZh.insertPath)
       expect(await workspaceActions[0]!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(createNewSession).toHaveBeenLastCalledWith('other', executeArgs.signal)
+      expect(await workspaceActions[1]!.execute(executeArgs)).toEqual({ kind: 'completed' })
+      expect(workspaces.openRecentSession).toHaveBeenLastCalledWith('other', executeArgs.signal)
       expect(call).not.toHaveBeenCalled()
       // Creating a session leaves focus to the host; a reference insertion hands
       // the keyboard back to the composer so the caret lands after the chip
       // instead of at the draft start (the Modal's closing bare focus).
       expect(inputActions.focus).not.toHaveBeenCalled()
-      expect(await workspaceActions[1]!.execute(executeArgs)).toEqual({ kind: 'completed' })
+      expect(await workspaceActions[2]!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(inputActions.focus).toHaveBeenCalledTimes(1)
       const workspaceRef = `@workspace-ref/${Buffer.from(JSON.stringify({ id: 'other', label: 'Other' })).toString('base64url')}`
       expect(inputActions.insertReference).toHaveBeenCalledWith({ source: 'reference', ref: workspaceRef,
         label: 'Other', appearance: 'folder', clipboardText: workspaceRef }, span)
-      expect(await workspaceActions[2]!.execute(executeArgs)).toEqual({ kind: 'completed' })
+      expect(await workspaceActions[3]!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(inputActions.focus).toHaveBeenCalledTimes(2)
       expect(inputActions.insertReference).toHaveBeenLastCalledWith({ source: 'reference', ref: '@"/other project/',
         label: 'Other/', appearance: 'folder', clipboardText: '@"/other project/' }, span)
       key = 'changed'
+      expect(await workspaceActions[3]!.execute(executeArgs)).toMatchObject({ kind: 'failed' })
       expect(await workspaceActions[2]!.execute(executeArgs)).toMatchObject({ kind: 'failed' })
-      expect(await workspaceActions[1]!.execute(executeArgs)).toMatchObject({ kind: 'failed' })
       expect(inputActions.focus).toHaveBeenCalledTimes(2) // failed insertions never steal the keyboard
       key = 'original'; inputActions.insertReference.mockClear()
       expect(await picker.accept('other' as ItemId, executeArgs)).toEqual({ kind: 'stay' })
@@ -144,7 +146,7 @@ describe('file browser palette panel', () => {
       expect(container.querySelector('[data-mode=picker]')).toBeNull()
       expect(container.querySelector('[data-reference-footer]')).toBeNull()
       // Root Actions follow the shared convention: inserts first, copy last, view toggles last.
-      expect(panel.getActions!().map(action => action.id)).toEqual(['create-new-session', 'insert-workspace-reference',
+      expect(panel.getActions!().map(action => action.id)).toEqual(['create-new-session', 'open-recent-session', 'insert-workspace-reference',
         'insert-reference', 'copy-absolute-path', 'toggle-hidden-files', 'toggle-content-preview'])
       await act(async () => { expect(await panel.getActions!().find(action => action.id === 'insert-reference')!.execute(executeArgs)).toEqual({ kind: 'completed' }) })
       expect(inputActions.insertReference).toHaveBeenLastCalledWith({ source: 'reference', ref: '@"/other project/',
@@ -173,19 +175,21 @@ describe('file browser palette panel', () => {
       expect(container.querySelector('section[data-file-preview]')).not.toBeNull()
       expect(panel.getSnapshot()).toMatchObject({ width: 'compact', acceptLabel: browserZh.insert, canAccept: true })
       const actions = panel.getActions!()
-      expect(actions.map(action => action.id)).toEqual(['create-new-session', 'insert-reference', 'copy-absolute-path', 'toggle-hidden-files', 'toggle-content-preview'])
+      expect(actions.map(action => action.id)).toEqual(['create-new-session', 'open-recent-session', 'insert-reference', 'copy-absolute-path', 'toggle-hidden-files', 'toggle-content-preview'])
       expect(container.querySelector(`header button[aria-label="${browserZh.togglePreview}"]`)).toBeNull()
-      expect(actions[4]).toMatchObject({ title: browserZh.togglePreview,
+      expect(actions[5]).toMatchObject({ title: browserZh.togglePreview,
         status: { kind: 'toggle', checked: true, label: browserZh.previewOn } })
-      await act(async () => { expect(await actions[4]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
+      await act(async () => { expect(await actions[5]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
       expect(container.querySelector('section[data-file-preview]')).toBeNull()
-      expect(panel.getActions!()[4]).toMatchObject({ status: { checked: false, label: browserZh.previewOff } })
-      expect(actions[4]!.status?.checked).toBe(true)
-      await act(async () => { expect(await actions[4]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
+      expect(panel.getActions!()[5]).toMatchObject({ status: { checked: false, label: browserZh.previewOff } })
+      expect(actions[5]!.status?.checked).toBe(true)
+      await act(async () => { expect(await actions[5]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
       expect(container.querySelector('section[data-file-preview]')).not.toBeNull()
-      expect(panel.getActions!()[4]!.status?.checked).toBe(true)
+      expect(panel.getActions!()[5]!.status?.checked).toBe(true)
       expect(await actions[0]!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(createNewSession).toHaveBeenLastCalledWith('other', executeArgs.signal) // File actions use its parent workspace.
+      expect(await actions[1]!.execute(executeArgs)).toEqual({ kind: 'completed' })
+      expect(workspaces.openRecentSession).toHaveBeenLastCalledWith('other', executeArgs.signal)
       connected = false
       expect(await actions[0]!.execute(executeArgs)).toEqual({ kind: 'failed', message: browserZh.disconnected })
       connected = true
@@ -196,22 +200,22 @@ describe('file browser palette panel', () => {
       expect(await actions[0]!.execute({ ...executeArgs, signal: cancellation.signal })).toEqual({ kind: 'cancelled' })
       expect(container.querySelector('input[type=checkbox]')).toBeNull()
       expect(container.querySelector('[data-path=".env"]')).toBeNull()
-      expect(actions[3]).toMatchObject({ title: browserZh.hidden,
+      expect(actions[4]).toMatchObject({ title: browserZh.hidden,
         status: { kind: 'toggle', checked: false, label: browserZh.hiddenHidden } })
-      await act(async () => { expect(await actions[3]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
+      await act(async () => { expect(await actions[4]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
       expect(container.querySelector('[data-path=".env"]')).not.toBeNull()
-      expect(panel.getActions!()[3]).toMatchObject({ title: browserZh.hidden,
+      expect(panel.getActions!()[4]).toMatchObject({ title: browserZh.hidden,
         status: { kind: 'toggle', checked: true, label: browserZh.hiddenShown } })
       // Reopening Actions reads the current state; the captured action stays immutable.
-      expect(actions[3]!.status?.checked).toBe(false)
-      await act(async () => { expect(await panel.getActions!()[3]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
-      expect(panel.getActions!()[3]!.status?.checked).toBe(false)
+      expect(actions[4]!.status?.checked).toBe(false)
+      await act(async () => { expect(await panel.getActions!()[4]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
+      expect(panel.getActions!()[4]!.status?.checked).toBe(false)
       expect(container.querySelector('[data-path=".env"]')).toBeNull()
       const aborted = new AbortController(); aborted.abort()
-      expect(await panel.getActions!()[3]!.execute({ ...executeArgs, signal: aborted.signal })).toEqual({ kind: 'cancelled' })
-      expect(panel.getActions!()[3]!.status?.checked).toBe(false)
       expect(await panel.getActions!()[4]!.execute({ ...executeArgs, signal: aborted.signal })).toEqual({ kind: 'cancelled' })
-      expect(panel.getActions!()[4]!.status?.checked).toBe(true)
+      expect(panel.getActions!()[4]!.status?.checked).toBe(false)
+      expect(await panel.getActions!()[5]!.execute({ ...executeArgs, signal: aborted.signal })).toEqual({ kind: 'cancelled' })
+      expect(panel.getActions!()[5]!.status?.checked).toBe(true)
       key = 'changed'
       await accept()
       expect(inputActions.insertReference).not.toHaveBeenCalled()
@@ -231,9 +235,9 @@ describe('file browser palette panel', () => {
       expect(container.querySelector('[data-mode=picker]')).toBeNull()
       expect(panel.getSnapshot().query).toBe('a.ts')
       exit?.(); exit = undefined
-      expect(await actions[2]!.execute(executeArgs)).toEqual({ kind: 'cancelled' })
       expect(await actions[3]!.execute(executeArgs)).toEqual({ kind: 'cancelled' })
       expect(await actions[4]!.execute(executeArgs)).toEqual({ kind: 'cancelled' })
+      expect(await actions[5]!.execute(executeArgs)).toEqual({ kind: 'cancelled' })
     } finally {
       unsubscribe?.(); await act(async () => root.unmount()); container.remove(); exit?.(); off()
     }
@@ -270,10 +274,10 @@ describe('file browser palette panel', () => {
       expect(await picker.accept('missing' as ItemId, args)).toMatchObject({ kind: 'failed' })
       expect(openPanel).not.toHaveBeenCalled()
       const actions = picker.getActions!('one' as ItemId, args)
-      expect(await actions[3]!.execute(args)).toEqual({ kind: 'stay' })
+      expect(await actions[4]!.execute(args)).toEqual({ kind: 'stay' })
       expect(clipboard).toHaveBeenCalledWith('/one/')
       items = []
-      expect(await actions[2]!.execute(args)).toEqual({ kind: 'cancelled' })
+      expect(await actions[3]!.execute(args)).toEqual({ kind: 'cancelled' })
       expect(insertReference).not.toHaveBeenCalled()
       items = [{ workspaceId: 'one', title: 'One', displayTitle: 'One', path: '/one', sessionIds: [] }]
       expect(await picker.accept('one' as ItemId, args)).toEqual({ kind: 'stay' })
