@@ -517,11 +517,10 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   }, [wide, searchOnExpand])
 
   // ── External search trigger surface ─────────────────────────────────────
-  // The search hole (`SEARCH_SLOT`) exists so an external plugin (dsh-hotkey)
-  // can drive THIS search state instead of guessing at DOM: the handle below
-  // is published through the slot's common inject face and mirrored on
-  // `window.__DSH_ENHANCED_WORKSPACE__`. The handle's shape is deliberately
-  // one capability per method:
+  // Our registered hotkey action drives THIS owner-local search handle.
+  // The generic hint hole (`SEARCH_SLOT`) carries only action metadata, never
+  // search callbacks. The legacy window mirror remains for compatibility.
+  // The handle's shape is deliberately one capability per method:
   //  - `focusSearch()` runs the SAME two-step the rail button runs — arm the
   //    `searchOnExpand` gesture, then request the shell expansion — so
   //    "focus while collapsed" and "focus while wide" are one code path (the
@@ -551,9 +550,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => installSearchHandle({ focus: focusSearch, setQuery: setSearchQuery, input: readSearchInput }),
     [focusSearch, setSearchQuery, readSearchInput],
   )
-  // Imperative mirror for hotkey actions: their `run` executes outside React
-  // and cannot hold slot props; `contract.ts` owns the key/shape, this only
-  // wires the live callbacks.
+  // Legacy imperative mirror for programmatic compatibility. Our hotkey
+  // action calls the owner-local handle directly and never reads this global.
   useEffect(() => {
     const mirror: EnhancedWorkspaceGlobal = {
       focusSearch,
@@ -800,7 +798,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // Owner share of the search hole. Deliberately empty (the slot publishes
   // the inject handle, not a conversation); the stable reference keeps the
   // renderSlot occurrence from churning child registrations on every render.
-  const searchOwner = useMemo<EnhancedSearchOwnerProps>(() => ({}), [])
+  const searchOwner = useMemo<EnhancedSearchOwnerProps>(() => ({
+    hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' },
+  }), [])
 
   const view = useMemo(
     () => ({
@@ -1168,7 +1168,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                   or whenever there is a query. Keep the outlet mounted so its
                   provider's lifecycle does not depend on typing.
                   The provider supplies shortcut text/metadata, not visual styles;
-                  slot props carry the common `inject` live search handle. */}
+                  owner props carry only versioned generic action metadata. */}
               <span className={query === '' ? css.searchHint : `${css.searchHint} ${css.searchHintHidden}`}>
                 {renderSlot(SEARCH_SLOT, searchOwner)}
               </span>

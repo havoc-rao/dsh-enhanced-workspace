@@ -42,6 +42,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { EnhancedWorkspaceBrowser } from './Browser.tsx'
 import installWorkspacePalette from './command-palette/install.ts'
+import { installWorkspaceSearchHotkey } from './search-hotkey.ts'
 import {
   createApprovalSeatPoller,
   APPROVAL_SEAT_PRECEDENCE,
@@ -53,7 +54,6 @@ import {
   FILE_TREE_UI_PROTOCOL_VERSION,
   resolveFileTreeUiServiceV2,
   SEARCH_SLOT,
-  searchHandle,
   type EnhancedWorkspaceInjected,
   type EnhancedWorkspacePersistence,
 } from './contract.ts'
@@ -173,6 +173,7 @@ export const inject = ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'locale
  */
 export function apply(ctx: ClientContext): void {
   installWorkspacePalette(ctx)
+  installWorkspaceSearchHotkey(ctx)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-enhanced-workspace: dictionaries')
 
   // Approval-status fallback seat (see approval-status.ts): publish the
@@ -300,16 +301,11 @@ export function apply(ctx: ClientContext): void {
       // declaration-less entry has no render authorization for it; the logo
       // sub-slots share the same fate (design doc §7.1).
       //
-      // The search hole rides the same convention. Its common `inject` face
-      // publishes the live `EnhancedSearchHandle` to every occupant AND to
-      // any plugin that waits on the declaration through
-      // `ctx.slots.inject(SEARCH_SLOT, …)`; `searchHandle` is the same
-      // singleton mirrored on `window.__DSH_ENHANCED_WORKSPACE__` and on the
-      // search input's stable DOM attribute — the three external trigger
-      // paths documented in contract.ts.
+      // Generic hint protocol: only action metadata is passed as owner props.
+      // Search behavior stays in our registered action, never in the provider.
       children: {
         [DIRECTORY_FLOW_SLOT]: { kind: 'single', scope: 'root' },
-        [SEARCH_SLOT]: { kind: 'single', scope: 'root', inject: searchHandle },
+        [SEARCH_SLOT]: { kind: 'single', scope: 'root' },
       },
       store: createEnhancedWorkspaceStore(),
       inject: injected,

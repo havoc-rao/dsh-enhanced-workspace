@@ -90,35 +90,15 @@ export function resolveFileTreeUiServiceV2(value: unknown): FileTreeUiServiceV2 
   return candidate as FileTreeUiServiceV2
 }
 
-/**
- * The enhanced browser's own SEARCH hole — the external trigger contract for
- * the session search field. Declared next to the directory-flow hole for the
- * same reason (the built-in `sidebar.workspaces` sub-slots are owned by the
- * built-in entry, which shadowing never unloads, so an external plugin cannot
- * reach the search through an official hole).
- *
- * Unlike the directory-flow hole (which hands the occupying picker an
- * `open`/`onPicked` conversation), this hole carries a COMMON INJECT FACE
- * declared at the slot level: every registered entry — and any plugin that
- * merely waits for the declaration through `ctx.slots.inject(SEARCH_SLOT, …)`
- * — receives {@link EnhancedSearchHandle}, so a hotkey plugin can drive the
- * real search state (focus the field, seed/clear the query, reach the live
- * input) instead of guessing at DOM. The declarative shape is a function
- * handle rather than owner/occupant conversation state: there is nothing for
- * an occupant to take over, only a capability to invoke.
- *
- * The key string is the cross-plugin protocol: external packages keep the
- * literal in sync (there is no shared type import across plugin bundles) and
- * the local typecheck enforces it at the register/render sites here.
- */
-export const SEARCH_SLOT = 'enhanced-workspace.workspace.search' as const
+/** Owner-unique generic hotkey hint hole. Providers recognize the suffix and
+ * versioned owner props only; no search business capability crosses this slot. */
+export const SEARCH_SLOT = 'enhanced-workspace.workspace.search.hotkeyHint' as const
 
 /**
- * The external search handle carried by {@link SEARCH_SLOT}'s common inject
- * face. Delivered to every registered entry through the slot props, to
- * `ctx.slots.inject(SEARCH_SLOT, …)` waiters, and mirrored on
- * `window.__DSH_ENHANCED_WORKSPACE__` for the imperative (hotkey-action)
- * path. Every method is live: it re-reads the mounted browser's state on each
+ * The owner-local search handle used by the registered hotkey handler.
+ * Legacy programmatic callers may still use the window mirror; the generic
+ * hint slot does not publish this handle. Every method is live: it re-reads
+ * the mounted browser's state on each
  * call, so a caller holding the handle across a sidebar fold/unfold keeps
  * working.
  */
@@ -178,11 +158,9 @@ export const SEARCH_INPUT_SELECTOR = `[${SEARCH_ATTR}="${SEARCH_INPUT_ATTR_VALUE
 export const SEARCH_RAIL_BUTTON_SELECTOR = `[${SEARCH_ATTR}="${SEARCH_RAIL_BUTTON_ATTR_VALUE}"]` as const
 
 /**
- * Global key of the imperative search mirror. A hotkey action's `run` has no
- * React access; this is its service-first path (mirroring dsh-hotkey's own
- * `window.__DSH_HOTKEY__` convention), with the slot handle and the DOM
- * selector as the other two paths. Installed by the mounted browser and
- * withdrawn on unmount.
+ * Legacy imperative search mirror for programmatic compatibility. Hotkey
+ * actions use the owner-local searchHandle directly, not this global or DOM.
+ * Installed by the mounted browser and withdrawn on unmount.
  */
 export const SEARCH_GLOBAL_KEY = '__DSH_ENHANCED_WORKSPACE__' as const
 
@@ -211,9 +189,8 @@ export interface EnhancedWorkspaceGlobal {
  * The mounted browser's live search implementation, registered by
  * `Browser.tsx` and read lazily by {@link searchHandle}. The reverse
  * direction of the dependency (component → contract, never the other way at
- * runtime) keeps this module free of React imports, so the inject face in
- * `index.tsx`, the global mirror, and component specs all share one handle
- * identity.
+ * runtime) keeps this module free of React imports, so the owner hotkey
+ * action, legacy global mirror, and component specs share one handle identity.
  */
 interface LiveSearch {
   focus: () => void
@@ -289,14 +266,14 @@ export interface EnhancedDirectoryFlowOwnerProps {
   onError: (message: string) => void
 }
 
-/**
- * Owner share of the enhanced search hole. Intentionally empty: the slot
- * exists to publish the {@link EnhancedSearchHandle} inject face, not to run
- * a conversation with an occupant (contrast the directory-flow hole above).
- * The type is declared rather than inlined so a future owner-supplied datum
- * has one place to land.
- */
-export interface EnhancedSearchOwnerProps {}
+/** Structural copy of the generic hotkey hint protocol (no provider import). */
+export interface EnhancedSearchOwnerProps {
+  hotkeyHint: {
+    version: 1
+    commandId: 'focus.workspaceSearch'
+    disabled?: boolean
+  }
+}
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface SlotMap {
@@ -306,17 +283,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'root'
       owner: EnhancedDirectoryFlowOwnerProps
     }
-    /**
-     * Search hole under the enhanced sidebar browser: a single/root cell with
-     * NO owner conversation — the slot's common `inject` face carries the
-     * live {@link EnhancedSearchHandle}, which every occupant receives on its
-     * props and which is also the external trigger contract.
-     */
+    /** Generic hint hole: the provider receives only versioned action metadata. */
     [SEARCH_SLOT]: {
       kind: 'single'
       scope: 'root'
       owner: EnhancedSearchOwnerProps
-      inject: EnhancedSearchHandle
     }
   }
 }

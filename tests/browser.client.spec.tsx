@@ -31,7 +31,6 @@ import {
   commitSearchQueryFromDom,
   searchHandle,
   type EnhancedDirectoryFlowOwnerProps,
-  type EnhancedSearchHandle,
   type EnhancedSearchOwnerProps,
   type EnhancedWorkspaceBrowserProps,
   type EnhancedWorkspaceGlobal,
@@ -41,6 +40,7 @@ import { zh } from '../src/client/locales.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
 import { sessionMention, workspaceMention } from '../src/client/reference.ts'
+import { workspaceSearchHotkeyAction } from '../src/client/search-hotkey.ts'
 
 const W = (id: string): WorkspaceId => id as WorkspaceId
 
@@ -143,13 +143,9 @@ let flowOwners: EnhancedDirectoryFlowOwnerProps[] = []
  *  fixture and re-renders to exercise the service path. */
 let fileTreeUiSeat: FileTreeUiServiceV2 | undefined = undefined
 
-/** Search-hole fixture: the owner object of every search `renderSlot` call,
- *  and the handle the (real) slot inject face would deliver to an occupant. */
+/** Generic hint fixture: versioned owner props from every renderSlot call. */
 let searchOwners: EnhancedSearchOwnerProps[] = []
 let searchOccupied = false
-/** The search handle captured the way a real external occupant receives it
- *  (slot props); asserted to be the shared contract singleton. */
-let capturedSearchHandle: EnhancedSearchHandle | null = null
 
 /** Minimal locale seat over the zh dictionary (the en translation shares the key union). */
 const t = ((key: string, params?: Record<string, string | number>): string => {
@@ -195,12 +191,9 @@ async function renderBrowser(
     renderSlot: ((key: string, owner: unknown) => {
       expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT]).toContain(key)
       if (key === SEARCH_SLOT) {
-        // The real slot machinery merges the declaration's common inject face
-        // (`EnhancedSearchHandle`) into the occupant's props; the fixture
-        // mirrors that by capturing the shared handle — exactly what an
-        // external occupant reads.
+        // Generic provider needs only these props, never search callbacks.
+        expect(owner).toEqual({ hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' } })
         searchOwners.push(owner as EnhancedSearchOwnerProps)
-        capturedSearchHandle = searchHandle
         // Real outlets retain this layout-neutral anchor even when empty.
         return <div data-slot={SEARCH_SLOT} style={{ display: 'contents' }}>
           {searchOccupied ? <span
@@ -364,7 +357,6 @@ beforeEach(() => {
   flowOwners = []
   searchOccupied = false
   searchOwners = []
-  capturedSearchHandle = null
   // Default posture: no fileTreeUi provider (missing service) — the browser
   // renders its built-in session rows.
   fileTreeUiSeat = undefined
@@ -1785,6 +1777,31 @@ describe('rail fold (shell collapse parity)', () => {
 })
 
 describe('external search trigger surface (slot handle + global mirror + DOM fallback)', () => {
+  it('owner action expands once, focuses the real input, and becomes unavailable on unmount', async () => {
+    vi.useFakeTimers()
+    try {
+      const props = await renderBrowser(defaultPersistence(), false, false)
+      const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, shiftKey: true, bubbles: true })
+      expect(workspaceSearchHotkeyAction.available!()).toBe(true)
+      // No second workspace-search listener is installed by the owner.
+      act(() => { window.dispatchEvent(event) })
+      expect(props.expandSidebar).not.toHaveBeenCalled()
+      act(() => { expect(workspaceSearchHotkeyAction.run({ event })).toBe(true) })
+      expect(props.expandSidebar).toHaveBeenCalledOnce()
+      await rerenderWith({ wide: true })
+      act(() => { vi.advanceTimersByTime(300) })
+      const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)!
+      expect(document.activeElement).toBe(input)
+      input.blur()
+      act(() => { expect(workspaceSearchHotkeyAction.run({ event })).toBe(true) })
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(document.activeElement).toBe(input)
+      act(() => { root.unmount() })
+      expect(workspaceSearchHotkeyAction.available!()).toBe(false)
+      expect(workspaceSearchHotkeyAction.run({ event })).toBe(false)
+    } finally { vi.useRealTimers() }
+  })
+
   it('wide: the shared handle seed + focus drives the real input and filter, and the global mirror exposes it', async () => {
     vi.useFakeTimers()
     try {
@@ -1792,8 +1809,8 @@ describe('external search trigger surface (slot handle + global mirror + DOM fal
       const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)
       expect(input, 'the DOM fallback marker addresses the input').not.toBeNull()
       expect(input!.getAttribute('aria-label'), 'the localized aria label is the second DOM anchor').toBe(zh.searchAria)
-      // The slot fixture captured the same singleton an external occupant gets.
-      expect(capturedSearchHandle).not.toBeNull()
+      // The generic hint fixture receives no search business handle.
+      expect(searchOwners.at(-1)).toEqual({ hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' } })
       expect(searchHandle.available, 'the mounted region publishes a live handle').toBe(true)
       expect(searchHandle.input()).toBe(input)
 
@@ -1896,8 +1913,8 @@ describe('external search trigger surface (slot handle + global mirror + DOM fal
     expect(document.activeElement).toBe(input)
     act(() => { buttonByAria(zh.clearSearch)!.focus() })
     expect(document.activeElement).toBe(buttonByAria(zh.clearSearch))
-    // The occupant's props ARE the inject face in the real renderer.
-    expect(capturedSearchHandle).toBe(searchHandle)
+    // Provider consumes the generic protocol, not an enhanced-search adapter.
+    expect(searchOwners.at(-1)).toEqual({ hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' } })
   })
 
   it('a populated query hides the hotkey hint even while blurred and clears on the first pointer click', async () => {

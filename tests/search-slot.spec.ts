@@ -1,14 +1,12 @@
 // @vitest-environment jsdom
 /**
- * Contract spec of the plugin-owned SEARCH hole (the external trigger
- * surface dsh-hotkey consumes). Two layers, both assertable without the real
+ * Contract spec of the generic owner-unique hotkeyHint hole and owner-local
+ * search surface. Two layers, both assertable without the real
  * React shell:
  *
  *  1. `SlotCore` (the pure registry behind `ctx.slots`) — the declaration
  *     built exactly like `index.tsx` declares it accepts the search child,
- *     and the declaration's common `inject` face IS the shared
- *     `searchHandle` singleton (this is what the slot machinery binds into
- *     every occupant's props);
+ *     and the generic hint declaration exposes no search `inject` face;
  *  2. the shared handle's unmounted semantics (no region mounted: `available`
  *     false, `focus`/`setQuery` no-ops, `input()` null) and the DOM fallback
  *     helper — the guarantees an external action relies on before/after the
@@ -35,7 +33,8 @@ import {
 
 describe('search slot contract (external trigger surface)', () => {
   it('uses the plugin namespace and the stable DOM markers', () => {
-    expect(SEARCH_SLOT).toBe('enhanced-workspace.workspace.search')
+    expect(SEARCH_SLOT).toBe('enhanced-workspace.workspace.search.hotkeyHint')
+    expect(SEARCH_SLOT.endsWith('.hotkeyHint')).toBe(true)
     expect(DIRECTORY_FLOW_SLOT).toBe('enhanced-workspace.workspace.directoryFlow')
     expect(SEARCH_GLOBAL_KEY).toBe('__DSH_ENHANCED_WORKSPACE__')
     expect(SEARCH_ATTR).toBe('data-dsh-enhanced-workspace')
@@ -45,7 +44,7 @@ describe('search slot contract (external trigger surface)', () => {
     expect(SEARCH_RAIL_BUTTON_SELECTOR).toBe('[data-dsh-enhanced-workspace="search-button"]')
   })
 
-  it('the declaration accepts both plugin holes and binds the shared handle as the search inject face', () => {
+  it('the declaration accepts the generic hint hole without exposing a search inject face', () => {
     const core = new SlotCore()
     // Exactly the two children `index.tsx` registers (same keys/kinds/inject).
     const disposeDeclaration = core.register(
@@ -53,14 +52,15 @@ describe('search slot contract (external trigger surface)', () => {
         name: 'root',
         children: {
           [DIRECTORY_FLOW_SLOT]: { kind: 'single', scope: 'root' },
-          [SEARCH_SLOT]: { kind: 'single', scope: 'root', inject: searchHandle },
+          [SEARCH_SLOT]: { kind: 'single', scope: 'root' },
         },
       } as never,
       (() => null) as never,
     )
     try {
       expect(core.spec(SEARCH_SLOT)).toMatchObject({ kind: 'single', scope: 'root' })
-      expect(core.specDynamic(SEARCH_SLOT)?.inject).toBe(searchHandle)
+      expect(core.specDynamic(SEARCH_SLOT)?.inject).toBeUndefined()
+      expect(core.spec('enhanced-workspace.workspace.search' as never)).toBeUndefined()
       // The occupant registers WITHOUT re-declaring the inject face: the
       // common face is the parent's. A foreign key would throw here.
       const disposeOccupant = core.register(
