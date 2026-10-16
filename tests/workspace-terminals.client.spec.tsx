@@ -57,7 +57,233 @@ beforeEach(() => {
 })
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.useRealTimers(); vi.restoreAllMocks() })
 
+function streamingService() {
+  const listeners: { scope: { sessionId: string; cwd?: string }; emit: (value: WorkspaceTerminalSummary) => void; fail: (error: unknown) => void; off: ReturnType<typeof vi.fn> }[] = []
+  const api = {
+    ...service(),
+    features: ['workspaceTerminalSummary', 'workspaceTerminalSummarySubscription'],
+    subscribeWorkspaceTerminalSummary: vi.fn((scope: { sessionId: string; cwd?: string }, emit: (value: WorkspaceTerminalSummary) => void, fail?: (error: unknown) => void) => {
+      const off = vi.fn()
+      listeners.push({ scope, emit, fail: fail!, off })
+      return off
+    }),
+  }
+  return { api, listeners }
+}
+
 describe('workspace terminal controls', () => {
+  it('keeps push listeners through provider registration instead of cancelling fresh handshakes', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    let providers: unknown[] = [{}]
+    let registry = () => {}
+    const pushApi = { ...api, getTerminalProviders: () => providers,
+      subscribe: (fn: () => void) => { registry = fn; return () => {} } }
+    const source = { getService: () => pushApi, subscribe: () => () => {} }
+    await render({ source, items: [workspace('a'), workspace('b')] })
+    act(() => listeners[0]!.emit(summary(4)))
+    // The service reconciles the affected backend before notifying consumers.
+    // Its newly opened socket may still be CONNECTING when registry fires.
+    act(() => { providers = [...providers, {}]; registry() })
+    expect(api.subscribeWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+    expect(listeners.every(listener => listener.off.mock.calls.length === 0)).toBe(true)
+    expect(host.querySelector('button span')?.textContent).toBe('4')
+    act(() => listeners[1]!.emit(summary(1)))
+    expect(host.querySelectorAll('button')[1]!.textContent).toContain('1')
+    await act(async () => { vi.advanceTimersByTime(30_000); registry() })
+    expect(api.getWorkspaceTerminalSummary).not.toHaveBeenCalled()
+    expect(api.subscribeWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+    await render({ source, visible: false })
+    expect(listeners.every(listener => listener.off.mock.calls.length === 1)).toBe(true)
+  })
+  it('accepts producer-authorized push recovery after policy failure without resubscribing', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    let providers: unknown[] = [{}]
+    let registry = () => {}
+    const pushApi = { ...api, getTerminalProviders: () => providers,
+      subscribe: (fn: () => void) => { registry = fn; return () => {} } }
+    await render({ source: { getService: () => pushApi, subscribe: () => () => {} } })
+    act(() => listeners[0]!.fail({ status: 403, retryable: false }))
+    expect(host.querySelector('button span')).toBeNull()
+    act(() => {
+      providers = [{}]
+      // Production services may synchronously publish while reconciling,
+      // before notify() reaches the consumer.
+      listeners[0]!.emit(summary(5))
+      registry()
+    })
+    expect(host.querySelector('button span')?.textContent).toBe('5')
+    expect(listeners[0]!.off).not.toHaveBeenCalled()
+    expect(api.subscribeWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
+  })
+  it('shows disconnected push state quietly, clears stale badges, and accepts recovery', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source })
+    act(() => listeners[0]!.emit(summary(7)))
+    act(() => listeners[0]!.fail(Object.assign(new Error('Remote terminal unavailable'), {
+      code: 'DISCONNECTED', status: 503, retryable: true,
+    })))
+    expect(warn).not.toHaveBeenCalled()
+    expect(host.querySelector('button span')).toBeNull()
+    expect(host.querySelector('button')?.title).toBe(en.workspaceTerminalsDisconnected)
+    expect(host.textContent).toContain(en.workspaceTerminalsDisconnectedCommands)
+    act(() => host.querySelector('button')!.click())
+    expect(api.openTab).toHaveBeenCalledWith({ type: 'workspace-terminals', target: 'bottom' }, { sessionId: 'a-1', cwd: '/a' })
+    await act(async () => { vi.advanceTimersByTime(30_000) })
+    expect(api.subscribeWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
+    expect(api.getWorkspaceTerminalSummary).not.toHaveBeenCalled()
+    act(() => listeners[0]!.emit(summary(3)))
+    expect(host.querySelector('button span')?.textContent).toBe('3')
+    expect(host.querySelector('button')?.title).not.toContain('disconnected')
+  })
+  it('does not let disconnected state suppress a later real failure or its diagnostics', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    await render({ source: { getService: () => api, subscribe: () => () => {} } })
+    act(() => listeners[0]!.fail({ code: 'DISCONNECTED', status: 503, retryable: true }))
+    const error = Object.assign(new Error('Remote terminal unavailable'), { code: 'UNAVAILABLE', status: 503, retryable: true })
+    act(() => { listeners[0]!.fail(error); listeners[0]!.fail(error) })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+      workspaceId: 'a', code: 'UNAVAILABLE', status: 503, retryable: true,
+    }), error)
+    expect(host.querySelector('button')?.title).toBe(en.workspaceTerminalsReadFailed)
+  })
+  it('retries legacy disconnected reads and recovers without fabricating zero terminals', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const api = service()
+    api.getWorkspaceTerminalSummary.mockRejectedValueOnce({ code: 'DISCONNECTED', status: 503, retryable: true })
+    await render({ source: { getService: () => api, subscribe: () => () => {} } })
+    expect(host.querySelector('button')?.title).toBe(en.workspaceTerminalsDisconnected)
+    expect(host.querySelector('button span')).toBeNull()
+    await act(async () => { vi.advanceTimersByTime(10_000) })
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+    expect(host.querySelector('button span')?.textContent).toBe('2')
+    expect(warn).not.toHaveBeenCalled()
+  })
+  it.each([
+    { code: 'DISCONNECTED', status: 403, retryable: true },
+    { code: 'DISCONNECTED', retryable: false },
+    { code: 'CLOSED', status: 503 },
+    { code: 'RETRIES_EXHAUSTED', retryable: false },
+    new Error('Remote terminal unavailable'),
+  ])('keeps policy and unclassified failures diagnostic: %j', async error => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const api = service()
+    api.getWorkspaceTerminalSummary.mockRejectedValue(error)
+    await render({ source: { getService: () => api, subscribe: () => () => {} } })
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('button')?.title).toBe(en.workspaceTerminalsReadFailed)
+  })
+  it('consumes pushed summaries without one-shot reads and releases hidden/closed observers', async () => {
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source, items: [workspace('a'), workspace('b')] })
+    expect(listeners.map(item => item.scope)).toEqual([{ sessionId: 'a-1', cwd: '/a' }, { sessionId: 'b-1', cwd: '/b' }])
+    await act(async () => { listeners[0]!.emit(summary()); vi.advanceTimersByTime(30_000) })
+    expect(host.querySelector('button span')?.textContent).toBe('2')
+    expect(api.getWorkspaceTerminalSummary).not.toHaveBeenCalled()
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(listeners[0]!.off).toHaveBeenCalledTimes(1)
+    expect(listeners[1]!.off).toHaveBeenCalledTimes(1)
+    act(() => listeners[0]!.emit(summary(9)))
+    expect(host.querySelector('button')).toBeNull()
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    expect(listeners).toHaveLength(4)
+    await render({ source, visible: false })
+    expect(listeners[2]!.off).toHaveBeenCalledTimes(1)
+    await render({ source })
+    expect(listeners).toHaveLength(5)
+  })
+  it('gates subscriptions on both feature and method', async () => {
+    const { api } = streamingService()
+    api.features = ['workspaceTerminalSummary']
+    await render({ source: { getService: () => api, subscribe: () => () => {} } })
+    expect(api.subscribeWorkspaceTerminalSummary).not.toHaveBeenCalled()
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
+  })
+  it.each([{ status: 403 }, { statusCode: 401 }, { code: 'FORBIDDEN' }, { code: 'UNAUTHORIZED' }, { retryable: false }])('pauses legacy policy errors across ticks, notifications and visibility: %j', async error => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    let notify = () => {}
+    let registry = () => {}
+    let providers: unknown[] = [{}]
+    const api = { ...service(), subscribe: (fn: () => void) => { registry = fn; return () => {} }, getTerminalProviders: () => providers }
+    api.getWorkspaceTerminalSummary.mockRejectedValue(error)
+    const source = { getService: () => api, subscribe: (fn: () => void) => { notify = fn; return () => {} } }
+    await render({ source })
+    await act(async () => { vi.advanceTimersByTime(60_000); notify(); registry() })
+    await render({ source, visible: false })
+    await render({ source })
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
+    // New effect resubscribes; unrelated store/registry notifications cannot resume policy reads.
+    await act(async () => { registry(); vi.advanceTimersByTime(20_000) })
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('button span')).toBeNull()
+    api.getWorkspaceTerminalSummary.mockResolvedValue(summary())
+    await act(async () => { providers = [{}]; registry() })
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+    expect(host.querySelector('button span')?.textContent).toBe('2')
+  })
+  it('keeps polling permitted scopes and ignores a legacy read completed while hidden', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const api = service()
+    const pending = deferred<WorkspaceTerminalSummary>()
+    api.getWorkspaceTerminalSummary.mockRejectedValueOnce({ status: 403 }).mockReturnValueOnce(pending.promise)
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source, items: [workspace('a'), workspace('b')] })
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await act(async () => pending.resolve(summary(9)))
+    expect(host.querySelector('button')).toBeNull()
+    act(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await act(async () => {})
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(3)
+    await act(async () => { vi.advanceTimersByTime(10_000) })
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(4)
+    expect(api.getWorkspaceTerminalSummary.mock.calls.slice(2)).toEqual([
+      [{ sessionId: 'b-1', cwd: '/b' }], [{ sessionId: 'b-1', cwd: '/b' }],
+    ])
+  })
+  it('clears pushed stale summaries on errors and ignores old service and binding callbacks', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const first = streamingService()
+    const second = streamingService()
+    let live = first.api
+    let notify = () => {}
+    const source = { getService: () => live, subscribe: (fn: () => void) => { notify = fn; return () => {} } }
+    await render({ source })
+    act(() => first.listeners[0]!.emit(summary()))
+    act(() => first.listeners[0]!.fail({ status: 403 }))
+    expect(host.querySelector('button span')).toBeNull()
+    expect(host.querySelector('button')?.title).toContain('Terminal status unavailable')
+    await act(async () => { vi.advanceTimersByTime(60_000); notify() })
+    expect(first.listeners).toHaveLength(1)
+    act(() => { live = second.api; notify(); first.listeners[0]!.emit(summary(9)); first.listeners[0]!.fail(new Error('late')) })
+    expect(first.listeners[0]!.off).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('button')).toBeNull()
+    act(() => second.listeners[0]!.emit(summary(1)))
+    await render({ source, items: [workspace('a', ['rebound'])] })
+    act(() => second.listeners[0]!.emit(summary(9)))
+    expect(host.querySelector('button')).toBeNull()
+    act(() => second.listeners[1]!.emit(summary(3)))
+    expect(host.querySelector('button span')?.textContent).toBe('3')
+    expect(second.api.getWorkspaceTerminalSummary).not.toHaveBeenCalled()
+  })
   it('uses public optional lookup in a real Cordis fiber without hard injection', async () => {
     const ctx = new Context()
     const api = service()
@@ -204,6 +430,24 @@ describe('workspace terminal controls', () => {
     expect(host.querySelector('button')).toBeNull()
     await act(async () => { live = service(); notify() })
     expect(host.querySelector('button')).not.toBeNull()
+  })
+  it('preserves each remote workspace session and mirror cwd without substituting the active session', async () => {
+    const api = service()
+    const remote = [
+      { ...workspace('remote-a', ['session-remote-a']), path: '/Users/test/.dsh/remote-workspaces/ssh-carrier-a/project' },
+      { ...workspace('remote-b', ['session-remote-b']), path: '/Users/test/.dsh/remote-workspaces/ssh-carrier-b/project' },
+    ]
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source, items: remote })
+    expect(api.getWorkspaceTerminalSummary.mock.calls).toEqual([
+      [{ sessionId: 'session-remote-a', cwd: remote[0]!.path }],
+      [{ sessionId: 'session-remote-b', cwd: remote[1]!.path }],
+    ])
+    act(() => host.querySelectorAll('button')[1]!.click())
+    expect(api.openTab).toHaveBeenCalledWith(
+      { type: 'workspace-terminals', target: 'bottom' },
+      { sessionId: 'session-remote-b', cwd: remote[1]!.path },
+    )
   })
   it('does not query workspaces without known sessions or show exited-only terminals', async () => {
     const api = service()
