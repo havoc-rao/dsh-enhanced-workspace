@@ -56,6 +56,21 @@ describe('observeRecentRetention', () => {
     },
   )
 
+  it('retains terminal-busy workspaces and starts grace only after both terminal and session activity clear', () => {
+    const rows = [workspace('term'), workspace('idle')]
+    const active = observeRecentRetention(new Map(), rows, NOW, new Set(['term', 'deleted']))
+    expect([...active]).toEqual([['term', null]])
+    const sessionActive = observeRecentRetention(active, [workspace('term', { ongoing: 1 })], NOW + 100)
+    expect(sessionActive.get('term')).toBeNull()
+    const terminalActive = observeRecentRetention(sessionActive, rows, NOW + 200, new Set(['term']))
+    expect(terminalActive.get('term')).toBeNull()
+    const clearedAt = NOW + 300
+    const idle = observeRecentRetention(terminalActive, rows, clearedAt)
+    expect(idle.get('term')).toBe(clearedAt + RECENT_STATUS_GRACE_MS)
+    expect(observeRecentRetention(idle, rows, clearedAt + 100)).toBe(idle)
+    expect(observeRecentRetention(idle, rows, clearedAt + RECENT_STATUS_GRACE_MS).has('term')).toBe(false)
+  })
+
   it('starts the grace period only when the last status clears', () => {
     const active = observeRecentRetention(new Map(), [
       workspace('a', { ongoing: 1, warning: 1 }),

@@ -30,6 +30,7 @@ import {
   remoteMachineLabel,
 } from './remote-git.ts'
 import css from './Browser.module.css'
+import { WorkspaceTerminalCommands } from './workspace-terminals.tsx'
 
 /**
  * Portal events bubble through the React tree into fileTreeUi's owning row.
@@ -221,7 +222,8 @@ function hoverTimeLabel(updatedAt: number, now: number, t: HoverTranslate): stri
 }
 
 /** Hover-card body: display directory path and absolute creation time. */
-export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, status }: {
+export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, status, workspaceId }: {
+  workspaceId?: string | undefined
   label: string
   /** The workspace's host directory; absent keeps the card title + time only. */
   cwd: string | undefined
@@ -277,6 +279,7 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
         <div className={css.hoverPath}>{cwd}</div>
       </>}
       <div className={css.hoverTime}>{createdLabel(createdAt, t)}</div>
+      <WorkspaceTerminalCommands workspaceId={workspaceId} t={t} />
       {/* The collapsed-dir marker's detail: each nonzero session-state count
           renders a live status line in the session card's own status-line
           language, top-priority first (waiting > working > completed). */}

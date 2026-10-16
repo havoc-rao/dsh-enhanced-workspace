@@ -12,6 +12,11 @@ export const NS = 'enhancedWorkspace'
 /** Chinese dictionary (the key union — `en` mirrors it exactly). */
 export const zh = {
   workspaces: '工作区',
+  workspaceTerminalsSummary: '工作区终端：{busy} 个忙碌 / {total} 个运行中（{unknown} 个活动状态未知）；打开终端面板',
+  workspaceTerminalsCommands: '运行中的 CLI',
+  workspaceTerminalsCommandsUnknown: '未知（暂未识别）',
+  workspaceTerminalsOpenFailed: '无法打开工作区终端面板，请重试',
+  workspaceTerminalsReadFailed: '无法读取终端状态；仍可打开工作区终端面板，详情见控制台',
   addWorkspace: '添加工作区',
   searchPlaceholder: '搜索会话',
   searchAria: '搜索会话',
@@ -128,6 +133,11 @@ export const zh = {
 /** English dictionary (same key union as {@link zh}). */
 export const en: Record<EnhancedWorkspaceKey, string> = {
   workspaces: 'Workspaces',
+  workspaceTerminalsSummary: 'Workspace terminals: {busy} busy / {total} running ({unknown} activity unknown); open terminal panel',
+  workspaceTerminalsCommands: 'Running CLIs',
+  workspaceTerminalsCommandsUnknown: 'Unknown (not yet identified)',
+  workspaceTerminalsOpenFailed: 'Unable to open workspace terminal panel; please retry',
+  workspaceTerminalsReadFailed: 'Terminal status unavailable; open workspace terminal panel (see console for details)',
   addWorkspace: 'Add workspace',
   searchPlaceholder: 'Search sessions',
   searchAria: 'Search sessions',

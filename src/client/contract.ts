@@ -21,6 +21,7 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
 import type { GitProbeResultJSON } from '../shared/git.ts'
 import type { RemoteGitSource } from './remote-git.ts'
+import type { WorkspaceTerminalSource } from './workspace-terminals.tsx'
 import type {
   InjectFace,
   PropsLocale,
@@ -311,6 +312,8 @@ export interface EnhancedWorkspacePersistence {
  * the framework hooks; these are the Host actions the region drives.
  */
 export interface EnhancedWorkspaceInjected {
+  /** Optional structural betterSidebar bridge; absent providers hide terminal controls. */
+  workspaceTerminals?: WorkspaceTerminalSource
   /** Picking-share hooks compartment: the renderer binds each source into a
    *  `use<Name>` selector hook on the component props. */
   hooks: {

@@ -1751,12 +1751,13 @@ export function observeRecentRetention(
   previous: ReadonlyMap<string, number | null>,
   rows: readonly WorkspaceLeaf[],
   now: number,
+  busyTerminalWorkspaceIds: ReadonlySet<string> = new Set(),
 ): ReadonlyMap<string, number | null> {
   const next = new Map<string, number | null>()
   for (const row of rows) {
     if (row.workspaceId === undefined) continue
     const id = row.workspaceId
-    if (Object.values(row.status).some(count => count > 0)) {
+    if (busyTerminalWorkspaceIds.has(id) || Object.values(row.status).some(count => count > 0)) {
       next.set(id, null)
     } else if (previous.has(id)) {
       const deadline = previous.get(id) === null ? now + RECENT_STATUS_GRACE_MS : previous.get(id)!
@@ -1801,6 +1802,8 @@ export interface RecentsNode extends WorkspaceLeaf {
  * @param statuses - per-session UI-status facts (defaults to none).
  * @param retention - transient status observations / grace deadlines.
  * @param now - current time for expiry (injected by timer/tests).
+ * @param busyTerminalWorkspaceIds - terminal-busy workspaces retained like session
+ * activity, without changing session indicators, recency scores, or ordering.
  * @returns recency rows in display order.
  */
 export function deriveRecentWorkspaces(
@@ -1813,6 +1816,7 @@ export function deriveRecentWorkspaces(
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
   retention: ReadonlyMap<string, number | null> = new Map(),
   now: number = Date.now(),
+  busyTerminalWorkspaceIds: ReadonlySet<string> = new Set(),
 ): RecentsNode[] {
   const archived = new Set(archivedSessionIds)
   const expandedGroups = expandedGroupKeys(view)
@@ -1838,8 +1842,9 @@ export function deriveRecentWorkspaces(
     || (left.node.key < right.node.key ? -1 : 1))
   return scored
     .filter((entry, index) => {
-      if (index < limit || Object.values(entry.node.status).some(count => count > 0)) return true
       const id = entry.node.workspaceId
+      if (index < limit || Object.values(entry.node.status).some(count => count > 0)
+        || (id !== undefined && busyTerminalWorkspaceIds.has(id))) return true
       if (id === undefined || !retention.has(id)) return false
       const deadline = retention.get(id)
       // Active in the last committed observation: bridge the clearing render

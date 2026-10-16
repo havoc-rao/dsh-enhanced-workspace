@@ -108,6 +108,19 @@ dsh plugin --profile <name> add dsh-enhanced-workspace
 `cordis.patch.yml` 随 `dsh.profile.bundles` 协调自动挂载；客户端 half 经
 `dsh.plugin.json` 的 `client.main`（`lib/client-registry.js`）加载。
 
+## 可选 betterSidebar 工作区终端联动
+
+同时装载支持 `workspaceTerminalSummary` 的 betterSidebar 时，真实工作区行（包括最近使用区和 fileTreeUi 框架渲染）显示终端图标：
+
+- 成功读取时仅 `total > 0` 显示；读取失败／数据不合法时保留可打开面板的诊断入口，不显示忙碌数字。右上角只在 `busy > 0` 时显示忙碌数量。`total = busy + idle + unknown`，已退出进程不计入 total；unknown 不冒充 busy。
+- 图标采用低对比单色线框，忙碌数量为无底色的小号角标，悬停时提亮。工作区浮卡共享同一份统计，展示可选 `runningCommands: {name,count}[]` 的 CLI 可执行程序名（同名合并为 `codex ×2`）；旧 provider／未识别部分显示未知，不泄露完整命令参数或路径，也不从终端标题猜测。明确无运行 CLI 时省略该行。
+- Tooltip 提供忙碌、运行中总数和未知活动数。点击仅调用 `openTab({type:'workspace-terminals',target:'bottom'}, scope)`，不会切换当前会话、展开工作区或隐式新建／重启终端。
+- 通过公开的 `ctx.get('betterSidebar')` 结构化可选探测，检查 features（或 snapshot.features）能力和方法；无跨插件运行时 import、无强制 inject（不能直接读取未 inject 的 `ctx.betterSidebar`，Cordis 会抛错）。能力缺席或无已知 sessionId 时隐藏入口；已提供但不兼容的服务、读取异常及非法数据按故障周期输出一次控制台诊断，读取失败不伪装为 0、不保留过期 busy 数字。
+- 每个已注册工作区选其账户中的第一个已知 sessionId 作锚点，附工作区 cwd；provider 以 session 权威解析工作区并负责远端隔离，本插件不扫描本地进程、不执行 fallback。
+- 展开的浏览区在文档可见时每 10 秒刷新，每工作区一次，最近区／主列表共享结果；慢请求去重，服务卸载和工作区／锚点变更隔离晚到响应。隐藏页面暂停请求，恢复可见立即刷新。
+
+协议：`getWorkspaceTerminalSummary(scope:{sessionId:string;cwd?:string}): Promise<{total:number;busy:number;idle:number;unknown:number;exited:number}>`。纯只读统计，服务端错误与 provider 不可用不等同于空终端列表。
+
 ## 可选 Command Palette 联动
 
 同时装载 `@deepseek-ai/dsh-client-ui-command-palette` 时，本插件向其

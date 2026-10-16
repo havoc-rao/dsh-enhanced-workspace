@@ -242,6 +242,35 @@ async function renderBrowser(
   return latestProps
 }
 
+describe('workspace terminal integration', () => {
+  it('shares one summary per workspace across main and recent rows and isolates clicks', async () => {
+    await renderBrowser()
+    const getWorkspaceTerminalSummary = vi.fn(async () => ({ total: 4, busy: 2, idle: 1, unknown: 1, exited: 7, runningCommands: [{ name: 'claude', count: 2 }] }))
+    const openTab = vi.fn()
+    await rerenderWith({ workspaceTerminals: {
+      getService: () => ({ features: ['workspaceTerminalSummary'], getWorkspaceTerminalSummary, openTab }),
+      subscribe: () => () => {},
+    } })
+    expect(getWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+    expect(getWorkspaceTerminalSummary).toHaveBeenCalledWith({ sessionId: 's1', cwd: '/projects/w-art' })
+    const buttons = container.querySelectorAll<HTMLButtonElement>('button[aria-label^="工作区终端"]')
+    expect(buttons.length).toBeGreaterThanOrEqual(2)
+    const button = buttons[0]!
+    const row = button.closest('[role="treeitem"]')!
+    const expanded = row.getAttribute('aria-expanded')
+    click(button)
+    expect(row.getAttribute('aria-expanded')).toBe(expanded)
+    expect(openTab).toHaveBeenCalledTimes(1)
+    expect(latestProps.startSession).not.toHaveBeenCalled()
+    expect(latestProps.open).not.toHaveBeenCalled()
+    act(() => { row.dispatchEvent(new Event('pointerover', { bubbles: true })) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)) })
+    expect(document.body.textContent).toContain('运行中的 CLI')
+    expect(document.body.textContent).toContain('claude ×2')
+    expect(getWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+  })
+})
+
 /** Re-render the mounted browser with overridden props (shell fold flip). */
 async function rerenderWith(overrides: Partial<EnhancedWorkspaceBrowserProps>): Promise<void> {
   await act(async () => {

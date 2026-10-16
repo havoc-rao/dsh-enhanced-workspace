@@ -228,6 +228,33 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
   return latestProps
 }
 
+describe('framework workspace terminal integration', () => {
+  it('renders shared terminal trailing controls without toggling framework rows', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    const getWorkspaceTerminalSummary = vi.fn(async () => ({ total: 3, busy: 1, idle: 1, unknown: 1, exited: 0, runningCommands: [{ name: 'codex', count: 1 }] }))
+    const openTab = vi.fn()
+    const service = { features: ['workspaceTerminalSummary'], getWorkspaceTerminalSummary, openTab }
+    latestProps.workspaceTerminals = { getService: () => service, subscribe: () => () => {} }
+    await rerender()
+    expect(getWorkspaceTerminalSummary).toHaveBeenCalledTimes(WORKSPACES.length)
+    const button = container.querySelector<HTMLButtonElement>('button[aria-label^="工作区终端"]')!
+    expect(button).not.toBeNull()
+    expect(button.querySelector('span')?.textContent).toBe('1')
+    const row = button.closest('[role="treeitem"]')!
+    const expanded = row.getAttribute('aria-expanded')
+    act(() => button.click())
+    expect(row.getAttribute('aria-expanded')).toBe(expanded)
+    expect(openTab).toHaveBeenCalledTimes(1)
+    expect(latestProps.startSession).not.toHaveBeenCalled()
+    pointerEnter(row.querySelector<HTMLElement>('[data-dsw-enh-hover-anchor]')!)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 700)) })
+    expect(document.body.textContent).toContain('运行中的 CLI')
+    expect(document.body.textContent).toContain('codex')
+    expect(getWorkspaceTerminalSummary).toHaveBeenCalledTimes(WORKSPACES.length)
+  })
+})
+
 /** Re-render the mounted browser (flips the fileTreeUi seat snapshot). */
 async function rerender(): Promise<void> {
   await act(async () => {

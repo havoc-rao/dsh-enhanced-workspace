@@ -62,6 +62,7 @@ import { NS, en, zh, type EnhancedWorkspaceKey } from './locales.ts'
 import { createGitProbe, createPersistence } from './persistence.ts'
 import { createRemoteGitSource } from './remote-git.ts'
 import { createEnhancedWorkspaceStore } from './store.ts'
+import { createWorkspaceTerminalSource } from './workspace-terminals.tsx'
 
 export type { EnhancedWorkspaceBrowserProps, EnhancedWorkspaceInjected } from './contract.ts'
 export type { EnhancedWorkspaceKey } from './locales.ts'
@@ -222,7 +223,10 @@ export function apply(ctx: ClientContext): void {
   // activations — getSnapshot re-reads ctx.get every call.
   const readFileTreeUi = createFileTreeUiResolver(() => ctx.get(FILE_TREE_UI_SERVICE))
 
+  const workspaceTerminals = createWorkspaceTerminalSource(ctx)
+
   const injected = (): EnhancedWorkspaceInjected => ({
+    workspaceTerminals,
     // Picking-share hooks compartment: the renderer binds `directoryFlow`
     // into the `useDirectoryFlow` selector hook on the browser props, so the
     // add entry reacts to the hole's occupancy (hide nothing, but switch

@@ -100,6 +100,7 @@ import {
   type InputDialogState,
   type MoveToDialogState,
 } from './Dialogs.tsx'
+import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
 import {
   deriveFlat,
@@ -413,6 +414,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // Subscribed at this top level so provide/unload flips the whole tree
   // between the two renderings without a remount.
   const fileTreeUi = useFileTreeUi(identity)
+  const terminalEntries = useWorkspaceTerminals(props.workspaceTerminals, workspaces.items, wide && workspaces.phase === 'ready')
 
   // ── Git probe (derived cache, never persisted) ──────────────────────────
   // The repo index lives in browser state, not the envelope: it is a
@@ -822,13 +824,17 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // switches neither clear nor prolong a running grace period.
   const [recentRetention, setRecentRetention] = useState<ReadonlyMap<string, number | null>>(() => new Map())
   const [recentClock, setRecentClock] = useState(() => Date.now())
+  const busyTerminalWorkspaceIds = useMemo(
+    () => new Set([...terminalEntries].filter(([, entry]) => (entry.summary?.busy ?? 0) > 0).map(([id]) => id)),
+    [terminalEntries],
+  )
   const retentionRows = useMemo(
     () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, Infinity, view, workspaces.archivedSessionIds, statuses),
     [workspaces.items, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses],
   )
   useEffect(() => {
-    setRecentRetention(previous => observeRecentRetention(previous, retentionRows, Date.now()))
-  }, [retentionRows, recentClock])
+    setRecentRetention(previous => observeRecentRetention(previous, retentionRows, Date.now(), busyTerminalWorkspaceIds))
+  }, [retentionRows, recentClock, busyTerminalWorkspaceIds])
   useEffect(() => {
     const deadlines = [...recentRetention.values()].filter((deadline): deadline is number => deadline !== null)
     if (deadlines.length === 0) return
@@ -836,8 +842,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     return () => clearTimeout(timer)
   }, [recentRetention])
   const recents = useMemo(
-    () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, recentRetention, Date.now()),
-    [workspaces.items, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, recentRetention, recentClock],
+    () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, recentRetention, Date.now(), busyTerminalWorkspaceIds),
+    [workspaces.items, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, recentRetention, recentClock, busyTerminalWorkspaceIds],
   )
   const flat = useMemo(
     () => deriveFlat(sessions, workspaces.archivedSessionIds, statuses),
@@ -1215,6 +1221,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       {/* Always-mounted seat keeps the region's flex slot while the tree
           itself is wide-only. */}
       <div className={css.scroll}>
+        <WorkspaceTerminalsContext.Provider value={terminalEntries}>
         {wide && (searching
           ? searchEmpty
             ? (
@@ -1256,6 +1263,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               query={query}
               fileTreeUi={fileTreeUi}
             />)}
+        </WorkspaceTerminalsContext.Provider>
       </div>
       {createFolderTarget !== null && (
         <InputDialog
@@ -2392,6 +2400,7 @@ function LeafRow(props: {
         {leaf.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
       </span>
       <span className={css.rowLabel}>{leaf.label}</span>
+      <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />
       {gitAggregate.kind === 'multi' && (
         <span className={css.gitPillMulti} title={`${gitAggregate.trees.length} 棵树的会话`}>
           {gitAggregate.trees.length} 棵
@@ -2486,6 +2495,7 @@ function LeafRow(props: {
           <HoverCardSurfaceSync>
             <WorkspaceHoverContent
               label={leaf.label}
+              workspaceId={leaf.workspaceId}
               cwd={leaf.cwd}
               createdAt={leaf.createdAt ?? 0}
               t={callbacks.t}
@@ -3614,6 +3624,7 @@ function leafRowModel(props: {
             <HoverCardSurfaceSync>
               <WorkspaceHoverContent
                 label={leaf.label}
+                workspaceId={leaf.workspaceId}
                 cwd={leaf.cwd}
                 createdAt={leaf.createdAt ?? 0}
                 t={callbacks.t}
@@ -3652,7 +3663,7 @@ function leafRowModel(props: {
         onSelectToggle: () => props.select.toggle('workspace', leaf.workspaceId as string),
       }
       : {}),
-    ...(gitPillMulti === undefined ? {} : { trailing: gitPillMulti }),
+    trailing: <><WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />{gitPillMulti}</>,
     ...(dropZone === undefined ? {} : { dropState: dropZone }),
     ...(!hasAccount
       ? {}

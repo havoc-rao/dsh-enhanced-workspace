@@ -742,6 +742,22 @@ describe('deriveRecentWorkspaces', () => {
     expect(rows.map(row => row.workspaceId)).toEqual([W('a')])
   })
 
+  it('retains all terminal-busy workspaces beyond the budget without changing order or session status', () => {
+    const workspaces = [
+      workspace('term-a', [], '2026-01-01T00:00:00.000Z'),
+      workspace('term-b', [], '2026-02-01T00:00:00.000Z'),
+      workspace('idle', [], '2026-03-01T00:00:00.000Z'),
+      workspace('recent', [], '2026-09-01T00:00:00.000Z'),
+    ]
+    const sessions = sessionState([])
+    const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
+    const rows = deriveRecentWorkspaces(workspaces, sessions, {}, 1, view, [], undefined, new Map(), 1000,
+      new Set(['term-a', 'term-b', 'recent', 'deleted']))
+    expect(rows.map(row => row.workspaceId)).toEqual([W('recent'), W('term-b'), W('term-a')])
+    expect(rows.every(row => Object.values(row.status).every(count => count === 0))).toBe(true)
+    expect(deriveRecentWorkspaces(workspaces, sessions, {}, 1, view).map(row => row.workspaceId)).toEqual([W('recent')])
+  })
+
   it('unions the recent budget with all status-bearing workspaces without a cap, duplicates, or status promotion', () => {
     const base = Date.parse('2026-09-01T00:00:00.000Z')
     const ids = Array.from({ length: 18 }, (_, index) => `retained-${index}`)
