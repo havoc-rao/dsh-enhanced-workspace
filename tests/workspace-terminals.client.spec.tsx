@@ -72,6 +72,82 @@ function streamingService() {
 }
 
 describe('workspace terminal controls', () => {
+  it('keeps passive exhaustion quiet, preserves panel access, and accepts push recovery without retries', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source, items: [workspace('a'), workspace('b')] })
+    act(() => {
+      listeners[0]!.emit(summary(8))
+      for (const listener of listeners) listener.fail({ code: 'RETRIES_EXHAUSTED', retryable: false })
+    })
+    expect(host.querySelector('button span')).toBeNull()
+    expect(host.querySelector('button')?.title).toBe(en.workspaceTerminalsRetriesExhausted)
+    expect(host.textContent).toContain(en.workspaceTerminalsRetriesExhaustedCommands)
+    act(() => host.querySelector('button')!.click())
+    expect(api.openTab).toHaveBeenCalledWith({ type: 'workspace-terminals', target: 'bottom' }, { sessionId: 'a-1', cwd: '/a' })
+    expect(warn).not.toHaveBeenCalled()
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(warn).not.toHaveBeenCalled()
+    act(() => { listeners[0]!.fail({ code: 'RETRIES_EXHAUSTED' }); vi.advanceTimersByTime(30_000) })
+    expect(warn).not.toHaveBeenCalled()
+    expect(api.subscribeWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+    expect(api.getWorkspaceTerminalSummary).not.toHaveBeenCalled()
+    act(() => { listeners[0]!.emit(summary(3)); listeners[0]!.fail({ code: 'RETRIES_EXHAUSTED' }); vi.advanceTimersByTime(1_000) })
+    expect(warn).not.toHaveBeenCalled()
+    act(() => listeners[0]!.fail(new Error('unexpected')))
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+  it('never warns for idle exhaustion across visibility, long intervals and removal', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source })
+    act(() => { listeners[0]!.fail({ code: 'RETRIES_EXHAUSTED' }); vi.advanceTimersByTime(1_000) })
+    await render({ source, visible: false })
+    await render({ source })
+    act(() => { listeners[1]!.fail({ code: 'RETRIES_EXHAUSTED' }); vi.advanceTimersByTime(1_000) })
+    expect(warn).not.toHaveBeenCalled()
+    act(() => { vi.advanceTimersByTime(600_000); listeners[1]!.fail({ code: 'RETRIES_EXHAUSTED' }); vi.advanceTimersByTime(1_000) })
+    expect(warn).not.toHaveBeenCalled()
+    act(() => { listeners[1]!.emit(summary()); listeners[1]!.fail({ code: 'RETRIES_EXHAUSTED' }) })
+    await render({ source, items: [] })
+    act(() => vi.advanceTimersByTime(1_000))
+    expect(warn).not.toHaveBeenCalled()
+  })
+  it('preserves exhausted legacy state while respecting non-retryable errors', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const api = service()
+    api.getWorkspaceTerminalSummary.mockRejectedValue({ code: 'RETRIES_EXHAUSTED', retryable: false })
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source })
+    await act(async () => vi.advanceTimersByTime(30_000))
+    await render({ source, visible: false })
+    await render({ source })
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
+    expect(host.querySelector('button')?.title).toBe(en.workspaceTerminalsRetriesExhausted)
+  })
+  it('reconciles workspace additions, reordering, removal and rebinding without restarting unaffected streams', async () => {
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source, items: [workspace('a'), workspace('b')] })
+    act(() => listeners[0]!.emit(summary(4)))
+    await render({ source, items: [workspace('b'), workspace('a'), workspace('c')] })
+    expect(listeners).toHaveLength(3)
+    expect(listeners[0]!.off).not.toHaveBeenCalled()
+    expect(listeners[1]!.off).not.toHaveBeenCalled()
+    expect(host.querySelector('button')!.textContent).toContain('4')
+    await render({ source, items: [workspace('a', ['new-a']), workspace('c')] })
+    expect(listeners).toHaveLength(4)
+    expect(listeners[0]!.off).toHaveBeenCalledTimes(1)
+    expect(listeners[1]!.off).toHaveBeenCalledTimes(1)
+    expect(listeners[2]!.off).not.toHaveBeenCalled()
+    act(() => { listeners[0]!.emit(summary(9)); listeners[0]!.fail(new Error('late')) })
+    expect(host.querySelector('button span')).toBeNull()
+    act(() => listeners[3]!.emit(summary(2)))
+    expect(host.querySelector('button span')?.textContent).toBe('2')
+    expect(api.getWorkspaceTerminalSummary).not.toHaveBeenCalled()
+  })
   it('keeps push listeners through provider registration instead of cancelling fresh handshakes', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { api, listeners } = streamingService()
@@ -168,7 +244,7 @@ describe('workspace terminal controls', () => {
     { code: 'DISCONNECTED', status: 403, retryable: true },
     { code: 'DISCONNECTED', retryable: false },
     { code: 'CLOSED', status: 503 },
-    { code: 'RETRIES_EXHAUSTED', retryable: false },
+    { code: 'RETRIES_EXHAUSTED', status: 403, retryable: false },
     new Error('Remote terminal unavailable'),
   ])('keeps policy and unclassified failures diagnostic: %j', async error => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})

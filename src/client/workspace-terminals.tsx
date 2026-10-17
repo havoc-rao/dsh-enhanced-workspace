@@ -69,6 +69,7 @@ interface TerminalEntry {
   summary?: WorkspaceTerminalSummary
   /** An explicit provider state, never inferred from a path or error message. */
   disconnected?: boolean
+  retriesExhausted?: boolean
   service: WorkspaceTerminalService
 }
 export const WorkspaceTerminalsContext = createContext<ReadonlyMap<string, TerminalEntry>>(new Map())
@@ -86,6 +87,15 @@ export function isWorkspaceTerminalPolicyError(error: unknown): boolean {
 export function isWorkspaceTerminalDisconnected(error: unknown): boolean {
   if (error === null || typeof error !== 'object' || isWorkspaceTerminalPolicyError(error)) return false
   return (error as { code?: unknown }).code === 'DISCONNECTED'
+}
+
+/** retryable=false also describes an exhausted budget, not necessarily permission denial. */
+function isRetriesExhausted(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const item = error as { code?: unknown; status?: unknown; statusCode?: unknown }
+  return item.code === 'RETRIES_EXHAUSTED'
+    && ![401, 403, '401', '403'].includes(item.status as number)
+    && ![401, 403, '401', '403'].includes(item.statusCode as number)
 }
 
 function supportsSummarySubscription(service: WorkspaceTerminalService): boolean {
@@ -109,7 +119,8 @@ export function useWorkspaceTerminals(
     const sessionId = workspace.sessionIds[0]
     return sessionId === undefined ? [] : [{ id: workspace.workspaceId, sessionId, cwd: workspace.path }]
   }))
-  const policy = useRef<{ service: WorkspaceTerminalService | undefined; providers: readonly unknown[]; blocked: Set<string> }>({ service: undefined, providers: [], blocked: new Set() })
+  const reconcileScopes = useRef<((key: string) => void) | undefined>(undefined)
+  const policy = useRef<{ service: WorkspaceTerminalService | undefined; providers: readonly unknown[]; blocked: Map<string, boolean> }>({ service: undefined, providers: [], blocked: new Map() })
   useEffect(() => {
     let disposed = false
     let generation = 0
@@ -122,11 +133,13 @@ export function useWorkspaceTerminals(
     const pending = new Set<string>()
     const observers = new Map<string, () => void>()
     const failedScopes = new Set<string>()
-    const scopes = JSON.parse(scopesKey) as { id: string; sessionId: string; cwd: string }[]
+    const scopeTokens = new Map<string, object>()
+    let scopes = JSON.parse(scopesKey) as { id: string; sessionId: string; cwd: string }[]
     const stop = (): void => {
       generation++
       active = false
       pending.clear()
+      scopeTokens.clear()
       window.clearInterval(interval)
       interval = undefined
       for (const off of observers.values()) off()
@@ -137,19 +150,24 @@ export function useWorkspaceTerminals(
       if (!active || service === undefined) return
       const current = service
       const requestGeneration = generation
-      const valid = (): boolean => !disposed && active && generation === requestGeneration
       for (const { id, sessionId, cwd } of scopes) {
+        let token = scopeTokens.get(id)
+        if (!token) { token = {}; scopeTokens.set(id, token) }
+        const valid = (): boolean => !disposed && active && generation === requestGeneration && scopeTokens.get(id) === token
         const scope = { sessionId, cwd }
         const key = JSON.stringify(scope)
         if (policy.current.blocked.has(key)) {
-          setEntries(previous => new Map(previous).set(id, { scope, service: current }))
+          setEntries(previous => new Map(previous).set(id, { scope, service: current, retriesExhausted: policy.current.blocked.get(key) === true }))
           continue
         }
         if (pending.has(id) || observers.has(id)) continue
         const onError = (error: unknown): void => {
           if (!valid()) return
           const disconnected = isWorkspaceTerminalDisconnected(error)
-          if (!disconnected && !failedScopes.has(id)) {
+          const retriesExhausted = isRetriesExhausted(error)
+          // A listed workspace may stay offline indefinitely. Passive status
+          // observation is not user intent to connect, nor a reason to warn.
+          if (!disconnected && !retriesExhausted && !failedScopes.has(id)) {
             const detail = error !== null && typeof error === 'object'
               ? error as { code?: unknown; status?: unknown; statusCode?: unknown; retryable?: unknown } : undefined
             console.warn('[enhanced-workspace] Workspace terminal summary failed', {
@@ -160,8 +178,8 @@ export function useWorkspaceTerminals(
           }
           // Push producers own permission gates and recovery generations. A
           // consumer-side block would reject their valid registry recovery.
-          if (!push && isWorkspaceTerminalPolicyError(error)) policy.current.blocked.add(key)
-          setEntries(previous => new Map(previous).set(id, { scope, service: current, disconnected }))
+          if (!push && isWorkspaceTerminalPolicyError(error)) policy.current.blocked.set(key, retriesExhausted)
+          setEntries(previous => new Map(previous).set(id, { scope, service: current, disconnected, retriesExhausted }))
         }
         const onSummary = (summary: WorkspaceTerminalSummary): void => {
           if (!valid() || policy.current.blocked.has(key)) return
@@ -207,7 +225,9 @@ export function useWorkspaceTerminals(
       // registry notification. Tearing down here cancels the fresh handshake
       // and opens it again (and unnecessarily restarts unaffected scopes).
       // Only legacy reads need consumer-owned registry invalidation.
-      if (changed) policy.current = { service: next, providers: [...providers], blocked: new Set() }
+      if (changed) {
+        policy.current = { service: next, providers: [...providers], blocked: new Map() }
+      }
       if (replaced || nextPush !== push || changed && !nextPush) {
         stop()
         if (replaced) {
@@ -228,18 +248,39 @@ export function useWorkspaceTerminals(
         if (!push) interval = window.setInterval(() => { refresh(); observe() }, 10_000)
       }
     }
+    const updateScopes = (key: string): void => {
+      const next = JSON.parse(key) as typeof scopes
+      const retained = new Set(next.filter(item => scopes.some(old => old.id === item.id
+        && old.sessionId === item.sessionId && old.cwd === item.cwd)).map(item => item.id))
+      for (const { id } of scopes) {
+        if (retained.has(id)) continue
+        scopeTokens.delete(id)
+        observers.get(id)?.()
+        observers.delete(id)
+        pending.delete(id)
+        failedScopes.delete(id)
+      }
+      scopes = next
+      setEntries(previous => new Map([...previous].filter(([id]) => retained.has(id))))
+      observe()
+    }
+    reconcileScopes.current = updateScopes
     setEntries(new Map())
     refresh()
     const unsubscribe = source?.subscribe(refresh)
     document.addEventListener('visibilitychange', refresh)
     return () => {
       disposed = true
+      if (reconcileScopes.current === updateScopes) reconcileScopes.current = undefined
       stop()
       registryOff?.()
       unsubscribe?.()
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [source, scopesKey, visible])
+    // Scope updates are reconciled separately; adding/reordering one workspace
+    // must not cancel every other workspace's in-progress handshake.
+  }, [source, visible])
+  useEffect(() => { reconcileScopes.current?.(scopesKey) }, [scopesKey])
   return visible ? entries : new Map()
 }
 
@@ -262,7 +303,7 @@ export function WorkspaceTerminalCommands(props: {
       - (valid ? commands.reduce((sum, command) => sum + command.count, 0) : 0))
   if (valid && commands.length === 0 && unclassified === 0) return null
   const names = valid ? commands.map(command => `${command.name}${command.count > 1 ? ` ×${command.count}` : ''}`) : []
-  if (!valid || unclassified > 0) names.push(props.t(entry.disconnected ? 'workspaceTerminalsDisconnectedCommands' : 'workspaceTerminalsCommandsUnknown'))
+  if (!valid || unclassified > 0) names.push(props.t(entry.retriesExhausted ? 'workspaceTerminalsRetriesExhaustedCommands' : entry.disconnected ? 'workspaceTerminalsDisconnectedCommands' : 'workspaceTerminalsCommandsUnknown'))
   return (
     <div className={css.hoverGitRow}>
       <span className={css.hoverGitKey}>{props.t('workspaceTerminalsCommands')}</span>
@@ -284,7 +325,7 @@ export function WorkspaceTerminalButton(props: {
   if (entry === undefined || entry.summary?.total === 0) return null
   const { summary, scope, service } = entry
   const label = summary === undefined
-    ? props.t(entry.disconnected ? 'workspaceTerminalsDisconnected' : 'workspaceTerminalsReadFailed')
+    ? props.t(entry.retriesExhausted ? 'workspaceTerminalsRetriesExhausted' : entry.disconnected ? 'workspaceTerminalsDisconnected' : 'workspaceTerminalsReadFailed')
     : props.t('workspaceTerminalsSummary', { busy: summary.busy, total: summary.total, unknown: summary.unknown })
   return (
     <button
