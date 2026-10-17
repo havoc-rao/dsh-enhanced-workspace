@@ -3,10 +3,12 @@ import { IconWorkspaceTreeOutlineRegular } from '@deepseek-ai/dsh-client-ui-prim
 import type { BrowserEntry, BrowserRequest, BrowserResult } from '../../shared/file-browser.ts'
 import type { WorkspaceRecord } from './provider.ts'
 import css from './FileBrowser.module.css'
-import { FileTreeLevel } from './FileTree.tsx'
+import { SidebarFileTree, resolveExplorer, type ExplorerService, type ExplorerInteraction, type ExplorerRow } from './SidebarFileTree.tsx'
 import type { BrowserShell } from './browser-interaction.ts'
 
 export interface FileBrowserAdapter {
+  explorer?(): ExplorerService | undefined
+  sessionId?: string | undefined
   workspaces(): readonly WorkspaceRecord[]
   subscribe(listener: () => void): () => void
   browse(request: BrowserRequest, signal: AbortSignal): Promise<BrowserResult>
@@ -14,6 +16,7 @@ export interface FileBrowserAdapter {
   copy(path: string): Promise<void>
 }
 export const browserZh = {
+  explorerUnavailable: '文件树不可用：需要支持 fileExplorer:v1 和 fileExplorerPicker:v1 的 better-sidebar 及当前会话',
   title: '浏览工作区', createSession: '新建会话', openRecentSession: '进入最近会话', disconnected: '连接已断开', unavailable: '工作区列表尚未就绪', search: '搜索工作区名称或路径…', filter: '筛选当前目录…',
   close: '关闭', copy: '复制绝对路径', insert: '插入引用', insertWorkspace: '插入工作区引用', insertPath: '插入路径引用', copied: '已复制路径',
   hiddenShown: '隐藏文件：已显示', hiddenHidden: '隐藏文件：已隐藏', previewOn: '内容预览：已开启', previewOff: '内容预览：已关闭',
@@ -22,6 +25,7 @@ export const browserZh = {
   hideHidden: '隐藏隐藏文件', togglePreview: '内容预览', rootReference: '引用整个工作区', chooseWorkspace: '选择工作区', openDirectory: '展开 / 收起目录',
 }
 export const browserEn: typeof browserZh = {
+  explorerUnavailable: 'File tree unavailable: requires better-sidebar with fileExplorer:v1 and fileExplorerPicker:v1 and a current session',
   title: 'Browse Workspaces', createSession: 'Create New Session', openRecentSession: 'Open Most Recent Session', disconnected: 'Connection is disconnected', unavailable: 'Workspace catalogue is not ready', search: 'Search workspace names or paths…', filter: 'Filter this directory…',
   close: 'Close', copy: 'Copy Absolute Path', insert: 'Insert Reference', insertWorkspace: 'Insert Workspace Reference', insertPath: 'Insert Path Reference', copied: 'Path copied',
   hiddenShown: 'Hidden files: shown', hiddenHidden: 'Hidden files: hidden', previewOn: 'Content preview: on', previewOff: 'Content preview: off',
@@ -47,7 +51,11 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
   const workspace = workspaces.find(row => row.workspaceId === workspaceId)
   const [localSearch, setSearch] = useState('')
   const search = shell?.query ?? localSearch
-  const tree = useRef<HTMLDivElement>(null)
+  const [, refreshService] = useState(0)
+  const service = resolveExplorer(adapter.explorer?.())
+  const treeInteraction = useRef<ExplorerInteraction>()
+  const visibleRows = useRef<readonly ExplorerRow[]>([])
+  const [count, setCount] = useState(0)
   const [hidden, setHidden] = useState(false)
   const [selected, setSelected] = useState<BrowserEntry | null>(null)
   const [preview, setPreview] = useState<Extract<BrowserResult, { kind: 'file' }> | null>(null)
@@ -59,7 +67,15 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
   const [revision, setRevision] = useState(0)
   const alive = useRef(true)
   useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
-  useEffect(() => adapter.subscribe(() => setWorkspaces(adapter.workspaces())), [adapter])
+  useEffect(() => adapter.subscribe(() => { setWorkspaces(adapter.workspaces()); refreshService(value => value + 1) }), [adapter])
+  const authority = useRef({ adapter, service, sessionId: adapter.sessionId, workspaceId, root: workspace?.path })
+  if (authority.current.adapter !== adapter || authority.current.service !== service || authority.current.sessionId !== adapter.sessionId
+    || authority.current.workspaceId !== workspaceId || authority.current.root !== workspace?.path) {
+    authority.current = { adapter, service, sessionId: adapter.sessionId, workspaceId, root: workspace?.path }
+    treeInteraction.current = undefined
+    visibleRows.current = []
+    setSelected(null); setCount(0)
+  }
   useEffect(() => {
     setPreview(null); setPreviewError(''); setLoading(false)
     if (!previewEnabled || !workspace || !selected || selected.directory) return
@@ -72,16 +88,10 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
         .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     }, 150)
     return () => { clearTimeout(timer); controller.abort() }
-  }, [adapter, workspace?.workspaceId, selected?.path, selected?.directory, previewEnabled, revision])
+  }, [adapter, service, adapter.sessionId, workspace?.workspaceId, workspace?.path, selected?.path, selected?.directory, previewEnabled, revision])
   const select = (entry: BrowserEntry) => {
     setSelected(current => current?.path === entry.path && current.directory === entry.directory ? current : entry)
     setError(''); setNotice('')
-  }
-  const copy = (entry?: BrowserEntry) => {
-    if (!workspace) return
-    void adapter.copy(absoluteBrowserPath(workspace.path, entry?.path ?? '')).then(() => {
-      if (alive.current) setNotice(text.copied)
-    }).catch(reason => { if (alive.current) setError(String(reason)) })
   }
   const insert = (entry?: BrowserEntry) => {
     if (!workspace) return
@@ -94,7 +104,7 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
   useEffect(() => shell?.bind({
     setHidden, setPreviewEnabled,
     getState: () => ({ stage, hidden, previewEnabled, canGoBack: false,
-      count: tree.current?.querySelectorAll('[role=treeitem]').length ?? 0,
+      count,
       ...(workspace ? { workspaceId: workspace.workspaceId, target: {
         path: absoluteBrowserPath(workspace.path, selected?.path ?? ''),
         directory: selected?.directory ?? true,
@@ -103,29 +113,16 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
       } } : {}),
     }),
     back: () => false,
-    move: delta => {
-      const rows = [...(tree.current?.querySelectorAll<HTMLButtonElement>('button[data-tree-main]') ?? [])].filter(row => !row.closest('[hidden]'))
-      const index = rows.findIndex(row => row.dataset.path === selected?.path)
-      const next = rows[Math.max(0, Math.min(rows.length - 1, index + delta))]
-      if (next) select({ name: next.dataset.name!, path: next.dataset.path!, directory: next.dataset.directory === 'true' })
-      next?.scrollIntoView?.({ block: 'nearest' })
-    },
-    accept: () => {
-      if (selected && !selected.directory) insert(selected)
-      else tree.current?.querySelector<HTMLButtonElement>(`button[data-tree-main][data-selected=true]`)?.click()
-    },
-  }), [shell, stage, workspace, selected, search, hidden, previewEnabled])
-  useEffect(() => { shell?.invalidate() }, [stage, search, selected, workspaces, hidden, previewEnabled])
-  return <div className={css.browser} data-stage={stage} data-preview={!!showPreview}
-    onKeyDown={event => {
-    if (event.nativeEvent.isComposing || event.target instanceof HTMLInputElement) return
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
-      const rows = [...(tree.current?.querySelectorAll<HTMLButtonElement>('button[data-tree-main]') ?? [])].filter(row => !row.closest('[hidden]'))
-      const index = rows.findIndex(row => row.dataset.path === selected?.path)
-      rows[Math.max(0, Math.min(rows.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus()
-    }
-  }}>
+    move: delta => treeInteraction.current?.move(delta),
+    accept: () => treeInteraction.current?.accept(),
+  }), [shell, stage, workspace, selected, search, hidden, previewEnabled, count])
+  useEffect(() => { shell?.invalidate() }, [stage, search, selected, workspaces, hidden, previewEnabled, count])
+  const rowsChanged = (rows: readonly ExplorerRow[]) => {
+    visibleRows.current = rows
+    setCount(current => current === rows.length ? current : rows.length)
+    setSelected(current => current && !rows.some(row => row.path === absoluteBrowserPath(workspace?.path ?? '', current.path) && row.isDir === current.directory) ? null : current)
+  }
+  return <div className={css.browser} data-stage={stage} data-preview={!!showPreview}>
       {!workspace && <p role="alert">{text.unavailable}</p>}
       {!shell && <input aria-label={text.filter} placeholder={text.filter} value={search} onChange={event => setSearch(event.target.value)} />}
       {workspace && <section className={css.files} aria-label={workspace.displayTitle}>
@@ -140,9 +137,12 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
         {!shell && <label><input type="checkbox" checked={hidden} onChange={event => setHidden(event.target.checked)} />{text.hidden}</label>}
         {error && <div role="alert">{error} <button onClick={() => setRevision(value => value + 1)}>{text.retry}</button></div>}
         {notice && <p role="status">{notice}</p>}
-        <div ref={tree} role="tree" aria-label={workspace.displayTitle} className={css.entries}>
-          <FileTreeLevel key={`${workspace.workspaceId}:${workspace.path}`} adapter={adapter} workspaceId={workspace.workspaceId}
-            text={text} hidden={hidden} filter={search} selected={selected?.path} select={select} copy={copy} insert={insert} />
+        <div className={css.entries}>
+          {service && adapter.sessionId ? <SidebarFileTree key={`${workspace.workspaceId}:${workspace.path}`}
+            adapter={adapter} service={service} sessionId={adapter.sessionId} workspaceId={workspace.workspaceId} root={workspace.path}
+            hidden={hidden} query={search} selected={selected?.path} sourceKey={`enhanced-workspace:${workspace.workspaceId}:${revision}:${hidden ? 'hidden' : 'visible'}`}
+            onSelect={select} onAccept={insert} onRows={rowsChanged} bind={value => { treeInteraction.current = value }} />
+            : <p role="alert">{text.explorerUnavailable}</p>}
         </div>
       </section>}
       {showPreview && <section className={css.previewPane} data-file-preview aria-label={`${text.togglePreview}: ${selected.name}`}>

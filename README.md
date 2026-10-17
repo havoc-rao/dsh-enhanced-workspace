@@ -13,9 +13,16 @@ Harness 本体**：以 `priority: -1` 遮蔽 `sidebar.workspaces` 槽位，替�
   ⌘K / Ctrl+K 打开当前文件 / 目录动作菜单（公开 `getActions/openPanelActions` 协议）：
   「复制绝对路径」成功后返回浏览器；「插入引用」成功后关闭并回到输入框；失败保留
   动作菜单，Esc 返回时保留原树 / 选中 / 预览。动作打开时捕获目标，执行前重验工作区
-  和 panel 生命周期。↑↓选择条目，Enter展开目录或打开文件动作，目录行左右键展开/收起。
-  文件树参考 better-sidebar：目录原地展开 / 收起、按层懒加载并保留缓存、缩进导线、
-  选中态、隐藏文件淡化和行尾复制 / 引用按钮。切换工作区重置树和预览。
+  和 panel 生命周期。↑↓选择条目，Enter 展开目录或直接插入文件引用，目录行左右键展开/收起。
+  文件树直接调用 better-sidebar 公共 `renderFileExplorer`，必须同时支持
+  `fileExplorer:v1` 与 `fileExplorerPicker:v1`；图标、展开、筛选、可见行与键盘均由
+  共享树提供，不保留第二套自绘树或本地读取 fallback。缺失 / 旧版 / 卸载时显示
+  明确不可用提示，工作区搜索与 Actions 仍可用；服务晚到或替换动态生效。
+  复制绝对路径保留在 Actions，Enter 展开目录 / 插入文件，目录引用通过 @ / Actions。
+  默认隐藏 dotfiles，切换时重新列举；被隐藏、折叠或筛除的选中项自动修剪。
+  列举仍经本插件只读 `files/browse` RPC，以所选 workspaceId 限定权威；传给共享树
+  的 sessionId 来自打开时捕获的真实 UI session props（binding key 不用作 ID）。
+  所选工作区无需自有会话；但完全没有当前会话身份时共享树不可用。切换工作区重置树和预览。
   查看最多 64 KiB 的文本预览，复制文件 / 目录绝对路径，或作为原生 ref chip 插入
   打开命令时的**主会话输入框**。跨项目使用绝对路径，不切换或创建会话，保留草稿与
   引用；草稿 revision / 主会话变化时拒绝插入，关闭重开即可重新捕获。

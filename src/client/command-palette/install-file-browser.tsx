@@ -8,13 +8,14 @@ import { WorkspaceFileBrowser, browserZh, browserEn, absoluteBrowserPath, fileMe
 import type { BrowserInteraction } from './browser-interaction.ts'
 import { workspaceMention } from '../reference.ts'
 import { registerActionIcons } from './action-icons.tsx'
+import { resolveExplorer } from './SidebarFileTree.tsx'
 
 interface InsertionActions {
   captureInsertion(): unknown
   insertReference(reference: { source: string; ref: string; label: string; appearance: 'folder' | 'file'; clipboardText: string }, span: unknown): boolean
   focus(): void
 }
-interface SessionFace { adapter?: { current?: { getSnapshot(): { key: unknown; props: { inputActions?: InsertionActions } } | undefined } } }
+interface SessionFace { adapter?: { current?: { getSnapshot(): { key: unknown; props: { sessionId?: string; inputActions?: InsertionActions } } | undefined } } }
 const PANEL_ID = 'workspaces.browse-files' as PanelId
 /** All Modal, focus/search keys and layered Escape now belong to command-palette. */
 export function registerFileBrowser(ctx: Context, palette: PaletteService, workspaces: WorkspaceAdapter): () => void {
@@ -56,8 +57,16 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
       const span = typeof actions?.captureInsertion === 'function' ? actions.captureInsertion() : undefined
       let active = true
       adapter = {
+        // SessionStandardProps.sessionId is public; binding.key is opaque identity,
+        // not a session ID. Listing authority remains the RPC workspaceId below.
+        sessionId: binding?.props.sessionId,
+        explorer: () => resolveExplorer(ctx.get('betterSidebar')),
         workspaces: () => workspaces.getSnapshot().items,
-        subscribe: listener => workspaces.subscribe(listener),
+        subscribe: listener => {
+          const offWorkspaces = workspaces.subscribe(listener)
+          const offService = ctx.on?.('internal/service', listener)
+          return () => { offWorkspaces(); offService?.() }
+        },
         copy: path => navigator.clipboard.writeText(path),
         browse: async (request, abort) => {
           if (!workspaces.isConnected()) throw new Error('Connection disconnected')
