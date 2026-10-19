@@ -14,7 +14,7 @@
  * merge injects one virtual tree (`role: 'remote'`, root namespaced per
  * owning machine) plus bindings from every probed path inside the mirror,
  * so ALL existing derivations (row aggregate, subworkspace groups, repo
- * grouping, unregistered trees, search) work on remote workspaces without
+ * grouping, search) work on remote workspaces without
  * renderer branching; the marker detail map additionally feeds the remote
  * row pill (`⎇ branch`, no counts) and the hover card's remote section.
  *

@@ -1,8 +1,7 @@
 /**
  * Unit spec of the client-side git model (src/client/git-model.ts): session
  * → tree binding, the workspace aggregate pill rule (none/single/multi),
- * the subworkspace grouping (own / linked / nogit), and the unregistered
- * tree set — all pure, driven by host-probe JSON fixtures (the acme layout
+ * the subworkspace grouping (own / linked / nogit) — all pure, driven by host-probe JSON fixtures (the acme layout
  * of the design concept: main tree + feat-payment + hotfix/login linked +
  * gh-pages unregistered, hammerspoon anywhere = no git).
  */
@@ -18,7 +17,6 @@ import {
   sessionsTrees,
   treeOfCwd,
   treesByWorkspace,
-  unregisteredTrees,
 } from '../src/client/git-model.ts'
 
 const MAIN = '/work/acme'
@@ -133,23 +131,6 @@ describe('deriveSubworkspaceGroups', () => {
       { id: 'g1' as SessionId, cwd: STRAY },
     ], index)
     expect(groups.map(g => g.key)).toEqual(['own', 'deadbee'])
-  })
-})
-
-describe('unregisteredTrees', () => {
-  it('reports trees no path binds to; a binding un-registers the tree', () => {
-    const index = acmeIndex()
-    // gh-pages exists as a tree but nothing binds to it.
-    const unreg = unregisteredTrees(index, [PAY, MAIN, HF]).map(t => t.root)
-    expect(unreg).toContain(GH)
-    expect(unreg).not.toContain(PAY)
-    // Once a session cwd binds it (host adds the binding), it leaves the set.
-    const withBinding: GitProbeResultJSON = {
-      ...index,
-      bindings: { ...index.bindings, [GH]: GH },
-    }
-    const covered = unregisteredTrees(withBinding, [PAY, HF]).map(t => t.root)
-    expect(covered).not.toContain(GH)
   })
 })
 

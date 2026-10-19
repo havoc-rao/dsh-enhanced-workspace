@@ -1273,28 +1273,6 @@
 }
 .subwsRow:hover{ background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.05)); }
 
-/* Unregistered worktree row (dashed) + one-click register. */
-.unregRow{
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  border-radius: 6px;
-  padding: 0 6px;
-  border: 1px dashed var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.35));
-  cursor: pointer;
-  color: var(--dsw-alias-label-tertiary, #8b919b);
-}
-.unregRow:hover{ background: var(--dsw-alias-interactive-bg-hover, rgba(255, 255, 255, 0.05)); }
-.registerButton{
-  flex: none;
-  font-size: 10.5px;
-  padding: 1px 8px;
-  border-radius: 6px;
-  color: var(--dsw-alias-state-business-primary, #4c8dff);
-  border: 1px solid color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 45%, transparent);
-}
-
 /* Hover card git section (workspace rows). */
 .hoverNoGit{
   margin-top: 6px;

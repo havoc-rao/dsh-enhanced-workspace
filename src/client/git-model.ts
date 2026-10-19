@@ -3,7 +3,7 @@
  * probe result (`GitProbeResultJSON`, see `src/shared/git.ts`) and derive
  * the session-level tree bindings, the per-workspace tree aggregation
  * (single-tree pill / cross-tree count / none), the subworkspace grouping
- * (own tree vs. linked trees vs. no-git), and the unregistered-tree set.
+ * (own tree vs. linked trees vs. no-git).
  *
  * Design anchor (v3, docs/plan/2026-09-10): tree ownership is a SESSION
  * property — `session.cwd` → tree via the probe bindings; a workspace row
@@ -158,32 +158,6 @@ export function aggregateWorkspaceTrees(
   if (trees.length === 0) return { kind: 'none' }
   if (trees.length === 1) return { kind: 'single', tree: trees[0]! }
   return { kind: 'multi', trees }
-}
-
-/**
- * Trees the probe knows but NO input path binds to — worktrees created
- * outside DSH (or workspaces deleted since): the "未注册工作树" set.
- * @param index - host probe result.
- * @param referencedPaths - workspace paths + session cwds (any joined shape).
- */
-export function unregisteredTrees(
-  index: GitProbeResultJSON,
-  referencedPaths: readonly string[],
-): GitTreeInfoJSON[] {
-  const referenced = new Set(referencedPaths.map(p => normalizeProbePath(p)))
-  const bound = new Set<string>()
-  for (const [path, treeRoot] of Object.entries(index.bindings)) {
-    bound.add(treeRoot)
-    // A binding whose key is a strict prefix of a referenced path counts the
-    // reference as covered even when the host normalized differently.
-    for (const ref of referenced) {
-      if (ref.startsWith(path + '/') || path === ref) {
-        bound.add(treeRoot)
-        break
-      }
-    }
-  }
-  return Object.values(index.trees).filter(tree => !bound.has(tree.root))
 }
 
 /** All input paths bound to a tree, keyed by tree root (for reverse lookup). */

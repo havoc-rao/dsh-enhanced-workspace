@@ -3,8 +3,7 @@
  * Component spec of the git-worktree layer of the enhanced browser
  * (Browser.tsx): the probe-backed row pill (single tree / "n 棵" / none),
  * the subworkspace grouping inside an expanded workspace, the repo grouping
- * mode with its no-git flattening, and the unregistered-tree group's
- * one-click registration. Real store engine instance + fixture snapshots +
+ * mode with its no-git flattening, and absence of worktree registration. Real store engine instance + fixture snapshots +
  * a probe stub returning the acme index; asserts user-visible rows.
  */
 import { useSyncExternalStore } from 'react'
@@ -24,6 +23,8 @@ import type { GitProbeResultJSON, RemoteGitMarker } from '../src/shared/git.ts'
 // posture — built-in session rows; the service-path spec lives in
 // file-tree-ui.client.spec.tsx).
 import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
+import { FileTree } from 'dsh-file-tree-ui/src/client/FileTree.tsx'
+import { RowMenu } from 'dsh-file-tree-ui/src/client/RowMenu.tsx'
 
 ;(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -300,26 +301,38 @@ describe('git-worktree browser layer', () => {
     expect(sessionListBox?.style.backgroundImage).toContain('transparent 8px')
   })
 
-  it('renders repo groups, flattens no-git workspaces, and registers an unregistered tree', async () => {
+  it('renders repo groups and flattens no-git workspaces without a registration group', async () => {
     await renderBrowser()
-    // switch to the repo grouping mode through the store action
     await act(async () => { instance.actions.setGroupBy('repo') })
     await rerender()
     const repoRows = [...container.querySelectorAll<HTMLElement>('[class*="repoRow"]')]
-    // repo group + the unregistered-tree group header
     expect(repoRows.some(row => row.textContent?.includes('acme'))).toBe(true)
-    expect(text()).toContain('未注册工作树')
-    // no-git workspaces flatten below the repo groups
     expect(text()).toContain('未关联 git 仓库的工作区')
-    // expand the unregistered group and register gh-pages
-    const unregHeader = repoRows.find(row => row.textContent?.includes('未注册工作树'))!
-    await act(async () => { unregHeader.click() })
-    await rerender()
-    const unregRow = [...container.querySelectorAll<HTMLElement>('[class*="unregRow"]')]
-    expect(unregRow.some(row => row.textContent?.includes('gh-pages'))).toBe(true)
-    await act(async () => { unregRow[0]!.click() })
-    await act(async () => { await Promise.resolve(); await Promise.resolve() })
-    expect(createWorkspaceMock).toHaveBeenCalledWith({ path: GH })
+    expect(text()).not.toContain('未注册工作树')
+    expect(text()).not.toContain('gh-pages')
+    expect(createWorkspaceMock).not.toHaveBeenCalled()
+  })
+
+  it.each(['built-in', 'fileTreeUi'] as const)('does not restore registration in either grouping mode (%s)', async renderer => {
+    await renderBrowser()
+    if (renderer === 'fileTreeUi') {
+      const service: FileTreeUiServiceV2 = {
+        protocolVersion: 2,
+        renderFileTree: props => <FileTree {...props} />,
+        renderRowMenu: props => <RowMenu {...props} />,
+      }
+      latestProps = { ...latestProps, useFileTreeUi: selector => selector(service) }
+    }
+    // Old persisted expansion keys are harmless after removing the feature.
+    await act(async () => { instance.actions.setGroupExpanded('tw:unreg', true) })
+    for (const mode of ['workspace', 'repo'] as const) {
+      await act(async () => { instance.actions.setGroupBy(mode) })
+      await rerender()
+      expect(text()).not.toContain('未注册工作树')
+      expect(text()).not.toContain('gh-pages')
+      expect(container.querySelector('[class*="unregRow"]')).toBeNull()
+      expect(createWorkspaceMock).not.toHaveBeenCalled()
+    }
   })
 
   it('shows the tree binding on the workspace hover card (and the no-git notice)', async () => {

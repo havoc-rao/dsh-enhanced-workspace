@@ -92,7 +92,10 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   组合 profile 的框架行（走 provider 一等契约 `selected` +
   `onSelectToggle`，⌘/Ctrl+点击由框架路由、选中 wash/aria-selected 由
   框架渲染；契约自 dsh-file-tree-ui `9cace1e` 起，两者需同版本装载）
-  双双支持；repo 组头行与未注册工作树分组行仍是单行拖拽。
+  双双支持；repo 组头行仍是单行拖拽。
+- Git 工作树层已移除「未注册工作树」分组、计数与一键注册入口；维护时不要
+  恢复这些 UI 或注册专用派生。Git 探测、按仓库分组的已注册工作区、hover
+  卡片的同仓库树列表及「在目标树继续…」仍保留，不应随该入口移除。
 - 每个目录层只有一个统一子条目账户 `FolderRecord.children: FolderChild[]`
   （`{kind:'folder'|'workspace', id}`）——目录与工作区同层自由穿插，不再有
   「子目录在前」的固定次序。信封仍是 legacy 双账户形（`workspaceIds` +

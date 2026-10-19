@@ -77,8 +77,9 @@ Harness 本体**：以 `priority: -1` 遮蔽 `sidebar.workspaces` 槽位，替�
   RPC 通道）派生——工作区行不展示分支 tag（用户反馈：太占位置；分支信息
   收敛到 hover 卡片），跨树会话数用「n 棵」小标、展开工作区的 subworkspace
   分组（本工作区 / linked 树 / 其他）、「按仓库分组」视图（repo 组 + 无
-  git 工作区平铺 + 未注册工作树一键注册）、工作区 hover 卡片 git 区（分支 /
-  角色 / 同仓库树）、行菜单「在目标树继续…」。
+  git 工作区平铺）、工作区 hover 卡片 git 区（分支 / 角色 / 同仓库树）、
+  行菜单「在目标树继续…」。已移除「未注册工作树」分组、计数与一键注册入口；
+  Git 探测、同仓库树列表及「在目标树继续…」保留。
 - **远程镜像 git 标记（联动 dsh-remote）**：镜像工作区
   （`~/.dsh/remote-workspaces/…`，本地目录无 `.git`，本地 probe 恒报无 git）
   的 hover 卡片改为直接消费 dsh-remote 宿主半的同源端点
@@ -202,8 +203,8 @@ pnpm build && pnpm pack && pnpm test:mount
   ——多选走框架一等契约：行模型传 `selected` 数据态 +
   `onSelectToggle`，⌘/Ctrl+点击由框架路由、选中 wash 与 aria-selected
   由框架渲染（dsh-file-tree-ui `9cace1e` 起，需与 provider 同版本装载）；
-  插件内置回退路径自绘选中态）；**repo 组头行**与未注册工作树分组行仍为
-  单行拖拽。选中态不持久化、不参与「移动到…」等对话框。
+  插件内置回退路径自绘选中态）；**repo 组头行**仍为单行拖拽。
+  选中态不持久化、不参与「移动到…」等对话框。
 - **Cmd/Ctrl+N 快捷键**只在浏览器区挂载期间生效（侧边栏展开态；收成
   rail 时由 shell 的 rail 新建按钮兜底）——机制描述见上方功能列表。
 - 挂载冒烟 `pnpm test:mount` 需要 PATH 上有 `dsh` CLI 且已

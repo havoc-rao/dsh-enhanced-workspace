@@ -139,7 +139,6 @@ import {
   deriveSubworkspaceGroups,
   normalizeProbePath,
   treeOfCwd,
-  unregisteredTrees,
   type GitRepoGroupDerived,
 } from './git-model.ts'
 import { overlayRemoteMarkers, type WorkspaceMachineMarkers } from './remote-git.ts'
@@ -1446,8 +1445,8 @@ function GroupedView(props: {
   onCollapseAll: () => void
   /** Active search query (repo view filters groups and members against it). */
   query: string
-  /** Git seat: repo grouping + subworkspace groups + the unregistered-tree
-   *  group all derive from it. `probe: null` renders every git surface in
+  /** Git seat: repo grouping + subworkspace groups
+   *  derive from it. `probe: null` renders every git surface in
    *  its no-git fallback. `markers` carries the dsh-remote workspace
    *  markers (mirror rows show their branch in the hover card only — no
    *  row pill). */
@@ -1762,8 +1761,7 @@ function GroupedView(props: {
           // The full workspace tree below the recents border: the root's
           // interleaved rows (folder forest and root-level leaves in child
           // order) and the ungrouped bucket — or, in the git-repo grouping
-          // mode, the repo forest with the no-git workspaces flattened below
-          // and the unregistered-tree group last.
+          // mode, the repo forest with the no-git workspaces flattened below.
           <section className={css.section}>
             <div className={css.sectionHeader}>
               <h3 className={css.sectionTitle}>{t('all')}</h3>
@@ -1807,7 +1805,6 @@ function GroupedView(props: {
                     sessionsForGit={sessionCwdsByWorkspace}
                     query={props.query}
                   />
-                  <UnregGroup git={props.git.probe} props={props.props} />
                 </>
               )
               : (
@@ -1874,7 +1871,6 @@ function GroupedView(props: {
                       sessionsForGit={[]}
                     />
                   )}
-                  <UnregGroup git={props.git.probe} props={props.props} />
                 </>
               )}
           </section>
@@ -2844,7 +2840,7 @@ function FlatList(props: {
 /* =====================================================================
  * Git-repo grouping view ("按仓库分组", v3): repo group rows (folder-row
  * form) with their workspace members, the no-git workspaces flattened
- * below, and the unregistered-worktree group last. All read the probe
+ * below. All read the probe
  * result; `probe: null` renders the section without any git furniture.
  * ===================================================================== */
 
@@ -3131,78 +3127,6 @@ function sessionLeafOf(
       })
       : [],
   }
-}
-
-/** The "未注册工作树" group: trees the probe knows but no workspace/session
- *  path binds to — one-click registration adopts them as workspaces. */
-function UnregGroup(props: {
-  git: GitProbeResultJSON | null
-  props: EnhancedWorkspaceBrowserProps
-}): ReactNode {
-  const { t, actions } = props.props
-  // EVERY hook runs before the probe-availability early return: a hook after
-  // a conditional return changes the hook order when the probe lands
-  // (React: "Rendered more hooks than during the previous render" → the
-  // slot error boundary tears the whole region down).
-  const state = props.props.useStore(identity)
-  const workspaces = props.props.useWorkspaces(identity)
-  const sessions = props.props.useSessions(identity)
-  if (props.git === null) return null
-  const referenced = new Set<string>()
-  for (const workspace of workspaces.items) referenced.add(workspace.path)
-  for (const session of Object.values(sessions.byId)) {
-    if (session.cwd !== undefined && session.cwd !== '') referenced.add(session.cwd)
-  }
-  const unreg = unregisteredTrees(props.git, [...referenced])
-  if (unreg.length === 0) return null
-  const key = 'tw:unreg'
-  const open = state.groupExpansion[key] === true
-  const register = (root: string): void => {
-    void props.props.createWorkspace({ path: root })
-      .then(created => { actions.adoptWorkspace(created.workspaceId) })
-      .catch(error => { console.warn('dsh-enhanced-workspace: register worktree failed', root, error) })
-  }
-  // The unregistered-tree group header shares the repo-row look (30px /
-  // 7px / `padding: 0 6px` — overridden inline so the geometry is
-  // deterministic regardless of stylesheet order).
-  const unregHeader = (
-      <div
-        className={css.repoRow}
-        role="treeitem"
-        aria-expanded={open}
-        onClick={() => { actions.setGroupExpanded(key, !open) }}
-      >
-        <span className={css.chevron}>
-          <IconTriangleRightFillRegular className={open ? `${css.arrow} ${css.arrowOpen}` : css.arrow} />
-        </span>
-        <span className={css.rowGlyph}>
-          <IconFolderCloseRegular />
-        </span>
-        <span className={css.rowLabel}>{t('unregTreeGroup')}</span>
-        <span className={css.sessionCount}>{unreg.length}</span>
-      </div>
-    )
-  return (
-    <div>
-      {unregHeader}
-      {open && (
-        <div className={css.repoChildren}>
-          {unreg.map(tree => (
-            <div key={tree.root}>
-              <div className={css.unregRow} onClick={() => { register(tree.root) }}>
-                <span className={css.rowGlyph}>
-                  <IconFolderCloseRegular />
-                </span>
-                <span className={css.rowLabel}>{basename(tree.root)}</span>
-                <span className={css.gitPill}>{tree.detached ?? tree.branch}</span>
-                <span className={css.registerButton}>{t('registerTree')}</span>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-    </div>
-  )
 }
 
 /* =====================================================================
@@ -4095,67 +4019,6 @@ function repoGroupRowModel(props: {
   }
 }
 
-/** The "未注册工作树" group models (header + register rows), or [] when the
- *  probe is unavailable or no unregistered tree exists. */
-function unregGroupNodes(props: {
-  git: GitProbeResultJSON | null
-  workspaces: readonly WorkspaceView[]
-  sessions: SessionListState
-  open: boolean
-  onToggle: () => void
-  register: (root: string) => void
-  t: EnhancedWorkspaceBrowserProps['t']
-  menu: MenuSeat
-  fileTreeUi: FileTreeUiServiceV2
-}): FileTreeNode[] {
-  if (props.git === null) return []
-  const referenced = new Set<string>()
-  for (const workspace of props.workspaces) referenced.add(workspace.path)
-  for (const session of Object.values(props.sessions.byId)) {
-    if (session.cwd !== undefined && session.cwd !== '') referenced.add(session.cwd)
-  }
-  const unreg = unregisteredTrees(props.git, [...referenced])
-  if (unreg.length === 0) return []
-  const key = 'tw:unreg'
-  return [
-    {
-      key,
-      label: props.t('unregTreeGroup'),
-      leading: <IconFolderCloseRegular />,
-      expanded: props.open,
-      onToggle: props.onToggle,
-      trailing: <span className={css.sessionCount}>{unreg.length}</span>,
-      className: css.repoRow,
-      style: {
-        padding: '0 6px',
-        '--dsh-ftr-row-radius': '7px',
-      } as CSSProperties,
-      role: 'treeitem',
-      onClick: props.onToggle,
-      children: unreg.map(tree => ({
-        key: tree.root,
-        label: basename(tree.root),
-        leading: <IconFolderCloseRegular />,
-        trailing: <span className={css.gitPill}>{tree.detached ?? tree.branch}</span>,
-        // The always-visible register pill sits in the actions slot
-        // (actionsVisible — this is not a hover-revealed action).
-        actions: <span className={css.registerButton}>{props.t('registerTree')}</span>,
-        actionsVisible: true,
-        compact: true,
-        className: css.unregRow,
-        style: {
-          padding: '0 6px',
-          border: '1px dashed var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.35))',
-          '--dsh-ftr-row-min-height': '26px',
-          '--dsh-ftr-row-radius': '6px',
-        } as CSSProperties,
-        onClick: () => { props.register(tree.root) },
-      })),
-      childrenList: 'plain',
-    },
-  ]
-}
-
 /** The v2 service path's section assembly: builds the recency module's and
  *  the "all" section's FileTreeRowModel forests and hands each section's
  *  rows to ONE `renderFileTree` call (the section headers stay outside the
@@ -4185,7 +4048,7 @@ function ServiceGroupedView(props: {
 }): ReactNode {
   const { t, actions } = props.props
   // Framework feeds are real hooks: they MUST run at the component top level
-  // (repo mode + the unregistered-tree group read them; the degree of
+  // (repo mode reads them; the degree of
   // git-gated rendering varies but the hook order never may).
   const workspaces = props.props.useWorkspaces(identity)
   const sessions = props.props.useSessions(identity)
@@ -4195,25 +4058,6 @@ function ServiceGroupedView(props: {
     open: key => openMenus[key] === true,
     onOpenChange: (key, open) => setOpenMenus(prev => prev[key] === open ? prev : { ...prev, [key]: open }),
   }
-  const register = (root: string): void => {
-    void props.props.createWorkspace({ path: root })
-      .then(created => { actions.adoptWorkspace(created.workspaceId) })
-      .catch(error => { console.warn('dsh-enhanced-workspace: register worktree failed', root, error) })
-  }
-  const unregKey = 'tw:unreg'
-  const unregOpen = props.state.groupExpansion[unregKey] === true
-  const unregNodes = unregGroupNodes({
-    git: props.git.probe,
-    workspaces: workspaces.items,
-    sessions,
-    open: unregOpen,
-    onToggle: () => { actions.setGroupExpanded(unregKey, !unregOpen) },
-    register,
-    t,
-    menu,
-    fileTreeUi: props.fileTreeUi,
-  })
-
   // The recency module: top-level workspace rows (no ancestor folders, no
   // indent guides), one per recently queried dir.
   const recentsRows = props.recents.map(recent => leafRowModel({
@@ -4234,9 +4078,8 @@ function ServiceGroupedView(props: {
     fileTreeUi: props.fileTreeUi,
   }))
 
-  // The "all" section: repo mode (repo groups + no-git workspaces + the
-  // unregistered-tree group) or the folder forest (folders, root-level
-  // leaves, the ungrouped bucket, the unregistered-tree group).
+  // The "all" section: repo mode (repo groups + no-git workspaces) or
+  // the folder forest (folders, root-level leaves, the ungrouped bucket).
   const allRows: FileTreeNode[] = []
   if (props.state.groupBy === 'repo') {
     if (props.git.probe === null) {
@@ -4313,7 +4156,6 @@ function ServiceGroupedView(props: {
           }))
         }
       }
-      allRows.push(...unregNodes)
     }
   } else {
     for (const row of props.topRows) {
@@ -4381,7 +4223,6 @@ function ServiceGroupedView(props: {
         fileTreeUi: props.fileTreeUi,
       }))
     }
-    allRows.push(...unregNodes)
   }
   const showAll = props.topRows.length > 0 || props.ungrouped !== undefined || props.state.groupBy === 'repo'
   return (
