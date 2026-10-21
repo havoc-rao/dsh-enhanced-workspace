@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { EnhancedWorkspaceBrowserProps } from './contract.ts'
 import css from './Browser.module.css'
+import { HoverCopyRow } from './HoverCopyRow.tsx'
 
 /** Structural optional protocol: never runtime-import the provider plugin. */
 export interface WorkspaceTerminalSummary {
@@ -305,12 +306,12 @@ export function WorkspaceTerminalCommands(props: {
   const names = valid ? commands.map(command => `${command.name}${command.count > 1 ? ` ×${command.count}` : ''}`) : []
   if (!valid || unclassified > 0) names.push(props.t(entry.retriesExhausted ? 'workspaceTerminalsRetriesExhaustedCommands' : entry.disconnected ? 'workspaceTerminalsDisconnectedCommands' : 'workspaceTerminalsCommandsUnknown'))
   return (
-    <div className={css.hoverGitRow}>
+    <HoverCopyRow t={props.t} label={props.t('workspaceTerminalsCommands')} value={names.join(' · ')}>
       <span className={css.hoverGitKey}>{props.t('workspaceTerminalsCommands')}</span>
       <span className={css.hoverGitValue}>
         {names.join(' · ')}
       </span>
-    </div>
+    </HoverCopyRow>
   )
 }
 

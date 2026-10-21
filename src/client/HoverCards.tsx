@@ -1,8 +1,8 @@
 /**
  * Hover-card bodies of the enhanced workspace browser, replicated from the
  * built-in ui-workspace rows: the workspace card (title + directory path +
- * absolute creation time; the whole card is a click-to-copy target for the
- * path) and the session card (title, relative time, every live status, and
+ * absolute creation time; detail rows copy their own values and the card
+ * background copies the path) and the session card (title, relative time, every live status, and
  * the session's file domain — the read files and the write/edit files, each
  * as a flat `name | path` list by default, switchable to the merged
  * directory tree; file rows are clickable observation marks). The cards
@@ -31,6 +31,7 @@ import {
 } from './remote-git.ts'
 import css from './Browser.module.css'
 import { WorkspaceTerminalCommands } from './workspace-terminals.tsx'
+import { HoverCopyRow } from './HoverCopyRow.tsx'
 
 /**
  * Portal events bubble through the React tree into fileTreeUi's owning row.
@@ -258,27 +259,29 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
         <div className={css.hoverTitle}>{label}</div>
       </div>
       {cwd !== undefined && <>
-        <div className={css.hoverGitRow}>
+        <HoverCopyRow t={t} label={t('hoverMachine')} value={remote === null ? t('hoverLocalMachine') : remote === undefined
+          ? t('hoverMachineUnavailable')
+          : `${t('hoverRemote')}${remote.machine?.name ? ` · ${remote.machine.name}` : ''}`}>
           <span className={css.hoverGitKey}>{t('hoverMachine')}</span>
           <span className={css.hoverGitValue}>
             {remote === null ? t('hoverLocalMachine') : remote === undefined
               ? t('hoverMachineUnavailable')
               : `${t('hoverRemote')}${remote.machine?.name ? ` · ${remote.machine.name}` : ''}`}
           </span>
-        </div>
+        </HoverCopyRow>
         {remote != null && <>
-          <div className={css.hoverGitRow}>
+          <HoverCopyRow t={t} label={t('hoverConnection')} value={remoteMachineLabel(remote.machine) || t('hoverMachineUnavailable')}>
             <span className={css.hoverGitKey}>{t('hoverConnection')}</span>
             <span className={css.hoverGitValue}>{remoteMachineLabel(remote.machine) || t('hoverMachineUnavailable')}</span>
-          </div>
-          <div className={css.hoverGitRow}>
+          </HoverCopyRow>
+          <HoverCopyRow t={t} label={t('hoverRemotePath')} value={remote.remotePath}>
             <span className={css.hoverGitKey}>{t('hoverRemotePath')}</span>
             <span className={css.hoverGitPath}>{remote.remotePath}</span>
-          </div>
+          </HoverCopyRow>
         </>}
-        <div className={css.hoverPath}>{cwd}</div>
+        <HoverCopyRow t={t} value={cwd} className={css.hoverPath}>{cwd}</HoverCopyRow>
       </>}
-      <div className={css.hoverTime}>{createdLabel(createdAt, t)}</div>
+      <HoverCopyRow t={t} value={createdLabel(createdAt, t)} className={css.hoverTime}>{createdLabel(createdAt, t)}</HoverCopyRow>
       <WorkspaceTerminalCommands workspaceId={workspaceId} t={t} />
       {/* The collapsed-dir marker's detail: each nonzero session-state count
           renders a live status line in the session card's own status-line
@@ -295,34 +298,34 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
       })}
       {remote != null && remote.isRepo && (
         <div className={css.hoverGit}>
-          <div className={css.hoverGitRow}>
+          <HoverCopyRow t={t} label={t('hoverBranch')} value={remoteBranchLabel(remote)}>
             <span className={css.hoverGitKey}>{t('hoverBranch')}</span>
             <span className={css.hoverGitPill}>
               <span className={css.gitRemoteGlyph} aria-hidden="true">⎇</span>
               {` ${remoteBranchLabel(remote)}`}
             </span>
-          </div>
+          </HoverCopyRow>
           {syncParts.length > 0 && (
-            <div className={css.hoverGitRow}>
+            <HoverCopyRow t={t} label={t('hoverGitSync')} value={syncParts.join(' ')}>
               <span className={css.hoverGitKey}>{t('hoverGitSync')}</span>
               <span className={css.hoverGitValue}>{syncParts.join(' ')}</span>
-            </div>
+            </HoverCopyRow>
           )}
         </div>
       )}
       {((remote == null && git === null) || (remote?.isRepo === false && remote.identityOnly !== true)) && <div className={css.hoverNoGit}>{t('hoverNoGit')}</div>}
       {remote == null && git !== undefined && git !== null && (
         <div className={css.hoverGit}>
-          <div className={css.hoverGitRow}>
+          <HoverCopyRow t={t} label={t('hoverBranch')} value={git.tree.branch ?? git.tree.detached ?? '—'}>
             <span className={css.hoverGitKey}>{t('hoverBranch')}</span>
             <span className={css.hoverGitPill}>{git.tree.branch ?? git.tree.detached ?? '—'}</span>
-          </div>
-          <div className={css.hoverGitRow}>
+          </HoverCopyRow>
+          <HoverCopyRow t={t} label={t('hoverRole')} value={git.tree.role === 'main' ? t('hoverRoleMain') : t('hoverRoleLinked')}>
             <span className={css.hoverGitKey}>{t('hoverRole')}</span>
             <span className={css.hoverGitValue}>
               {git.tree.role === 'main' ? t('hoverRoleMain') : t('hoverRoleLinked')}
             </span>
-          </div>
+          </HoverCopyRow>
           {git.peers.length > 0 && (
             <div className={css.hoverPeerList}>
               <div className={css.hoverGitKey}>{t('hoverPeerTrees')}</div>
