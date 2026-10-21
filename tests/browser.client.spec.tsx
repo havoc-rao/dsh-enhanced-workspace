@@ -28,6 +28,7 @@ import {
   SEARCH_INPUT_SELECTOR,
   SEARCH_RAIL_BUTTON_SELECTOR,
   SEARCH_SLOT,
+  WORKSPACE_ICON_BADGE_SLOT,
   commitSearchQueryFromDom,
   searchHandle,
   type EnhancedDirectoryFlowOwnerProps,
@@ -189,7 +190,8 @@ async function renderBrowser(
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(directoryFlowOccupied),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(fileTreeUiSeat),
     renderSlot: ((key: string, owner: unknown) => {
-      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT]).toContain(key)
+      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(key)
+      if (key === WORKSPACE_ICON_BADGE_SLOT) return null
       if (key === SEARCH_SLOT) {
         // Generic provider needs only these props, never search callbacks.
         expect(owner).toEqual({ hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' } })
@@ -241,6 +243,26 @@ async function renderBrowser(
   })
   return latestProps
 }
+
+describe('workspace icon badge integration', () => {
+  it('renders row-local badges in main and recent rows without replacing the folder', async () => {
+    await renderBrowser()
+    const owners: Array<{ path: string; size: number }> = []
+    const previous = latestProps.renderSlot
+    await rerenderWith({ renderSlot: ((key: string, owner: unknown) => {
+      if (key !== WORKSPACE_ICON_BADGE_SLOT) return previous(key as never, owner as never)
+      const badge = owner as { path: string; size: number }
+      owners.push(badge)
+      return <svg data-workspace-badge={badge.path} />
+    }) as EnhancedWorkspaceBrowserProps['renderSlot'] })
+    const badges = container.querySelectorAll('[data-workspace-badge="/projects/w-art"]')
+    expect(badges.length).toBeGreaterThanOrEqual(2)
+    expect(owners.every(owner => owner.size === 10)).toBe(true)
+    const row = badges[0]!.closest('[role="treeitem"]')!
+    expect(row.querySelectorAll('svg').length).toBeGreaterThan(1)
+    expect(row.querySelector('[data-workspace-badge] button')).toBeNull()
+  })
+})
 
 describe('workspace terminal integration', () => {
   it('shares one summary per workspace across main and recent rows and isolates clicks', async () => {

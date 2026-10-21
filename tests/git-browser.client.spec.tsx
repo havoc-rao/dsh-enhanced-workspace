@@ -15,7 +15,7 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/cli
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { EnhancedWorkspaceBrowser } from '../src/client/Browser.tsx'
 import { WorkspaceHoverContent } from '../src/client/HoverCards.tsx'
-import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
+import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
 import { zh } from '../src/client/locales.ts'
 import { createEnhancedWorkspaceStore, type EnhancedWorkspaceState } from '../src/client/store.ts'
 import type { GitProbeResultJSON, RemoteGitMarker } from '../src/shared/git.ts'
@@ -160,7 +160,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = PROBE, markers: 
     renderSlot: ((_key: string) => {
       // The region renders both plugin-owned holes while wide; this spec's
       // git assertions are occupant-agnostic, so every key renders nothing.
-      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT]).toContain(_key)
+      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(_key)
       return null
     }) as unknown as EnhancedWorkspaceBrowserProps['renderSlot'],
     startSession: vi.fn(),

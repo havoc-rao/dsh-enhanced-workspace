@@ -95,6 +95,20 @@ export function resolveFileTreeUiServiceV2(value: unknown): FileTreeUiServiceV2 
  * versioned owner props only; no search business capability crosses this slot. */
 export const SEARCH_SLOT = 'enhanced-workspace.workspace.search.hotkeyHint' as const
 
+/** Optional, non-interactive lower-right badge on a registered workspace folder.
+ * Providers must return null for local/unrecognized paths. Remote owns transport
+ * resolution, including any Dev Tunnel icon override; the browser owns geometry.
+ * String protocol shared with dsh-remote (no cross-plugin runtime imports). */
+export const WORKSPACE_ICON_BADGE_SLOT = 'enhanced-workspace.workspace.iconBadge' as const
+
+export interface EnhancedWorkspaceIconBadgeOwnerProps {
+  workspaceId: WorkspaceId
+  path: string
+  expanded: boolean
+  /** Available glyph size in CSS pixels. */
+  size: number
+}
+
 /**
  * The owner-local search handle used by the registered hotkey handler.
  * Legacy programmatic callers may still use the window mirror; the generic
@@ -284,6 +298,11 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
       scope: 'root'
       owner: EnhancedDirectoryFlowOwnerProps
     }
+    [WORKSPACE_ICON_BADGE_SLOT]: {
+      kind: 'single'
+      scope: 'root'
+      owner: EnhancedWorkspaceIconBadgeOwnerProps
+    }
     /** Generic hint hole: the provider receives only versioned action metadata. */
     [SEARCH_SLOT]: {
       kind: 'single'
@@ -384,12 +403,12 @@ export interface EnhancedWorkspaceInjected {
   persistence: EnhancedWorkspacePersistence
 }
 
-/** Full browser props: sidebar owner share + child-render share (the two
- *  plugin-owned holes: directory flow + search) + viewing store + injected
+/** Full browser props: sidebar owner share + child-render share (the three
+ *  plugin-owned holes: directory flow + search + icon badge) + viewing store + injected
  *  actions + the locale seat. */
 export type EnhancedWorkspaceBrowserProps =
   PropsRuntime<'sidebar.workspaces'>
-  & PropsRenderSlots<typeof DIRECTORY_FLOW_SLOT | typeof SEARCH_SLOT>
+  & PropsRenderSlots<typeof DIRECTORY_FLOW_SLOT | typeof SEARCH_SLOT | typeof WORKSPACE_ICON_BADGE_SLOT>
   & PropsStore<ReturnType<typeof createEnhancedWorkspaceStore>>
   & InjectFace<EnhancedWorkspaceInjected>
   & PropsLocale<typeof NS>

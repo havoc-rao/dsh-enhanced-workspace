@@ -63,6 +63,7 @@ import {
   SEARCH_INPUT_SELECTOR,
   SEARCH_RAIL_BUTTON_SELECTOR,
   SEARCH_SLOT,
+  WORKSPACE_ICON_BADGE_SLOT,
   installSearchHandle,
   type EnhancedDirectoryFlowOwnerProps,
   type EnhancedSearchOwnerProps,
@@ -101,6 +102,7 @@ import {
   type MoveToDialogState,
 } from './Dialogs.tsx'
 import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
+import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
 import {
   deriveFlat,
@@ -1220,6 +1222,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       {/* Always-mounted seat keeps the region's flex slot while the tree
           itself is wide-only. */}
       <div className={css.scroll}>
+        <WorkspaceIconBadgeContext.Provider value={owner => renderSlot(WORKSPACE_ICON_BADGE_SLOT, owner)}>
         <WorkspaceTerminalsContext.Provider value={terminalEntries}>
         {wide && (searching
           ? searchEmpty
@@ -1263,6 +1266,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               fileTreeUi={fileTreeUi}
             />)}
         </WorkspaceTerminalsContext.Provider>
+        </WorkspaceIconBadgeContext.Provider>
       </div>
       {createFolderTarget !== null && (
         <InputDialog
@@ -2393,7 +2397,7 @@ function LeafRow(props: {
         <IconTriangleRightFillRegular className={leaf.expanded ? `${css.arrow} ${css.arrowOpen}` : css.arrow} />
       </span>
       <span className={`${css.rowGlyph}${active ? ` ${css.folderActive}` : ''}`}>
-        {leaf.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
+        <WorkspaceFolderIcon workspaceId={leaf.workspaceId} path={leaf.cwd} expanded={leaf.expanded} />
       </span>
       <span className={css.rowLabel}>{leaf.label}</span>
       <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />
@@ -3565,7 +3569,7 @@ function leafRowModel(props: {
         />
       )
       : leaf.label,
-    leading: leaf.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />,
+    leading: <WorkspaceFolderIcon workspaceId={leaf.workspaceId} path={leaf.cwd} expanded={leaf.expanded} />,
     expanded: leaf.expanded,
     // The framework chevron toggles through this (no event, stopPropagation
     // inside): plain expand/collapse, selection untouched — cmd+click on the

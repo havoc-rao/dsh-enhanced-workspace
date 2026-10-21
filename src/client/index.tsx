@@ -3,9 +3,9 @@
  * `sidebar.workspaces` region (priority -1 — "lowest renders" wins the
  * single slot cell over ui-workspace's default 0) with the recency module,
  * the folder tree, and the flat list. The registration declares its own
- * store seat, inject face, locale namespace — and ONE child slot, the
- * plugin-owned directory-flow hole (`enhanced-workspace.workspace.directoryFlow`)
- * the add entry renders when a picker package occupies it (native
+ * store seat, inject face, locale namespace, and plugin-owned child slots:
+ * directory flow, search hint, and workspace icon badge. The add entry
+ * renders the directory-flow hole when a picker package occupies it (native
  * `pickDirectory` fallback otherwise). It deliberately does NOT re-declare
  * the built-in entry's sub-slots (`directoryFlow` / `workspaceIcon` /
  * `workspaceMenu` / `workspaceHoverIcon`): they stay declared by the built-in
@@ -54,6 +54,7 @@ import {
   FILE_TREE_UI_PROTOCOL_VERSION,
   resolveFileTreeUiServiceV2,
   SEARCH_SLOT,
+  WORKSPACE_ICON_BADGE_SLOT,
   type EnhancedWorkspaceInjected,
   type EnhancedWorkspacePersistence,
 } from './contract.ts'
@@ -310,6 +311,7 @@ export function apply(ctx: ClientContext): void {
       children: {
         [DIRECTORY_FLOW_SLOT]: { kind: 'single', scope: 'root' },
         [SEARCH_SLOT]: { kind: 'single', scope: 'root' },
+        [WORKSPACE_ICON_BADGE_SLOT]: { kind: 'single', scope: 'root' },
       },
       store: createEnhancedWorkspaceStore(),
       inject: injected,

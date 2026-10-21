@@ -40,7 +40,7 @@ import { EnhancedWorkspaceBrowser } from '../src/client/Browser.tsx'
 // overlay's own gradient. The consumer's own GUIDE_STROKE_HOVER constant is
 // the FALLBACK painter's value and no longer appears on service-path rows.
 import { GUIDE_STROKE_HOVER as PROVIDER_GUIDE_STROKE_HOVER } from 'dsh-file-tree-ui/src/client/contract.ts'
-import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
+import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
 import { createFileTreeUiResolver } from '../src/client/index.tsx'
 import { zh } from '../src/client/locales.ts'
 import { ROOT_FOLDER_ID, type FolderId, type FolderRecord } from '../src/client/model.ts'
@@ -201,7 +201,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(false),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(fileTreeUiSeat),
     renderSlot: ((_key: string) => {
-      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT]).toContain(_key)
+      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(_key)
       return null
     }) as unknown as EnhancedWorkspaceBrowserProps['renderSlot'],
     startSession: vi.fn(),
@@ -252,6 +252,22 @@ describe('framework workspace terminal integration', () => {
     expect(document.body.textContent).toContain('运行中的 CLI')
     expect(document.body.textContent).toContain('codex')
     expect(getWorkspaceTerminalSummary).toHaveBeenCalledTimes(WORKSPACES.length)
+  })
+})
+
+describe('framework workspace icon badge integration', () => {
+  it('keeps the badge on the leading folder through provider unload', async () => {
+    await renderBrowser()
+    const previous = latestProps.renderSlot
+    latestProps.renderSlot = ((key: string, owner: unknown) => {
+      if (key !== WORKSPACE_ICON_BADGE_SLOT) return previous(key as never, owner as never)
+      return <svg data-workspace-badge={(owner as { path: string }).path} />
+    }) as EnhancedWorkspaceBrowserProps['renderSlot']
+    await rerender()
+    expect(container.querySelectorAll('[data-workspace-badge]').length).toBeGreaterThan(0)
+    fileTreeUiSeat = undefined
+    await rerender()
+    expect(container.querySelectorAll('[data-workspace-badge]').length).toBeGreaterThan(0)
   })
 })
 

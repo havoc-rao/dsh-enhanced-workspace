@@ -2,6 +2,36 @@
  * forest rows, session rows, row action menus, and the browser-owned dialog
  * seats. Tokens follow the DSH sidebar surface. */
 
+.workspaceFolderIcon {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  overflow: visible;
+}
+
+.workspaceIconBadge {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  height: 10px;
+  line-height: 0;
+  pointer-events: none;
+}
+
+.workspaceIconBadge svg {
+  width: 10px;
+  height: 10px;
+  flex: none;
+}
+
 .region {
   display: flex;
   flex-direction: column;

@@ -83,6 +83,12 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `DSH_REMOTE_DIRECTORY_FLOW_SLOT` 指向它，默认官方 key），hole 未占用时
   回退 `ctx.workspaces.pickDirectory()`。见
   `docs/plan/2026-09-04-plugin-mode-design.md` §7。
+- 工作区目录右下角 badge 走插件自有 `enhanced-workspace.workspace.iconBadge`
+  （single/root，owner 为 workspaceId/path/expanded/size）。内置与 fileTreeUi
+  行共用目录组件；remote 唯一 occupant 按每行路径识别，DevTunnel 图标由
+  可选 `devtunnelWorkspaceIcon` v1 客户端服务提供，服务不可用回退 server。
+  不占官方 workspaceIcon，不给虚拟分组标记，不以连接状态/Git 猜身份。
+  契约见 `docs/workspace-icon-badge.md`。
 - 目录树为插件本地权威，跨标签页并发编辑 last-writer-wins；Host 平铺顺序
   reconcile（`ctx.workspaces.insertBefore`）失败仅 console.warn。
 - 多选（⌘/Ctrl+点击）+ 整组拖拽：选中态是瞬态视图状态（不持久化），
