@@ -17,6 +17,7 @@ import {
   orderedDragSources,
   resolveFolderDrop,
   resolveGroupDrop,
+  resolveSectionDrop,
   resolveWorkspaceDrop,
   rowDropZone,
   selectionKeyOf,
@@ -40,6 +41,18 @@ function rootTree(workspaceIds: readonly string[] = []): FolderTree {
     },
   }
 }
+
+describe('section shortcut drops', () => {
+  it.each([
+    ['recents', 'all', 'noop'], ['recents', 'recents', 'noop'],
+    ['recents', 'pinned', 'pin'], ['all', 'pinned', 'pin'],
+    ['pinned', 'all', 'unpin'], ['pinned', 'recents', 'unpin'],
+    ['pinned', 'pinned', 'noop'], ['all', 'recents', 'noop'],
+    ['all', 'all', 'tree'],
+  ] as const)('%s → %s resolves to %s', (source, target, operation) => {
+    expect(resolveSectionDrop(source, target)).toBe(operation)
+  })
+})
 
 describe('rowDropZone / folderDropZone', () => {
   const rect = { top: 100, height: 48 }

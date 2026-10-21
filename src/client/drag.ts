@@ -39,6 +39,16 @@ import {
   type WorkspaceLeaf,
 } from './model.ts'
 
+/** Section shortcuts must never mutate the directory account. */
+export type WorkspaceSection = 'pinned' | 'recents' | 'all'
+
+/** Only drops entirely inside All may resolve directory moves. */
+export function resolveSectionDrop(source: WorkspaceSection, target: WorkspaceSection): 'pin' | 'unpin' | 'tree' | 'noop' {
+  if (target === 'pinned') return source === 'pinned' ? 'noop' : 'pin'
+  if (source === 'pinned') return 'unpin'
+  return source === 'all' && target === 'all' ? 'tree' : 'noop'
+}
+
 /** What is being dragged. */
 export type DragKind = 'workspace' | 'folder'
 

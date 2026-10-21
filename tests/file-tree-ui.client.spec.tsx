@@ -281,6 +281,90 @@ describe('framework workspace pin integration', () => {
   })
 })
 
+describe('Space cross-section drag (framework rows)', () => {
+  const section = (name: 'pinned' | 'recents' | 'all'): HTMLElement | null =>
+    container.querySelector(`[data-workspace-section="${name}"]`)
+  const row = (name: 'pinned' | 'recents' | 'all', text: string): HTMLElement =>
+    [...section(name)!.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      .find(item => item.textContent?.includes(text))!
+
+  it.each(['folder', 'workspace', 'background'] as const)('does not reorganize folders when a recent Space drops on an all-section %s', async (targetKind) => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '拖放目录') })
+    const before = instance.getSnapshot().folders
+    const target = targetKind === 'background' ? section('all')!
+      : row('all', targetKind === 'folder' ? '拖放目录' : '文档')
+    stubRect(target, 0, 48)
+    dragStart(row('recents', '绘画收集'))
+    dragOver(target, 24)
+    dropOn(target, 24)
+    expect(instance.getSnapshot().folders).toEqual(before)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
+    expect(section('pinned'), 'a completed no-op clears the temporary pin target').toBeNull()
+  })
+
+  it.each(['recents', 'all'] as const)('pins a Space from %s onto the temporary empty pinned section without moving its folder', async (source) => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '原目录') })
+    const folder = folderIdsOf(instance.getSnapshot().folders[ROOT_FOLDER_ID])[0]!
+    act(() => {
+      instance.actions.moveWorkspaceIn(W('w-art'), folder)
+      instance.actions.setFolderExpanded(folder, true)
+    })
+    const before = instance.getSnapshot().folders
+    expect(section('pinned')).toBeNull()
+    dragStart(row(source, '绘画收集'))
+    const target = section('pinned')!
+    expect(target, 'workspace drag exposes the empty pinned target').not.toBeNull()
+    expect(container.querySelector('section')).toBe(target)
+    dragOver(target, 24)
+    dropOn(target, 24)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-art')])
+    expect(instance.getSnapshot().folders).toEqual(before)
+    expect(row('pinned', '绘画收集')).toBeDefined()
+    expect(row('all', '绘画收集')).toBeDefined()
+  })
+
+  it.each(['recents', 'all'] as const)('unpins onto a %s row without moving the Space out of its original folder', async (destination) => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '原目录') })
+    const folder = folderIdsOf(instance.getSnapshot().folders[ROOT_FOLDER_ID])[0]!
+    act(() => {
+      instance.actions.moveWorkspaceIn(W('w-art'), folder)
+      instance.actions.setWorkspacePinned(W('w-art'), true)
+    })
+    const before = instance.getSnapshot().folders
+    const target = row(destination, destination === 'all' ? '原目录' : '文档')
+    stubRect(target, 0, 48)
+    dragStart(row('pinned', '绘画收集'))
+    dragOver(target, 24)
+    dropOn(target, 24)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
+    expect(instance.getSnapshot().folders).toEqual(before)
+    expect(workspaceIdsOf(instance.getSnapshot().folders[folder])).toEqual([W('w-art')])
+    expect(section('pinned')).toBeNull()
+  })
+
+  it('only exposes an empty pinned section during a workspace drag and hides it on cancellation', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '拖放目录') })
+    const folder = row('all', '拖放目录')
+    dragStart(folder)
+    expect(section('pinned'), 'folder drags must not offer pinning').toBeNull()
+    dragEnd(folder)
+    const workspace = row('recents', '绘画收集')
+    dragStart(workspace)
+    expect(section('pinned')).not.toBeNull()
+    dragEnd(workspace)
+    expect(section('pinned')).toBeNull()
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
+  })
+})
+
 describe('framework workspace terminal integration', () => {
   it('renders shared terminal trailing controls without toggling framework rows', async () => {
     fileTreeUiSeat = makeFileTreeUiService()

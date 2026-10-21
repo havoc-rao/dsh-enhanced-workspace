@@ -83,6 +83,8 @@ import {
   folderDropZone,
   orderedDragSources,
   resolveGroupDrop,
+  resolveSectionDrop,
+  type WorkspaceSection,
   resolveFolderDrop,
   resolveWorkspaceDrop,
   rowDropZone,
@@ -1622,6 +1624,14 @@ function GroupedView(props: {
   // Drag & drop seat: source + highlighted target live here; drops resolve
   // against the tree through the pure drag module and dispatch store actions
   // (guards fail non-fatally, see handleRowDrop).
+  const dragSection = useRef<WorkspaceSection>('all')
+  const [sectionHover, setSectionHover] = useState<WorkspaceSection | null>(null)
+  const sectionOf = (target: EventTarget): WorkspaceSection | undefined => {
+    const value = target instanceof Element
+      ? target.closest<HTMLElement>('[data-workspace-section]')?.dataset.workspaceSection
+      : undefined
+    return value === 'pinned' || value === 'recents' || value === 'all' ? value : undefined
+  }
   const [dragSource, setDragSource] = useState<DragSource | null>(null)
   const [dropTarget, setDropTarget] = useState<DropTarget | null>(null)
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set())
@@ -1653,6 +1663,7 @@ function GroupedView(props: {
   }, [props.recents, props.topRows, state.pinnedWorkspaceIds, props.query])
   const [dragSources, setDragSources] = useState<readonly DragSource[]>([])
   const clearDrag = (): void => {
+    setSectionHover(null)
     setDragSource(null)
     setDropTarget(null)
     setDragSources([])
@@ -1735,6 +1746,39 @@ function GroupedView(props: {
     // cancels instead of navigating (dropped text must never leave the region).
     <div
       className={css.grouped}
+      data-section-drop={sectionHover ?? undefined}
+      onDragStartCapture={event => { dragSection.current = sectionOf(event.target) ?? 'all' }}
+      onDragOverCapture={event => {
+        if (dragSource === null) return
+        const section = sectionOf(event.target)
+        const operation = section === undefined ? 'noop' : resolveSectionDrop(dragSection.current, section)
+        setSectionHover(operation === 'pin' || operation === 'unpin' ? section ?? null : null)
+        if (operation === 'tree') return
+        event.stopPropagation()
+        setDropTarget(null)
+        if (dragSource.kind === 'workspace' && (operation === 'pin' || operation === 'unpin')) {
+          event.preventDefault()
+          if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
+        } else if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'none'
+      }}
+      onDropCapture={event => {
+        if (dragSource === null) return
+        const section = sectionOf(event.target)
+        const operation = section === undefined ? 'noop' : resolveSectionDrop(dragSection.current, section)
+        if (operation === 'tree') return
+        event.preventDefault()
+        event.stopPropagation()
+        if (dragSource.kind === 'workspace' && (operation === 'pin' || operation === 'unpin')) {
+          for (const source of dragSources.length > 0 ? dragSources : [dragSource]) {
+            if (source.kind === 'workspace') actions.setWorkspacePinned(source.id as WorkspaceId, operation === 'pin')
+          }
+        }
+        clearDrag()
+      }}
+      onDragLeave={event => {
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setSectionHover(null)
+      }}
+      onDragEndCapture={() => clearDrag()}
       onDragOver={event => { if (dragSource !== null) event.preventDefault() }}
       onDrop={event => {
         if (dragSource === null) return
@@ -1745,8 +1789,8 @@ function GroupedView(props: {
       {props.fileTreeUi === undefined
         ? (
       <>
-      {visiblePinnedRows.length > 0 && (
-        <section aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
+      {(visiblePinnedRows.length > 0 || dragSource?.kind === 'workspace') && (
+        <section data-workspace-section="pinned" aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
             <div className={css.sectionHeading}>
               <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
@@ -1769,7 +1813,7 @@ function GroupedView(props: {
           // count and no relative time on the UI (the recency stamps stay
           // recorded in the store for ordering); the bottom border divides
           // this section from the workspace list below.
-          <section className={`${css.section} ${css.sectionDivider}`}>
+          <section data-workspace-section="recents" className={`${css.section} ${css.sectionDivider}`}>
             <div className={css.sectionHeader}>
               <div className={css.sectionHeading}>
                 <h3 className={css.sectionTitle}>{t('recents')}</h3>
@@ -1816,7 +1860,7 @@ function GroupedView(props: {
           // interleaved rows (folder forest and root-level leaves in child
           // order) and the ungrouped bucket — or, in the git-repo grouping
           // mode, the repo forest with the no-git workspaces flattened below.
-          <section className={css.section}>
+          <section data-workspace-section="all" className={css.section}>
             <div className={css.sectionHeader}>
               <h3 className={css.sectionTitle}>{t('all')}</h3>
               <div className={css.headerActions}>
@@ -1942,6 +1986,7 @@ function GroupedView(props: {
             fileTreeUi={props.fileTreeUi}
             topRows={props.topRows}
             pinnedRows={visiblePinnedRows}
+            showPinnedDropTarget={dragSource?.kind === 'workspace'}
             recents={props.recents}
             ungrouped={props.ungrouped}
             openers={props.openers}
@@ -4083,6 +4128,7 @@ function repoGroupRowModel(props: {
  *  rows to ONE `renderFileTree` call (the section headers stay outside the
  *  FileTree containers). The row menu open state is hoisted here. */
 function ServiceGroupedView(props: {
+  showPinnedDropTarget: boolean
   pinnedRows: readonly WorkspaceLeaf[]
   props: EnhancedWorkspaceBrowserProps
   fileTreeUi: FileTreeUiServiceV2
@@ -4287,8 +4333,8 @@ function ServiceGroupedView(props: {
   const showAll = props.topRows.length > 0 || props.ungrouped !== undefined || props.state.groupBy === 'repo'
   return (
     <>
-      {props.pinnedRows.length > 0 && (
-        <section aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
+      {(props.pinnedRows.length > 0 || props.showPinnedDropTarget) && (
+        <section data-workspace-section="pinned" aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
             <div className={css.sectionHeading}>
               <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
@@ -4305,7 +4351,7 @@ function ServiceGroupedView(props: {
         </section>
       )}
       {props.recents.length > 0 && (
-        <section className={`${css.section} ${css.sectionDivider}`}>
+        <section data-workspace-section="recents" className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
             <div className={css.sectionHeading}>
                 <h3 className={css.sectionTitle}>{t('recents')}</h3>
@@ -4326,7 +4372,7 @@ function ServiceGroupedView(props: {
         </section>
       )}
       {showAll && (
-        <section className={css.section}>
+        <section data-workspace-section="all" className={css.section}>
           <div className={css.sectionHeader}>
             <h3 className={css.sectionTitle}>{t('all')}</h3>
             <div className={css.headerActions}>

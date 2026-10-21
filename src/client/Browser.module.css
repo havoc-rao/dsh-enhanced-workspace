@@ -32,6 +32,16 @@
   flex: none;
 }
 
+/* Cross-section drops operate on shortcuts, never the folder drop guides. */
+.grouped[data-section-drop='pinned'] [data-workspace-section='pinned'],
+.grouped[data-section-drop='recents'] [data-workspace-section='recents'],
+.grouped[data-section-drop='all'] [data-workspace-section='all'] {
+  background: color-mix(in srgb, currentColor 6%, transparent);
+  outline: 1px dashed color-mix(in srgb, currentColor 24%, transparent);
+  outline-offset: -1px;
+  border-radius: 6px;
+}
+
 .region {
   display: flex;
   flex-direction: column;
