@@ -39,6 +39,40 @@ describe('enhanced workspace store', () => {
     expect(state.orderBy).toBe('updated')
     expect(state.folderExpansion).toEqual({})
     expect(state.recentTouchById).toEqual({})
+    expect(state.pinnedWorkspaceIds).toEqual([])
+  })
+
+  it('pins idempotently in insertion order without changing tree or recency', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    instance.actions.adoptWorkspace(W('w1'))
+    instance.actions.adoptWorkspace(W('w2'))
+    const before = instance.getSnapshot()
+    instance.actions.setWorkspacePinned(W('w2'), true)
+    instance.actions.setWorkspacePinned(W('w1'), true)
+    instance.actions.setWorkspacePinned(W('w2'), true)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual(['w2', 'w1'])
+    instance.actions.setWorkspacePinned(W('missing'), false)
+    instance.actions.setWorkspacePinned(W('w2'), false)
+    instance.actions.setWorkspacePinned(W('w2'), true)
+    const after = instance.getSnapshot()
+    expect(after.pinnedWorkspaceIds).toEqual(['w1', 'w2'])
+    expect(after.folders).toBe(before.folders)
+    expect(after.recentTouchById).toBe(before.recentTouchById)
+    instance.actions.retainLiveKeys([W('w2')])
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual(['w2'])
+    instance.actions.retainLiveKeys([])
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
+  })
+
+  it('restores pins and defaults old envelopes to an empty pin account', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    const envelope = structuredClone(instance.getSnapshot())
+    envelope.pinnedWorkspaceIds = [W('w2'), W('dead'), W('w1')]
+    instance.actions.restoreEnvelope(envelope, [W('w1'), W('w2')])
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual(['w2', 'w1'])
+    delete envelope.pinnedWorkspaceIds
+    instance.actions.restoreEnvelope(envelope, [W('w1'), W('w2')])
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
   })
 
   it('creates folders through the action and persists sibling checks', () => {

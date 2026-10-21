@@ -103,6 +103,7 @@ import {
 } from './Dialogs.tsx'
 import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
+import { SpacePinIcon } from './SpacePinIcon.tsx'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
 import {
   deriveFlat,
@@ -1379,6 +1380,8 @@ interface RowCallbacks {
   onToggleGroup: (key: string) => void
   onToggleFolder: (folderId: FolderId) => void
   onWorkspaceClick: (key: string) => void
+  isWorkspacePinned: (workspaceId: WorkspaceId) => boolean
+  onToggleWorkspacePinned: (workspaceId: WorkspaceId) => void
   onSessionOpen: (sessionId: SessionId) => void
   onStartSession: (workspaceId: WorkspaceId, key: string) => void
   openers: RowOpeners
@@ -1523,7 +1526,37 @@ function GroupedView(props: {
     }
     return undefined
   }
+  // Pinning is a shortcut, not a move: preserve the folder account and derive
+  // full leaves even for workspaces inside collapsed folders.
+  const pinnedIds = state.pinnedWorkspaceIds ?? []
+  const pinnedForest = deriveFolderForest(
+    sessionList, workspaceList.items, state.folders, workspaceList.archivedSessionIds,
+    { ...state, sessionOrderBy: state.sessionOrderByAccount },
+    sessionStatusTableOf(props.props.useSessionStatus(identity)),
+  )
+  const leavesById = new Map<WorkspaceId, WorkspaceLeaf>()
+  const collectLeaves = (rows: readonly FolderRowNode[]): void => {
+    for (const row of rows) {
+      if (row.kind === 'folder') collectLeaves(row.node.rows)
+      else if (row.leaf.workspaceId !== undefined) leavesById.set(row.leaf.workspaceId, row.leaf)
+    }
+  }
+  collectLeaves(pinnedForest.topRows)
+  const pinnedRows = pinnedIds.flatMap(id => {
+    const leaf = leavesById.get(id)
+    if (leaf === undefined) return []
+    return [leaf]
+  })
+  const visiblePinnedRows = props.query.trim() === '' ? pinnedRows : pinnedRows.filter(leaf => {
+    const q = props.query.trim().toLowerCase()
+    return [leaf.label, leaf.cwd ?? '', ...leaf.sessions.map(session => session.title),
+      ...(workspaceList.items.find(workspace => workspace.workspaceId === leaf.workspaceId)?.sessionIds ?? [])
+        .map(id => sessionList.byId[id]?.displayTitle ?? '')]
+      .some(text => text.toLowerCase().includes(q))
+  })
   const callbacks: RowCallbacks = {
+    isWorkspacePinned: id => pinnedIds.includes(id),
+    onToggleWorkspacePinned: id => actions.setWorkspacePinned(id, !pinnedIds.includes(id)),
     onToggleGroup: key => actions.setGroupExpanded(key, !state.groupExpansion[key]),
     onToggleFolder: folderId => actions.setFolderExpanded(folderId, !state.folderExpansion[folderId]),
     // Clicking a workspace row only toggles its session list — it never
@@ -1613,11 +1646,11 @@ function GroupedView(props: {
     setSelected(prev => {
       if (prev.size === 0) return prev
       const visible = new Set(
-        orderedDragSources(props.recents, props.topRows, prev).map(source => selectionKeyOf(source.kind, source.id)),
+        orderedDragSources([...visiblePinnedRows, ...props.recents], props.topRows, prev).map(source => selectionKeyOf(source.kind, source.id)),
       )
       return visible.size === prev.size ? prev : visible
     })
-  }, [props.recents, props.topRows])
+  }, [props.recents, props.topRows, state.pinnedWorkspaceIds, props.query])
   const [dragSources, setDragSources] = useState<readonly DragSource[]>([])
   const clearDrag = (): void => {
     setDragSource(null)
@@ -1668,7 +1701,7 @@ function GroupedView(props: {
         setSelected(new Set([key]))
         setDragSources([source])
       } else {
-        setDragSources(orderedDragSources(props.recents, props.topRows, selected))
+        setDragSources(orderedDragSources([...visiblePinnedRows, ...props.recents], props.topRows, selected))
       }
       setDragSource(source)
     },
@@ -1712,6 +1745,23 @@ function GroupedView(props: {
       {props.fileTreeUi === undefined
         ? (
       <>
+      {visiblePinnedRows.length > 0 && (
+        <section aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
+          <div className={css.sectionHeader}>
+            <div className={css.sectionHeading}>
+              <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
+              <span className={css.sectionCount}>{visiblePinnedRows.length}</span>
+            </div>
+          </div>
+          {visiblePinnedRows.map(leaf => (
+            <LeafRow key={leaf.key} leaf={leaf} ancestors={[]} callbacks={callbacks}
+              sessionSeat={sessionSeat} sessionsOverflow={props.sessionsOverflow}
+              onToggleOverflow={props.onToggleOverflow} drag={drag} select={select}
+              guide={guide} now={now} git={props.git.probe} gitMarkers={props.git.markers}
+              sessionsForGit={sessionCwdsByWorkspace(leaf.workspaceId)} expandedKeys={expandedKeys} />
+          ))}
+        </section>
+      )}
       {props.recents.length > 0
         ? (
           // Recent five plus all status-bearing dirs as ordinary workspace rows —
@@ -1891,6 +1941,7 @@ function GroupedView(props: {
             props={props.props}
             fileTreeUi={props.fileTreeUi}
             topRows={props.topRows}
+            pinnedRows={visiblePinnedRows}
             recents={props.recents}
             ungrouped={props.ungrouped}
             openers={props.openers}
@@ -2413,6 +2464,7 @@ function LeafRow(props: {
               open={menuOpen}
               onClose={() => { setMenuOpen(false) }}
               items={[
+                { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
                 { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
                 { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
                 ...(continueTrees.length > 0
@@ -2430,7 +2482,8 @@ function LeafRow(props: {
               ]}
               onSelect={(id) => {
                 setMenuOpen(false)
-                if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
+                if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
+                else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id.startsWith('tree:')) {
@@ -3406,6 +3459,7 @@ function leafRowModel(props: {
     { id: leaf.key, onToggle: () => callbacks.onWorkspaceClick(leaf.key) },
   ]
   const workspaceMenuEntries: readonly MenuEntry[] = [
+    { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
     ...(continueTrees.length > 0
@@ -3423,7 +3477,8 @@ function leafRowModel(props: {
   ]
   const onWorkspaceMenuSelect = (id: string): void => {
     props.menu.onOpenChange(leaf.key, false)
-    if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
+    if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
+    else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id.startsWith('tree:')) {
@@ -4028,6 +4083,7 @@ function repoGroupRowModel(props: {
  *  rows to ONE `renderFileTree` call (the section headers stay outside the
  *  FileTree containers). The row menu open state is hoisted here. */
 function ServiceGroupedView(props: {
+  pinnedRows: readonly WorkspaceLeaf[]
   props: EnhancedWorkspaceBrowserProps
   fileTreeUi: FileTreeUiServiceV2
   topRows: readonly FolderRowNode[]
@@ -4231,6 +4287,23 @@ function ServiceGroupedView(props: {
   const showAll = props.topRows.length > 0 || props.ungrouped !== undefined || props.state.groupBy === 'repo'
   return (
     <>
+      {props.pinnedRows.length > 0 && (
+        <section aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
+          <div className={css.sectionHeader}>
+            <div className={css.sectionHeading}>
+              <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
+              <span className={css.sectionCount}>{props.pinnedRows.length}</span>
+            </div>
+          </div>
+          {props.fileTreeUi.renderFileTree({ treeKey: 'pinned', rows: props.pinnedRows.map(leaf => leafRowModel({
+            leaf, ancestors: [], callbacks: props.callbacks, sessionSeat: props.sessionSeat,
+            sessionsOverflow: props.sessionsOverflow, onToggleOverflow: props.onToggleOverflow,
+            drag: props.drag, select: props.select, now: props.now, git: props.git.probe,
+            gitMarkers: props.git.markers, sessionsForGit: props.sessionsForGit(leaf.workspaceId),
+            expandedKeys: props.expandedKeys, menu, fileTreeUi: props.fileTreeUi,
+          })) })}
+        </section>
+      )}
       {props.recents.length > 0 && (
         <section className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>

@@ -60,6 +60,8 @@ export interface PersistedFolderRecord {
  * client data plane.
  */
 export interface PersistedEnvelope {
+  /** First-pinned workspace order; absent only in legacy envelopes. */
+  pinnedWorkspaceIds?: string[]
   folders: Record<string, PersistedFolderRecord>
   folderExpansion: Record<string, boolean>
   recentTouchById: Record<string, number>
@@ -70,7 +72,7 @@ export interface PersistedEnvelope {
   sessionUpdatedAtByAccount: Record<string, Record<string, number>>
 }
 
-/** The exact top-level key set an envelope may carry (strict: no surprises from older/newer shapes). */
+/** Required legacy top-level keys; only `pinnedWorkspaceIds` may additionally be present. */
 const ENVELOPE_KEYS = [
   'folderExpansion',
   'folders',
@@ -123,7 +125,12 @@ function isFolderChild(value: unknown): value is { kind: 'folder' | 'workspace';
  */
 export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   if (!isPlainRecord(value)) return false
-  if (Object.keys(value).sort().join('\u0000') !== [...ENVELOPE_KEYS].sort().join('\u0000')) return false
+  const requiredKeys = new Set<string>(ENVELOPE_KEYS)
+  if (ENVELOPE_KEYS.some(key => !(key in value))
+    || Object.keys(value).some(key => !requiredKeys.has(key) && key !== 'pinnedWorkspaceIds')) return false
+  if ('pinnedWorkspaceIds' in value
+    && (!isStringArray(value.pinnedWorkspaceIds)
+      || new Set(value.pinnedWorkspaceIds).size !== value.pinnedWorkspaceIds.length)) return false
   if (value.groupBy !== 'workspace' && value.groupBy !== 'repo' && value.groupBy !== 'flat') return false
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
   if (!isBooleanRecord(value.folderExpansion)) return false

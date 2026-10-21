@@ -228,6 +228,59 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
   return latestProps
 }
 
+describe('framework workspace pin integration', () => {
+  it('pins through the real more menu above other sections and unpins without removing the ordinary tree row', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    const pinnedSection = (): HTMLElement | null =>
+      container.querySelector(`section[aria-label="${zh.pinnedWorkspaces}"]`)
+    const ordinarySection = (): HTMLElement | undefined =>
+      [...container.querySelectorAll<HTMLElement>('section')]
+        .find(section => section.querySelector('h3')?.textContent === zh.all)
+    const workspaceRow = (section: HTMLElement): HTMLElement | undefined =>
+      [...section.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+        .find(row => row.textContent?.includes('文档'))
+    const openMoreMenu = (row: HTMLElement): void => {
+      const button = row.querySelector<HTMLButtonElement>(
+        `button[aria-label="${zh.rowMenuAria.replace('{name}', '文档')}"]`,
+      )
+      expect(button, 'workspace exposes the real provider more-menu button').not.toBeNull()
+      click(button!)
+    }
+
+    expect(pinnedSection()).toBeNull()
+    expect(instance.store.getSnapshot().pinnedWorkspaceIds).toEqual([])
+    const ordinaryRow = workspaceRow(ordinarySection()!)!
+    const expanded = ordinaryRow.getAttribute('aria-expanded')
+    openMoreMenu(ordinaryRow)
+    expect(menuItemByText(zh.pinWorkspace)).toBeDefined()
+    expect(menuItemByText(zh.unpinWorkspace)).toBeUndefined()
+    click(menuItemByText(zh.pinWorkspace)!)
+
+    expect(instance.store.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-docs')])
+    expect(menuItemByText(zh.pinWorkspace), 'selecting pin closes the menu').toBeUndefined()
+    const pinned = pinnedSection()!
+    expect(pinned).not.toBeNull()
+    expect(container.querySelector('section'), 'pinned is the first section, before recents and the ordinary tree').toBe(pinned)
+    expect(workspaceRow(pinned), 'pinned section renders the workspace').toBeDefined()
+    expect(workspaceRow(ordinarySection()!), 'pinning duplicates rather than moves the ordinary row').toBeDefined()
+    expect(workspaceRow(ordinarySection()!)!.getAttribute('aria-expanded'), 'menu activation does not expand the workspace').toBe(expanded)
+
+    openMoreMenu(workspaceRow(pinned)!)
+    expect(menuItemByText(zh.unpinWorkspace)).toBeDefined()
+    expect([...document.body.querySelectorAll('[role="menuitem"]')]
+      .find(item => item.textContent?.trim() === zh.pinWorkspace)).toBeUndefined()
+    click(menuItemByText(zh.unpinWorkspace)!)
+
+    expect(instance.store.getSnapshot().pinnedWorkspaceIds).toEqual([])
+    expect(pinnedSection(), 'unpinning the last workspace removes the pinned section').toBeNull()
+    expect(workspaceRow(ordinarySection()!), 'the ordinary tree retains the workspace after unpinning').toBeDefined()
+    openMoreMenu(workspaceRow(ordinarySection()!)!)
+    expect(menuItemByText(zh.pinWorkspace), 'the ordinary menu returns to the pin action').toBeDefined()
+    expect(menuItemByText(zh.unpinWorkspace)).toBeUndefined()
+  })
+})
+
 describe('framework workspace terminal integration', () => {
   it('renders shared terminal trailing controls without toggling framework rows', async () => {
     fileTreeUiSeat = makeFileTreeUiService()

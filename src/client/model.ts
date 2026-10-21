@@ -605,6 +605,8 @@ export function adoptWorkspaceIn(folders: FolderTree, workspaceId: WorkspaceId, 
  * are kept (only a folder delete removes a folder).
  */
 export interface LiveKeysSlice {
+  /** Optional only for legacy callers; pruning preserves the stored pin order. */
+  pinnedWorkspaceIds?: WorkspaceId[]
   folders: FolderTree
   folderExpansion: Record<string, boolean>
   recentTouchById: Record<string, number>
@@ -630,7 +632,8 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
     Object.keys(map).some(key => !isLiveKey(key))
   const deadWorkspaceChild = (record: FolderRecord): boolean =>
     record.children.some(child => child.kind === 'workspace' && !live.has(child.id as string))
-  if (!pruneWorkspaceKeys(state.recentTouchById)
+  if (!(state.pinnedWorkspaceIds ?? []).some(id => !live.has(id))
+    && !pruneWorkspaceKeys(state.recentTouchById)
     && !pruneWorkspaceKeys(state.groupExpansion)
     && !pruneWorkspaceKeys(state.sessionOrderByAccount)
     && !pruneWorkspaceKeys(state.sessionUpdatedAtByAccount)
@@ -651,6 +654,7 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
   const keep = (map: Record<string, unknown>): Record<string, unknown> =>
     Object.fromEntries(Object.entries(map).filter(([key]) => isLiveKey(key)))
   return {
+    pinnedWorkspaceIds: (state.pinnedWorkspaceIds ?? []).filter(id => live.has(id)),
     folders,
     folderExpansion: state.folderExpansion,
     recentTouchById: keep(state.recentTouchById) as Record<string, number>,
@@ -670,6 +674,8 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
  * so the flat-list order travels with the envelope like every other order.
  */
 export interface PersistedViewState {
+  /** Workspace pins in first-pinned order; omitted in legacy envelopes (restored as []). */
+  pinnedWorkspaceIds?: WorkspaceId[]
   /** The folder tree (root record included); display order = the records' unified
    *  child accounts (subfolders and workspaces interleaved). */
   folders: FolderTree
@@ -716,6 +722,10 @@ function isFiniteNumberMap(value: unknown): value is Record<string, number> {
  */
 export function isPersistedViewState(value: unknown): value is PersistedViewState {
   if (!isPlainRecord(value)) return false
+  if ('pinnedWorkspaceIds' in value
+    && (!Array.isArray(value.pinnedWorkspaceIds)
+      || !value.pinnedWorkspaceIds.every(id => typeof id === 'string')
+      || new Set(value.pinnedWorkspaceIds).size !== value.pinnedWorkspaceIds.length)) return false
   if (value.groupBy !== 'workspace' && value.groupBy !== 'repo' && value.groupBy !== 'flat') return false
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
   if (!isBooleanMap(value.folderExpansion) || !isBooleanMap(value.groupExpansion)) return false
@@ -892,6 +902,7 @@ export function restoredState(
   }
   const retained = retainLiveKeys(
     {
+      pinnedWorkspaceIds: envelope.pinnedWorkspaceIds ?? [],
       folders,
       folderExpansion: keptExpansion,
       recentTouchById: envelope.recentTouchById,
@@ -902,6 +913,7 @@ export function restoredState(
     live,
   )
   return {
+    pinnedWorkspaceIds: retained.pinnedWorkspaceIds ?? [],
     folders: retained.folders,
     folderExpansion: retained.folderExpansion,
     recentTouchById: retained.recentTouchById,

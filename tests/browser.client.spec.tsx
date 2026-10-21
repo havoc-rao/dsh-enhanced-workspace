@@ -390,6 +390,45 @@ function treeitemRows(): HTMLElement[] {
   return [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')]
 }
 
+describe('pinned Spaces', () => {
+  it('pins from the more menu above recents, preserves the tree, and unpins', async () => {
+    await renderBrowser()
+    expect(container.querySelector('section[aria-label="顶置"]')).toBeNull()
+    const before = JSON.stringify(instance.store.getSnapshot().folders)
+    openRowMenu('文档')
+    click(menuItemByText('顶置')!)
+    expect(instance.store.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-docs')])
+    const pinned = container.querySelector('section[aria-label="顶置"]')!
+    expect(container.querySelector('section')).toBe(pinned)
+    expect(pinned.textContent).toContain('文档')
+    expect(JSON.stringify(instance.store.getSnapshot().folders)).toBe(before)
+    expect([...container.querySelectorAll('section')].find(section => section.querySelector('h3')?.textContent === zh.all)?.textContent).toContain('文档')
+    click(pinned.querySelector('button[aria-label]')!)
+    click(menuItemByText('取消顶置')!)
+    expect(container.querySelector('section[aria-label="顶置"]')).toBeNull()
+    expect(instance.store.getSnapshot().pinnedWorkspaceIds).toEqual([])
+  })
+
+  it('shows pins from collapsed folders and filters them by workspace or session text', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '收藏目录') })
+    const folder = folderIdsOf(instance.store.getSnapshot().folders[ROOT_FOLDER_ID])[0]!
+    act(() => {
+      instance.actions.moveWorkspaceIn(W('w-docs'), folder)
+      instance.actions.setWorkspacePinned(W('w-docs'), true)
+    })
+    const pinned = () => container.querySelector('section[aria-label="顶置"]')
+    expect(pinned()?.textContent).toContain('文档')
+    const search = container.querySelector<HTMLInputElement>('input')!
+    typeText(search, 'README')
+    expect(pinned()?.textContent).toContain('文档')
+    typeText(search, 'no-such-space')
+    expect(pinned()).toBeNull()
+    typeText(search, '')
+    expect(pinned()?.textContent).toContain('文档')
+  })
+})
+
 /** Open the ellipsis menu of a tree row whose label matches `rowText`. */
 function openRowMenu(rowText: string): void {
   const row = treeRowByText(rowText)

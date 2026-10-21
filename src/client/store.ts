@@ -44,6 +44,8 @@ export type EnhancedWorkspaceState = PersistedViewState
 
 /** Annotation twin of the actions literal below; drift fails assignability at the defineStore call. */
 type EnhancedWorkspaceActions = {
+  /** Append a new pin without moving existing pins; unpin removes it without touching tree order. */
+  setWorkspacePinned: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId, pinned: boolean) => void
   setGroupBy: (draft: EnhancedWorkspaceState, mode: SessionGroupBy) => void
   setOrderBy: (draft: EnhancedWorkspaceState, mode: SessionOrderBy) => void
   setGroupExpanded: (draft: EnhancedWorkspaceState, key: string, expanded: boolean) => void
@@ -130,6 +132,7 @@ function now(): string {
 export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorkspaceState, EnhancedWorkspaceActions> {
   return defineStore({
     init: (): EnhancedWorkspaceState => ({
+      pinnedWorkspaceIds: [],
       folders: {
         root: {
           folderId: 'root' as FolderId,
@@ -156,6 +159,14 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
     // `/enhanced-workspace` RPC channel; the browser hydrates with
     // `restoreEnvelope` and writes back debounced.
     actions: {
+      setWorkspacePinned: (draft, workspaceId, pinned) => {
+        const ids = draft.pinnedWorkspaceIds ?? []
+        if (pinned) {
+          if (!ids.includes(workspaceId)) draft.pinnedWorkspaceIds = [...ids, workspaceId]
+        } else {
+          draft.pinnedWorkspaceIds = ids.filter(id => id !== workspaceId)
+        }
+      },
       setGroupBy: (draft, mode) => { draft.groupBy = mode },
       setOrderBy: (draft, mode) => { draft.orderBy = mode },
       setGroupExpanded: (draft, key, expanded) => { draft.groupExpansion[key] = expanded },
@@ -208,6 +219,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       },
       retainLiveKeys: (draft, liveWorkspaceIds) => {
         const slice: LiveKeysSlice = {
+          pinnedWorkspaceIds: draft.pinnedWorkspaceIds ?? [],
           folders: draft.folders,
           folderExpansion: draft.folderExpansion,
           recentTouchById: draft.recentTouchById,
@@ -216,6 +228,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
           sessionUpdatedAtByAccount: draft.sessionUpdatedAtByAccount,
         }
         const retained = retainLiveKeys(slice, liveWorkspaceIds)
+        draft.pinnedWorkspaceIds = retained.pinnedWorkspaceIds ?? []
         draft.folders = retained.folders
         draft.folderExpansion = retained.folderExpansion
         draft.recentTouchById = retained.recentTouchById
@@ -225,6 +238,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       },
       restoreEnvelope: (draft, envelope, liveWorkspaceIds) => {
         const next = restoredState(envelope, liveWorkspaceIds, now())
+        draft.pinnedWorkspaceIds = next.pinnedWorkspaceIds ?? []
         draft.folders = next.folders
         draft.folderExpansion = next.folderExpansion
         draft.recentTouchById = next.recentTouchById

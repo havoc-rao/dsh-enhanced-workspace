@@ -297,6 +297,15 @@ describe('envelope file round-trip', () => {
     expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(validEnvelope())
   })
 
+  it('round-trips ordered workspace pins through the host file boundary', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'pins.json')
+    const next = { ...envelope(), pinnedWorkspaceIds: ['w2', 'w0', 'w1'] }
+    await writeEnvelopeFile(file, next)
+    expect(await readEnvelopeFile(file)).toEqual(next)
+    expect(JSON.parse(await readFile(file, 'utf8')).pinnedWorkspaceIds).toEqual(['w2', 'w0', 'w1'])
+  })
+
   it('overwrites the previous envelope', async () => {
     const dir = await tempDir()
     const file = join(dir, 'e.json')

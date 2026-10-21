@@ -12,6 +12,9 @@ export const NS = 'enhancedWorkspace'
 /** Chinese dictionary (the key union — `en` mirrors it exactly). */
 export const zh = {
   workspaces: '工作区',
+  pinnedWorkspaces: '顶置',
+  pinWorkspace: '顶置',
+  unpinWorkspace: '取消顶置',
   workspaceTerminalsSummary: '工作区终端：{busy} 个忙碌 / {total} 个运行中（{unknown} 个活动状态未知）；打开终端面板',
   workspaceTerminalsCommands: '运行中的 CLI',
   workspaceTerminalsCommandsUnknown: '未知（暂未识别）',
@@ -135,6 +138,9 @@ export const zh = {
 /** English dictionary (same key union as {@link zh}). */
 export const en: Record<EnhancedWorkspaceKey, string> = {
   workspaces: 'Workspaces',
+  pinnedWorkspaces: 'Pinned Spaces',
+  pinWorkspace: 'Pin Space',
+  unpinWorkspace: 'Unpin Space',
   workspaceTerminalsSummary: 'Workspace terminals: {busy} busy / {total} running ({unknown} activity unknown); open terminal panel',
   workspaceTerminalsCommands: 'Running CLIs',
   workspaceTerminalsCommandsUnknown: 'Unknown (not yet identified)',
