@@ -26,6 +26,14 @@ function legacyEnvelope(): PersistedViewState {
 }
 
 describe('workspace pin persistence', () => {
+  it('retains live pinned expansion keys on restore and prunes dead ones', () => {
+    const envelope = { ...legacyEnvelope(), pinnedWorkspaceIds: [W('w1')],
+      groupExpansion: { 'pinned:w1': true, 'pinned:dead': true } }
+    const restored = restoredState(envelope, [W('w1')], 'now')
+    expect(restored.groupExpansion).toEqual({ 'pinned:w1': true })
+    expect(validateEnvelope(restored)).toBe(true)
+  })
+
   it('accepts missing pins on both boundaries and restores an empty runtime account', () => {
     const envelope = legacyEnvelope()
     expect(isPersistedViewState(envelope)).toBe(true)

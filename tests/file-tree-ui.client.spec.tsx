@@ -229,6 +229,40 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
 }
 
 describe('framework workspace pin integration', () => {
+  it('collapses pinned sessions independently and includes them in the global collapse', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    act(() => { instance.actions.setWorkspacePinned(W('w-art'), true) })
+    const section = (name: string): HTMLElement => container.querySelector(`[data-workspace-section="${name}"]`)!
+    const workspace = (name: string): HTMLElement => [...section(name).querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      .find(row => row.textContent?.includes('绘画收集'))!
+    const collapse = (name: string): HTMLButtonElement => section(name).querySelector(`button[aria-label="${zh.collapseAll}"]`)!
+    const sessionVisible = (name: string): boolean => [...section(name).querySelectorAll('[role="treeitem"]')]
+      .some(row => row.textContent?.includes('画布草图') && !row.textContent?.includes('绘画收集'))
+
+    click(workspace('pinned'))
+    click(workspace('recents'))
+    click(workspace('all'))
+    expect(sessionVisible('pinned')).toBe(true)
+    expect(sessionVisible('recents')).toBe(true)
+    expect(sessionVisible('all')).toBe(true)
+    click(collapse('pinned'))
+    expect(sessionVisible('pinned')).toBe(false)
+    expect(sessionVisible('recents')).toBe(true)
+    expect(sessionVisible('all')).toBe(true)
+    click(workspace('pinned'))
+    click(collapse('all'))
+    click(collapse('recents'))
+    expect(sessionVisible('pinned')).toBe(true)
+    expect(sessionVisible('all')).toBe(false)
+    expect(sessionVisible('recents')).toBe(false)
+    click([...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.getAttribute('aria-label') === zh.collapseEverything)!)
+    expect(sessionVisible('pinned')).toBe(false)
+    expect(instance.getSnapshot().groupExpansion).toEqual({})
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-art')])
+  })
+
   it('pins through the real more menu above other sections and unpins without removing the ordinary tree row', async () => {
     fileTreeUiSeat = makeFileTreeUiService()
     await renderBrowser()

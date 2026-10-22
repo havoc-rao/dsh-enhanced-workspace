@@ -122,6 +122,8 @@ import {
   orderDeltas,
   pendingInteractionOf,
   RECENT_GROUP_KEY_PREFIX,
+  PINNED_GROUP_KEY_PREFIX,
+  pinnedGroupKey,
   currentSessionIdOf,
   sessionStatusDot,
   sessionStatusTableOf,
@@ -1073,6 +1075,11 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     }),
   }
   const toggleOverflow = (key: string): void => setSessionsOverflow(keys => toggled(keys, key))
+  // Pinned shortcuts own their expansion and overflow independently.
+  const collapsePinned = (): void => {
+    actions.collapsePinned()
+    setSessionsOverflow(keys => keys.filter(key => !key.startsWith(PINNED_GROUP_KEY_PREFIX)))
+  }
   // The recents header's collapse: only the recency module's rows fold (its
   // `recent:` keyspace) — the workspace list below keeps its expansion, and
   // only the recency rows' "show more" overflows reset with them.
@@ -1082,14 +1089,13 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   }
   // The "all" header's collapse: only this section's expandable rows — the
   // folder forest and the tree/ungrouped session groups — fold back; recency
-  // rows keep their expansion, and only this section's overflows reset.
+  // and pinned rows keep their expansion; only this section's overflows reset.
   const collapseAll = (): void => {
     actions.collapseAll()
-    setSessionsOverflow(keys => keys.filter(key => key.startsWith(RECENT_GROUP_KEY_PREFIX)))
+    setSessionsOverflow(keys => keys.filter(key => key.startsWith(RECENT_GROUP_KEY_PREFIX) || key.startsWith(PINNED_GROUP_KEY_PREFIX)))
   }
-  // The browser header's collapse: BOTH modules fold — the recency rows and
-  // the workspace-list rows (folders + tree/ungrouped groups) — and every
-  // "show more" overflow resets with them (both section overflows owned).
+  // The browser header folds pinned, recent and workspace-list rows,
+  // including folders, and resets every section's show-more overflow.
   const collapseEverything = (): void => {
     actions.collapseEverything()
     setSessionsOverflow([])
@@ -1247,7 +1253,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 sessionsOverflow={sessionsOverflow}
                 onToggleOverflow={toggleOverflow}
                 onCollapseRecents={collapseRecents}
-                onCollapseAll={collapseAll}
+                onCollapsePinned={collapsePinned}
+              onCollapseAll={collapseAll}
                 git={gitSeat}
                 query={query}
                 fileTreeUi={fileTreeUi}
@@ -1263,6 +1270,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               sessionsOverflow={sessionsOverflow}
               onToggleOverflow={toggleOverflow}
               onCollapseRecents={collapseRecents}
+              onCollapsePinned={collapsePinned}
               onCollapseAll={collapseAll}
               git={gitSeat}
               query={query}
@@ -1451,6 +1459,7 @@ function GroupedView(props: {
   sessionsOverflow: readonly string[]
   onToggleOverflow: (key: string) => void
   onCollapseRecents: () => void
+  onCollapsePinned: () => void
   onCollapseAll: () => void
   /** Active search query (repo view filters groups and members against it). */
   query: string
@@ -1533,7 +1542,9 @@ function GroupedView(props: {
   const pinnedIds = state.pinnedWorkspaceIds ?? []
   const pinnedForest = deriveFolderForest(
     sessionList, workspaceList.items, state.folders, workspaceList.archivedSessionIds,
-    { ...state, sessionOrderBy: state.sessionOrderByAccount },
+    { ...state, sessionOrderBy: state.sessionOrderByAccount,
+      groupExpansion: Object.fromEntries(pinnedIds.map(id => [id, state.groupExpansion[pinnedGroupKey(id)] === true])),
+    },
     sessionStatusTableOf(props.props.useSessionStatus(identity)),
   )
   const leavesById = new Map<WorkspaceId, WorkspaceLeaf>()
@@ -1547,7 +1558,7 @@ function GroupedView(props: {
   const pinnedRows = pinnedIds.flatMap(id => {
     const leaf = leavesById.get(id)
     if (leaf === undefined) return []
-    return [leaf]
+    return [{ ...leaf, key: pinnedGroupKey(id) }]
   })
   const visiblePinnedRows = props.query.trim() === '' ? pinnedRows : pinnedRows.filter(leaf => {
     const q = props.query.trim().toLowerCase()
@@ -1796,6 +1807,11 @@ function GroupedView(props: {
               <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
               <span className={css.sectionCount}>{visiblePinnedRows.length}</span>
             </div>
+            <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
+              <button type="button" className={css.iconButton} aria-label={t('collapseAll')} onClick={props.onCollapsePinned}>
+                <IconChevronUpOutlineRegular />
+              </button>
+            </Tooltip>
           </div>
           {visiblePinnedRows.map(leaf => (
             <LeafRow key={leaf.key} leaf={leaf} ancestors={[]} callbacks={callbacks}
@@ -1993,6 +2009,7 @@ function GroupedView(props: {
             sessionsOverflow={props.sessionsOverflow}
             onToggleOverflow={props.onToggleOverflow}
             onCollapseRecents={props.onCollapseRecents}
+            onCollapsePinned={props.onCollapsePinned}
             onCollapseAll={props.onCollapseAll}
             state={state}
             query={props.query}
@@ -4139,6 +4156,7 @@ function ServiceGroupedView(props: {
   sessionsOverflow: readonly string[]
   onToggleOverflow: (key: string) => void
   onCollapseRecents: () => void
+  onCollapsePinned: () => void
   onCollapseAll: () => void
   state: EnhancedWorkspaceState
   query: string
@@ -4340,6 +4358,11 @@ function ServiceGroupedView(props: {
               <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
               <span className={css.sectionCount}>{props.pinnedRows.length}</span>
             </div>
+            <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
+              <button type="button" className={css.iconButton} aria-label={t('collapseAll')} onClick={props.onCollapsePinned}>
+                <IconChevronUpOutlineRegular />
+              </button>
+            </Tooltip>
           </div>
           {props.fileTreeUi.renderFileTree({ treeKey: 'pinned', rows: props.pinnedRows.map(leaf => leafRowModel({
             leaf, ancestors: [], callbacks: props.callbacks, sessionSeat: props.sessionSeat,

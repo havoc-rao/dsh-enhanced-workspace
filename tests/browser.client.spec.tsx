@@ -391,6 +391,39 @@ function treeitemRows(): HTMLElement[] {
 }
 
 describe('pinned Spaces', () => {
+  it('collapses pinned sessions independently and includes them in the global collapse', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.setWorkspacePinned(W('w-art'), true) })
+    const section = (name: string): HTMLElement => container.querySelector(`[data-workspace-section="${name}"]`)!
+    const workspace = (name: string): HTMLElement => [...section(name).querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      .find(row => row.textContent?.includes('绘画收集'))!
+    const collapse = (name: string): HTMLButtonElement => section(name).querySelector(`button[aria-label="${zh.collapseAll}"]`)!
+    const sessionVisible = (name: string): boolean => [...section(name).querySelectorAll('[role="treeitem"]')]
+      .some(row => row.textContent?.includes('画布草图') && !row.textContent?.includes('绘画收集'))
+
+    click(workspace('pinned'))
+    click(workspace('recents'))
+    click(workspace('all'))
+    expect(sessionVisible('pinned')).toBe(true)
+    expect(sessionVisible('recents')).toBe(true)
+    expect(sessionVisible('all')).toBe(true)
+    click(collapse('pinned'))
+    expect(sessionVisible('pinned')).toBe(false)
+    expect(sessionVisible('recents')).toBe(true)
+    expect(sessionVisible('all')).toBe(true)
+    click(workspace('pinned'))
+    click(collapse('all'))
+    click(collapse('recents'))
+    expect(sessionVisible('pinned')).toBe(true)
+    expect(sessionVisible('all')).toBe(false)
+    expect(sessionVisible('recents')).toBe(false)
+    click([...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.getAttribute('aria-label') === zh.collapseEverything)!)
+    expect(sessionVisible('pinned')).toBe(false)
+    expect(instance.getSnapshot().groupExpansion).toEqual({})
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-art')])
+  })
+
   it('pins from the more menu above recents, preserves the tree, and unpins', async () => {
     await renderBrowser()
     expect(container.querySelector('section[aria-label="顶置"]')).toBeNull()
@@ -403,7 +436,7 @@ describe('pinned Spaces', () => {
     expect(pinned.textContent).toContain('文档')
     expect(JSON.stringify(instance.store.getSnapshot().folders)).toBe(before)
     expect([...container.querySelectorAll('section')].find(section => section.querySelector('h3')?.textContent === zh.all)?.textContent).toContain('文档')
-    click(pinned.querySelector('button[aria-label]')!)
+    click(pinned.querySelector(`[role="treeitem"] button[aria-label="${zh.rowMenuAria.replace('{name}', '文档')}"]`)!)
     click(menuItemByText('取消顶置')!)
     expect(container.querySelector('section[aria-label="顶置"]')).toBeNull()
     expect(instance.store.getSnapshot().pinnedWorkspaceIds).toEqual([])

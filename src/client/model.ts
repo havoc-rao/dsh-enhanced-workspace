@@ -625,9 +625,10 @@ export interface LiveKeysSlice {
  */
 export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly WorkspaceId[]): LiveKeysSlice {
   const live = new Set(liveWorkspaceIds.map(id => id as string))
-  // A prefixed recency-row key lives and dies with its workspace id.
+  // Prefixed recent/pinned row keys live and die with their workspace id.
   const isLiveKey = (key: string): boolean =>
-    live.has(key) || (key.startsWith(RECENT_GROUP_KEY_PREFIX) && live.has(key.slice(RECENT_GROUP_KEY_PREFIX.length)))
+    live.has(key) || [RECENT_GROUP_KEY_PREFIX, PINNED_GROUP_KEY_PREFIX]
+      .some(prefix => key.startsWith(prefix) && live.has(key.slice(prefix.length)))
   const pruneWorkspaceKeys = (map: Record<string, unknown>): boolean =>
     Object.keys(map).some(key => !isLiveKey(key))
   const deadWorkspaceChild = (record: FolderRecord): boolean =>
@@ -1149,6 +1150,13 @@ export const UNGROUPED_KEY = ''
  * prefixed group key gives the section its own expansion memory.
  */
 export const RECENT_GROUP_KEY_PREFIX = 'recent:'
+
+/** Independent expansion memory for pinned workspace shortcuts. */
+export const PINNED_GROUP_KEY_PREFIX = 'pinned:'
+
+export function pinnedGroupKey(workspaceId: WorkspaceId): string {
+  return `${PINNED_GROUP_KEY_PREFIX}${workspaceId}`
+}
 
 /** The recency module's standalone group key for one workspace. */
 export function recentGroupKey(workspaceId: WorkspaceId): string {

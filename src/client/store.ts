@@ -13,6 +13,7 @@ import { defineStore, type EngineStoreHandle } from '@deepseek-ai/dsh-client-sto
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import {
   RECENT_GROUP_KEY_PREFIX,
+  PINNED_GROUP_KEY_PREFIX,
   adoptWorkspaceIn,
   createFolderIn,
   deleteFolderIn,
@@ -53,8 +54,8 @@ type EnhancedWorkspaceActions = {
   /**
    * Collapse every expandable row of the workspace-list section (“全部”):
    * expanded folders AND the tree/ungrouped workspace session groups fold
-   * back to the top-level outline. The recency rows keep their expansion —
-   * their `recent:`-prefixed keys are owned by {@link collapseRecents}. The
+   * back to the top-level outline. The recency and pinned rows keep their expansion —
+   * their prefixed keys are owned by the corresponding section actions. The
    * tree and the recency stamps themselves stay untouched.
    */
   collapseAll: (draft: EnhancedWorkspaceState) => void
@@ -65,11 +66,13 @@ type EnhancedWorkspaceActions = {
    * ({@link collapseAll}).
    */
   collapseRecents: (draft: EnhancedWorkspaceState) => void
+  /** Collapse pinned shortcuts without changing recents or ordinary tree rows. */
+  collapsePinned: (draft: EnhancedWorkspaceState) => void
   /**
-   * Collapse EVERY expandable row of both modules — the recency rows AND
+   * Collapse EVERY expandable row — pinned shortcuts, recency rows AND
    * the workspace-list rows (folders + tree/ungrouped session groups) —
    * the browser header's collapse-all ({@link collapseAll} + {@link
-   * collapseRecents} in one). The tree and the recency stamps themselves
+   * collapseRecents} + {@link collapsePinned} in one). The tree and the recency stamps themselves
    * stay untouched.
    */
   collapseEverything: (draft: EnhancedWorkspaceState) => void
@@ -174,12 +177,17 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       collapseAll: draft => {
         draft.folderExpansion = {}
         for (const key of Object.keys(draft.groupExpansion)) {
-          if (!key.startsWith(RECENT_GROUP_KEY_PREFIX)) delete draft.groupExpansion[key]
+          if (!key.startsWith(RECENT_GROUP_KEY_PREFIX) && !key.startsWith(PINNED_GROUP_KEY_PREFIX)) delete draft.groupExpansion[key]
         }
       },
       collapseRecents: draft => {
         for (const key of Object.keys(draft.groupExpansion)) {
           if (key.startsWith(RECENT_GROUP_KEY_PREFIX)) delete draft.groupExpansion[key]
+        }
+      },
+      collapsePinned: draft => {
+        for (const key of Object.keys(draft.groupExpansion)) {
+          if (key.startsWith(PINNED_GROUP_KEY_PREFIX)) delete draft.groupExpansion[key]
         }
       },
       collapseEverything: draft => {
