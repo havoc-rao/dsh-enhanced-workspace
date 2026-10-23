@@ -72,6 +72,26 @@ function streamingService() {
 }
 
 describe('workspace terminal controls', () => {
+  it.each(['management', 'provider'])('silences unavailable %s without hiding real failures or blocking recovery', async kind => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source })
+    act(() => listeners[0]!.emit(summary(7)))
+    const absent = new Error(`Workspace terminal ${kind} unavailable: dsh-remote:term`)
+    act(() => { listeners[0]!.fail(absent); listeners[0]!.fail(absent) })
+    expect(warn).not.toHaveBeenCalled()
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')).toBeNull()
+    act(() => listeners[0]!.emit(summary(3)))
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')?.textContent).toBe('3')
+    expect(api.subscribeWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
+    const denied = Object.assign(new Error(absent.message), { status: 403, retryable: false })
+    act(() => listeners[0]!.fail(denied))
+    expect(warn).toHaveBeenCalledTimes(1)
+    act(() => listeners[0]!.emit(summary()))
+    act(() => listeners[0]!.fail(new Error('unexpected')))
+    expect(warn).toHaveBeenCalledTimes(2)
+  })
   it('keeps passive exhaustion quiet, preserves panel access, and accepts push recovery without retries', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { api, listeners } = streamingService()

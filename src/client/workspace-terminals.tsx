@@ -168,7 +168,16 @@ export function useWorkspaceTerminals(
           const retriesExhausted = isRetriesExhausted(error)
           // A listed workspace may stay offline indefinitely. Passive status
           // observation is not user intent to connect, nor a reason to warn.
-          if (!disconnected && !retriesExhausted && !failedScopes.has(id)) {
+          // Legacy betterSidebar emits untyped errors for an undefined source
+          // or a temporarily absent pinned provider. Both are quiet states.
+          // Do not suppress typed transport/auth failures with similar wording.
+          const managementAbsent = error !== null && typeof error === 'object'
+            && (error as { code?: unknown }).code === undefined
+            && (error as { status?: unknown }).status === undefined
+            && (error as { statusCode?: unknown }).statusCode === undefined
+            && typeof (error as { message?: unknown }).message === 'string'
+            && /^Workspace terminal (?:management|provider) unavailable: \S+$/.test((error as { message: string }).message)
+          if (!disconnected && !retriesExhausted && !managementAbsent && !failedScopes.has(id)) {
             const detail = error !== null && typeof error === 'object'
               ? error as { code?: unknown; status?: unknown; statusCode?: unknown; retryable?: unknown } : undefined
             console.warn('[enhanced-workspace] Workspace terminal summary failed', {
