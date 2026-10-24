@@ -45,6 +45,8 @@ export type EnhancedWorkspaceState = PersistedViewState
 
 /** Annotation twin of the actions literal below; drift fails assignability at the defineStore call. */
 type EnhancedWorkspaceActions = {
+  /** Set session membership without duplicates or workspace-baseline pruning. */
+  setSessionFavorite: (draft: EnhancedWorkspaceState, sessionId: string, favorite: boolean) => void
   /** Append a new pin without moving existing pins; unpin removes it without touching tree order. */
   setWorkspacePinned: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId, pinned: boolean) => void
   setGroupBy: (draft: EnhancedWorkspaceState, mode: SessionGroupBy) => void
@@ -135,6 +137,7 @@ function now(): string {
 export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorkspaceState, EnhancedWorkspaceActions> {
   return defineStore({
     init: (): EnhancedWorkspaceState => ({
+      favoriteSessionIds: [],
       pinnedWorkspaceIds: [],
       folders: {
         root: {
@@ -162,6 +165,12 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
     // `/enhanced-workspace` RPC channel; the browser hydrates with
     // `restoreEnvelope` and writes back debounced.
     actions: {
+      setSessionFavorite: (draft, sessionId, favorite) => {
+        const ids = draft.favoriteSessionIds ?? []
+        const included = ids.includes(sessionId)
+        if (favorite && !included) draft.favoriteSessionIds = [...ids, sessionId]
+        else if (!favorite && included) draft.favoriteSessionIds = ids.filter(id => id !== sessionId)
+      },
       setWorkspacePinned: (draft, workspaceId, pinned) => {
         const ids = draft.pinnedWorkspaceIds ?? []
         if (pinned) {
@@ -246,6 +255,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       },
       restoreEnvelope: (draft, envelope, liveWorkspaceIds) => {
         const next = restoredState(envelope, liveWorkspaceIds, now())
+        draft.favoriteSessionIds = next.favoriteSessionIds ?? []
         draft.pinnedWorkspaceIds = next.pinnedWorkspaceIds ?? []
         draft.folders = next.folders
         draft.folderExpansion = next.folderExpansion

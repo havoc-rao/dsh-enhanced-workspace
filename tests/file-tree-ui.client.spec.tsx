@@ -662,6 +662,26 @@ describe('fileTreeUi v2 service seat (index.tsx resolver)', () => {
 })
 
 describe('fileTreeUi service path (tree session rows)', () => {
+  it('toggles session favorites through the provider menu and preserves them in flat view', async () => {
+    const props = await renderBrowser()
+    fileTreeUiSeat = makeFileTreeUiService()
+    await rerender()
+    click(treeRowByText('绘画收集')!)
+    const row = () => sessionRowByText('画布草图')!
+    expect(row().querySelector('[data-session-favorite]')).toBeNull()
+    click(row().querySelector('button[aria-label]')!)
+    click(menuItemByText(zh.sessionFavorite)!)
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual(['s1'])
+    expect(row().querySelector('[data-session-favorite]')?.getAttribute('aria-label')).toBe(zh.sessionFavorited)
+    act(() => { instance.actions.setGroupBy('flat') })
+    expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
+    click(row().querySelector('button[aria-label]')!)
+    click(menuItemByText(zh.sessionUnfavorite)!)
+    expect(row().querySelector('[data-session-favorite]')).toBeNull()
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual([])
+    expect(props.open).not.toHaveBeenCalled()
+  })
+
   it('replaces the row skeleton: status-dot slot (16px), title, menu button, active wash; click opens, drag source unchanged', async () => {
     // s1 carries the unread completion reminder: the green done dot's caption.
     statusState = new Map<SessionId, SessionStatus>([

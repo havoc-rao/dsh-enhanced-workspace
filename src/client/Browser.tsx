@@ -636,14 +636,26 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     }
   }, [persistedReady, workspaces.phase === 'ready', workspaces.items, state.folders, actions])
 
+  const [saveFailed, setSaveFailed] = useState(false)
+  const lastFavorites = useRef(state.favoriteSessionIds)
   // Failed reads never authorize a write, including a later edit or reconnect.
   useEffect(() => {
     if (!persistedReady || workspaces.phase !== 'ready') return
-    const timer = setTimeout(() => {
-      void persistence.save(state).catch(error => {
+    const save = (): void => {
+      void persistence.save(state).then(() => setSaveFailed(false), error => {
+        setSaveFailed(true)
         console.warn('dsh-enhanced-workspace: envelope save failed', error)
       })
-    }, PERSIST_DEBOUNCE_MS)
+    }
+    // Favorites are deliberate user actions: send now rather than losing a
+    // pending debounce when the user immediately refreshes after starring.
+    const favoritesChanged = lastFavorites.current !== state.favoriteSessionIds
+    lastFavorites.current = state.favoriteSessionIds
+    if (favoritesChanged) {
+      save()
+      return
+    }
+    const timer = setTimeout(save, PERSIST_DEBOUNCE_MS)
     return () => clearTimeout(timer)
   }, [persistedReady, workspaces.phase === 'ready', state, persistence])
 
@@ -1107,6 +1119,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     // chrome unmounts at the collapse settle (the shell fades it out while
     // it is still `wide`) and remounts with the fade-in animation on expand.
     <div className={`${css.region} ${wide ? css.wide : css.rail}`} data-dsh-enhanced-workspace="browser">
+      {wide && saveFailed && <div role="alert">{t('persistenceSaveFailed')}</div>}
       {wide && (
         <header className={css.header}>
           <span className={css.title}>{t('workspaces')}</span>
@@ -1445,6 +1458,8 @@ interface SessionRowSeat {
   onRename: (sessionId: SessionId, title: string) => void
   onFork: (sessionId: SessionId) => void
   onArchive: (sessionId: SessionId) => void
+  isFavorite: (sessionId: SessionId) => boolean
+  onToggleFavorite: (sessionId: SessionId) => void
   t: EnhancedWorkspaceBrowserProps['t']
 }
 
@@ -1611,6 +1626,8 @@ function GroupedView(props: {
     },
   }
   const sessionSeat: SessionRowSeat = {
+    isFavorite: id => (state.favoriteSessionIds ?? []).includes(id),
+    onToggleFavorite: id => actions.setSessionFavorite(id, !(state.favoriteSessionIds ?? []).includes(id)),
     onOpen: callbacks.onSessionOpen,
     onRename: props.openers.onRenameSession,
     onFork: sessionId => props.props.forkSession(sessionId),
@@ -2759,6 +2776,16 @@ function EscalationMark({ label }: { label: string }): ReactNode {
   )
 }
 
+/** A fixed-width yellow five-point star; shared by both session rendering paths. */
+function SessionFavoriteStar({ label }: { label: string }): ReactNode {
+  return (
+    <svg className={css.sessionFavoriteStar} width="14" height="14" viewBox="0 0 24 24"
+      role="img" aria-label={label} focusable="false" data-session-favorite="true">
+      <path fill="currentColor" d="m12 2.5 2.94 5.96 6.58.96-4.76 4.64 1.12 6.55L12 17.52l-5.88 3.09 1.12-6.55L2.48 9.42l6.58-.96Z" />
+    </svg>
+  )
+}
+
 /** One session row (status dot + title + row action menu) with its hover card. */
 function SessionRow(props: {
   session: SessionNode
@@ -2801,6 +2828,7 @@ function SessionRow(props: {
   // list for both rendering paths (built-in Menu / service RowMenu).
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
+    { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
     { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
   ] satisfies readonly MenuEntry[]
@@ -2810,6 +2838,7 @@ function SessionRow(props: {
   const onMenuSelect = (id: string): void => {
     setMenuOpen(false)
     if (id === 'rename') seat.onRename(session.id, session.title)
+    else if (id === 'favorite') seat.onToggleFavorite(session.id)
     else if (id === 'fork') seat.onFork(session.id)
     else if (id === 'archive') seat.onArchive(session.id)
   }
@@ -2855,6 +2884,7 @@ function SessionRow(props: {
           : null}
         {statusSlot}
         <span className={css.rowLabel}>{session.blank ? seat.t('newSession') : session.title}</span>
+        {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteStar label={seat.t('sessionFavorited')} />}
         {session.pendingInteraction === 'escalation' && (
           <EscalationMark label={seat.t('sessionStatusEscalation')} />
         )}
@@ -2911,7 +2941,10 @@ function FlatList(props: {
    *  built-in list below). */
   fileTreeUi: FileTreeUiServiceV2 | undefined
 }): ReactNode {
+  const state = props.props.useStore(identity)
   const seat: SessionRowSeat = {
+    isFavorite: id => (state.favoriteSessionIds ?? []).includes(id),
+    onToggleFavorite: id => props.props.actions.setSessionFavorite(id, !(state.favoriteSessionIds ?? []).includes(id)),
     onOpen: sessionId => props.props.open(sessionId),
     onRename: props.onRename,
     onFork: sessionId => props.props.forkSession(sessionId),
@@ -3353,12 +3386,14 @@ function sessionRowModel(props: {
   // the built-in path renders through its own Menu.
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
+    { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
     { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
   ] satisfies readonly MenuEntry[]
   const onMenuSelect = (id: string): void => {
     props.menu.onOpenChange(menuKey, false)
     if (id === 'rename') seat.onRename(session.id, session.title)
+    else if (id === 'favorite') seat.onToggleFavorite(session.id)
     else if (id === 'fork') seat.onFork(session.id)
     else if (id === 'archive') seat.onArchive(session.id)
   }
@@ -3409,8 +3444,13 @@ function sessionRowModel(props: {
     ),
     leading: statusSlot,
     leadingSlotWidth: 16,
-    ...(session.pendingInteraction === 'escalation'
-      ? { trailing: <EscalationMark label={seat.t('sessionStatusEscalation')} /> }
+    ...((!session.blank && seat.isFavorite(session.id)) || session.pendingInteraction === 'escalation'
+      ? { trailing: (
+        <>
+          {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteStar label={seat.t('sessionFavorited')} />}
+          {session.pendingInteraction === 'escalation' && <EscalationMark label={seat.t('sessionStatusEscalation')} />}
+        </>
+      ) }
       : {}),
     compact: true,
     active: session.current,

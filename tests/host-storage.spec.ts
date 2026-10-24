@@ -306,6 +306,26 @@ describe('envelope file round-trip', () => {
     expect(JSON.parse(await readFile(file, 'utf8')).pinnedWorkspaceIds).toEqual(['w2', 'w0', 'w1'])
   })
 
+  it('round-trips favorite additions and cancellation in the existing plugin envelope', async () => {
+    const dir = await tempDir()
+    const file = envelopeFilePath(dir)
+    const next = { ...envelope(), favoriteSessionIds: ['s2', 's1'] }
+    await writeEnvelopeFile(file, next)
+    expect((await readEnvelopeFile(file))?.favoriteSessionIds).toEqual(['s2', 's1'])
+    next.favoriteSessionIds = ['s1']
+    await writeEnvelopeFile(file, next)
+    expect((await readEnvelopeFile(file))?.favoriteSessionIds).toEqual(['s1'])
+  })
+
+  it('rejects invalid favorite data on disk without overwriting it', async () => {
+    const dir = await tempDir()
+    const file = join(dir, 'invalid-favorites.json')
+    const raw = JSON.stringify({ ...envelope(), favoriteSessionIds: ['s1', 's1'] })
+    await writeFile(file, raw)
+    await expect(readEnvelopeFile(file)).rejects.toThrow('invalid persisted workspace envelope')
+    expect(await readFile(file, 'utf8')).toBe(raw)
+  })
+
   it('overwrites the previous envelope', async () => {
     const dir = await tempDir()
     const file = join(dir, 'e.json')

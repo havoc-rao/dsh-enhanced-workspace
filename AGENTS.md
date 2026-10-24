@@ -115,6 +115,14 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   localStorage 仅作同源兜底。宿主与客户端共用 `src/shared/persistence.ts`
   的通道字面量防漂移；改信封结构需同步 `src/host/storage.ts` 的
   `validateEnvelope` 与 `src/client/model.ts` 的 `isPersistedViewState`。
+- Session 收藏由信封的可选 `favoriteSessionIds: string[]` 保存（旧信封缺省为空）；
+  session 菜单切换收藏，行右侧显示黄色五角星，内置与 fileTreeUi、分组与平铺
+  共用收藏状态。不按 workspace 基线修剪 session id，避免尚未载入或归档的会话
+  丢失收藏；不改变原有排序或把会话移出所属工作区。客户端热更新而宿主尚未
+  重启时，若旧宿主精确键校验拒绝收藏字段，RPC 层回退到既有 groupExpansion
+  的保留前缀编码，仍写 DSH 文件，读取时解码并清理；宿主支持新字段后自动
+  回归标准形状。真实写盘失败必须 reject 并在界面提示，禁止伪装成 localStorage
+  保存成功（Host 优先读会使该兜底刷新即丢）。收藏操作立即发起保存。
 - 恢复时序：Host load 成功且 `baselinesReady` 后才用最新工作区基线恢复；
   此前禁止 adopt / prune、Host 顺序同步和 save。load 失败（含损坏信封）
   禁止本次挂载写盘；只有明确无文件才视为空存储。localStorage 仅在 Host

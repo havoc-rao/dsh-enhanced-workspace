@@ -40,6 +40,7 @@ describe('enhanced workspace store', () => {
     expect(state.folderExpansion).toEqual({})
     expect(state.recentTouchById).toEqual({})
     expect(state.pinnedWorkspaceIds).toEqual([])
+    expect(state.favoriteSessionIds).toEqual([])
   })
 
   it('pins idempotently in insertion order without changing tree or recency', () => {
@@ -73,6 +74,47 @@ describe('enhanced workspace store', () => {
     delete envelope.pinnedWorkspaceIds
     instance.actions.restoreEnvelope(envelope, [W('w1'), W('w2')])
     expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
+  })
+
+  it('favorites and unfavorites idempotently without changing other viewing state', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    const before = instance.getSnapshot()
+    instance.actions.setSessionFavorite('missing', false)
+    expect(instance.getSnapshot()).toBe(before)
+    instance.actions.setSessionFavorite('s2', true)
+    instance.actions.setSessionFavorite('s1', true)
+    const favorited = instance.getSnapshot()
+    instance.actions.setSessionFavorite('s2', true)
+    expect(instance.getSnapshot()).toBe(favorited)
+    expect(favorited.favoriteSessionIds).toEqual(['s2', 's1'])
+    instance.actions.setSessionFavorite('s2', false)
+    const unfavorited = instance.getSnapshot()
+    instance.actions.setSessionFavorite('s2', false)
+    expect(instance.getSnapshot()).toBe(unfavorited)
+    instance.actions.setSessionFavorite('s2', true)
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual(['s1', 's2'])
+    expect(instance.getSnapshot().folders).toBe(before.folders)
+    expect(instance.getSnapshot().recentTouchById).toBe(before.recentTouchById)
+    instance.actions.retainLiveKeys([W('unrelated-workspace')])
+    instance.actions.retainLiveKeys([])
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual(['s1', 's2'])
+  })
+
+  it('restores favorites and cancellation through JSON, and clears them for a legacy envelope', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    instance.actions.setSessionFavorite('s1', true)
+    instance.actions.setSessionFavorite('s2', true)
+    const saved = JSON.parse(JSON.stringify(instance.getSnapshot()))
+    const restored = createEnhancedWorkspaceStore().create()
+    restored.actions.restoreEnvelope(saved, [])
+    expect(restored.getSnapshot().favoriteSessionIds).toEqual(['s1', 's2'])
+    restored.actions.setSessionFavorite('s1', false)
+    const cancelled = JSON.parse(JSON.stringify(restored.getSnapshot()))
+    instance.actions.restoreEnvelope(cancelled, [W('new-workspace')])
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual(['s2'])
+    delete saved.favoriteSessionIds
+    instance.actions.restoreEnvelope(saved, [])
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual([])
   })
 
   it('creates folders through the action and persists sibling checks', () => {

@@ -599,6 +599,13 @@
   color: var(--dsw-alias-label-secondary, inherit);
 }
 
+.sessionFavoriteStar {
+  display: inline-block;
+  flex: none;
+  color: #eab308;
+  vertical-align: middle;
+}
+
 .rowLabel {
   flex: 1;
   min-width: 0;

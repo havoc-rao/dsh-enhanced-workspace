@@ -675,6 +675,8 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
  * so the flat-list order travels with the envelope like every other order.
  */
 export interface PersistedViewState {
+  /** Session favorites in first-favorited order; independent of the workspace baseline. */
+  favoriteSessionIds?: string[]
   /** Workspace pins in first-pinned order; omitted in legacy envelopes (restored as []). */
   pinnedWorkspaceIds?: WorkspaceId[]
   /** The folder tree (root record included); display order = the records' unified
@@ -723,6 +725,10 @@ function isFiniteNumberMap(value: unknown): value is Record<string, number> {
  */
 export function isPersistedViewState(value: unknown): value is PersistedViewState {
   if (!isPlainRecord(value)) return false
+  if ('favoriteSessionIds' in value
+    && (!Array.isArray(value.favoriteSessionIds)
+      || !value.favoriteSessionIds.every(id => typeof id === 'string')
+      || new Set(value.favoriteSessionIds).size !== value.favoriteSessionIds.length)) return false
   if ('pinnedWorkspaceIds' in value
     && (!Array.isArray(value.pinnedWorkspaceIds)
       || !value.pinnedWorkspaceIds.every(id => typeof id === 'string')
@@ -914,6 +920,8 @@ export function restoredState(
     live,
   )
   return {
+    // Session and workspace baselines differ: never prune favorites against workspace ids.
+    favoriteSessionIds: [...(envelope.favoriteSessionIds ?? [])],
     pinnedWorkspaceIds: retained.pinnedWorkspaceIds ?? [],
     folders: retained.folders,
     folderExpansion: retained.folderExpansion,

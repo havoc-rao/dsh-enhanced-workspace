@@ -576,6 +576,56 @@ afterEach(() => {
   }
 })
 
+describe('session favorites', () => {
+  it('saves favorites immediately to host and restores them after a fresh mount', async () => {
+    let disk: EnhancedWorkspaceState | null = null
+    const persistence = {
+      load: vi.fn(async () => structuredClone(disk)),
+      save: vi.fn(async (state: EnhancedWorkspaceState) => { disk = structuredClone(state) }),
+    }
+    await renderBrowser(persistence)
+    click(treeRowByText('绘画收集')!)
+    click(sessionRowByText('画布草图')!.querySelector('button')!)
+    click(menuItemByText(zh.sessionFavorite)!)
+    await act(async () => {})
+    expect((disk as EnhancedWorkspaceState | null)?.favoriteSessionIds).toEqual(['s1'])
+    act(() => { root.unmount() })
+    container.remove()
+    await renderBrowser(persistence)
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual(['s1'])
+    expect(sessionRowByText('画布草图')!.querySelector('[data-session-favorite]')).not.toBeNull()
+  })
+
+  it('shows failed durable saves rather than silently losing favorites on refresh', async () => {
+    const persistence = defaultPersistence()
+    vi.mocked(persistence.save).mockRejectedValue(new Error('disk unavailable'))
+    await renderBrowser(persistence)
+    act(() => { instance.actions.setSessionFavorite('s1', true) })
+    await act(async () => {})
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(zh.persistenceSaveFailed)
+  })
+
+  it('favorites from the menu, shares the star with flat view, and unfavorites without opening the session', async () => {
+    const props = await renderBrowser()
+    click(treeRowByText('绘画收集')!)
+    const row = () => sessionRowByText('画布草图')!
+    expect(row().querySelector('[data-session-favorite]')).toBeNull()
+    click(row().querySelector('button')!)
+    click(menuItemByText(zh.sessionFavorite)!)
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual(['s1'])
+    expect(row().querySelector('[data-session-favorite]')?.getAttribute('aria-label')).toBe(zh.sessionFavorited)
+    expect(props.open).not.toHaveBeenCalled()
+
+    act(() => { instance.actions.setGroupBy('flat') })
+    expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
+    click(row().querySelector('button')!)
+    click(menuItemByText(zh.sessionUnfavorite)!)
+    expect(instance.getSnapshot().favoriteSessionIds).toEqual([])
+    expect(row().querySelector('[data-session-favorite]')).toBeNull()
+    expect(props.open).not.toHaveBeenCalled()
+  })
+})
+
 describe('enhanced workspace browser', () => {
   it('keeps the built-in workspace behavior: the row collects its sessions (click toggles, plus starts a session, overflow bounds the list)', async () => {
     const props = await renderBrowser()

@@ -60,6 +60,8 @@ export interface PersistedFolderRecord {
  * client data plane.
  */
 export interface PersistedEnvelope {
+  /** Session favorites; absent in legacy envelopes and independent of workspace ids. */
+  favoriteSessionIds?: string[]
   /** First-pinned workspace order; absent only in legacy envelopes. */
   pinnedWorkspaceIds?: string[]
   folders: Record<string, PersistedFolderRecord>
@@ -72,7 +74,7 @@ export interface PersistedEnvelope {
   sessionUpdatedAtByAccount: Record<string, Record<string, number>>
 }
 
-/** Required legacy top-level keys; only `pinnedWorkspaceIds` may additionally be present. */
+/** Required legacy keys; workspace pins and session favorites are optional additions. */
 const ENVELOPE_KEYS = [
   'folderExpansion',
   'folders',
@@ -127,7 +129,11 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   if (!isPlainRecord(value)) return false
   const requiredKeys = new Set<string>(ENVELOPE_KEYS)
   if (ENVELOPE_KEYS.some(key => !(key in value))
-    || Object.keys(value).some(key => !requiredKeys.has(key) && key !== 'pinnedWorkspaceIds')) return false
+    || Object.keys(value).some(key => !requiredKeys.has(key)
+      && key !== 'pinnedWorkspaceIds' && key !== 'favoriteSessionIds')) return false
+  if ('favoriteSessionIds' in value
+    && (!isStringArray(value.favoriteSessionIds)
+      || new Set(value.favoriteSessionIds).size !== value.favoriteSessionIds.length)) return false
   if ('pinnedWorkspaceIds' in value
     && (!isStringArray(value.pinnedWorkspaceIds)
       || new Set(value.pinnedWorkspaceIds).size !== value.pinnedWorkspaceIds.length)) return false
