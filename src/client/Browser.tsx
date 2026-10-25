@@ -106,6 +106,7 @@ import {
 import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
 import { SpacePinIcon } from './SpacePinIcon.tsx'
+import { bindSessionStar } from './command-palette/star.ts'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
 import {
   deriveFlat,
@@ -624,6 +625,14 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     }
   }, [loaded, workspaces.phase === 'ready', workspaces.items, state.folders, actions])
   const persistedReady = restoreStatus === 'restored' || restoreStatus === 'empty'
+  const starSessionId = currentSessionIdOf(sessions)
+  const starSession = starSessionId === undefined ? undefined : sessions.byId[starSessionId]
+  const currentFavorite = starSessionId !== undefined && (state.favoriteSessionIds ?? []).includes(starSessionId)
+  useEffect(() => bindSessionStar(
+    persistedReady && starSession !== undefined && !starSession.blank && starSessionId !== undefined
+      ? { favorite: currentFavorite, toggle: () => actions.setSessionFavorite(starSessionId, !currentFavorite) }
+      : undefined,
+  ), [persistedReady, starSessionId, starSession?.blank, currentFavorite, actions])
 
   // No adoption or pruning may race durable restore.
   useEffect(() => {

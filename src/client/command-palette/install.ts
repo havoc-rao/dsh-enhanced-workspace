@@ -10,6 +10,7 @@ import { registerWorkspaceProvider, workspaceCommandMetadata, type WorkspaceAdap
 
 import { registerFileBrowser } from './install-file-browser.tsx';
 import { createPaletteSession } from './create-session.ts';
+import { installStarPalette } from './star.ts';
 import type { CreationObservation } from './creation-observation.ts';
 
 const NS = 'enhancedWorkspacePalette' as const;
@@ -29,6 +30,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
 
 /** Call from enhanced-workspace apply(ctx); no required top-level palette injection. */
 export default function installWorkspacePalette(ctx: Context): void {
+  installStarPalette(ctx);
   ctx.inject(['commandPalette'], paletteCtx => {
     paletteCtx.effect(() => paletteCtx.locale.register(NS, { zh, en }));
     const t = paletteCtx.locale.bind(NS);

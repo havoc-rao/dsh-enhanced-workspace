@@ -577,6 +577,26 @@ afterEach(() => {
 })
 
 describe('session favorites', () => {
+  it('toggles the current session through the star command using the sidebar store', async () => {
+    const { registerStarCommand } = await import('../src/client/command-palette/star.ts')
+    sessionsState = withCurrent(SESSIONS_STATE, 's1')
+    const persistence = defaultPersistence()
+    await renderBrowser(persistence)
+    let command!: import('@deepseek-ai/dsh-client-ui-command-palette/core').Command
+    const off = registerStarCommand({ registerCommand: value => { command = value; return () => {} }, refresh: vi.fn() })
+    try {
+      const run = () => { act(() => { if (command.target.kind === 'action') command.target.execute({ context: undefined, signal: new AbortController().signal }) }) }
+      run()
+      expect(instance.getSnapshot().favoriteSessionIds).toEqual(['s1'])
+      expect(sessionRowByText('画布草图')!.querySelector('[data-session-favorite]')).not.toBeNull()
+      expect(command.describe(undefined).localizedTitles?.en).toBe('Unstar Current Session')
+      run()
+      expect(instance.getSnapshot().favoriteSessionIds).toEqual([])
+      await act(async () => {})
+      expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ favoriteSessionIds: [] }))
+    } finally { off() }
+  })
+
   it('saves favorites immediately to host and restores them after a fresh mount', async () => {
     let disk: EnhancedWorkspaceState | null = null
     const persistence = {
