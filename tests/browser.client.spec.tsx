@@ -42,6 +42,7 @@ import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
 import { sessionMention, workspaceMention } from '../src/client/reference.ts'
 import { workspaceSearchHotkeyAction } from '../src/client/search-hotkey.ts'
+import { revealPaletteSession } from '../src/client/command-palette/navigation.ts'
 
 const W = (id: string): WorkspaceId => id as WorkspaceId
 
@@ -1071,6 +1072,44 @@ describe('enhanced workspace browser', () => {
     expect(treeRowByText('绘画收集'), 'workspace hides with its collapsed folder').toBeUndefined()
     expect(instance.getSnapshot().folderExpansion).toEqual({})
     expect(instance.getSnapshot().groupExpansion).toEqual({})
+  })
+
+  it('opens palette navigation ancestors with ordinary compact lists and promotes the workspace in recents', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '父目录') })
+    const parent = folderIdsOf(instance.getSnapshot().folders.root)[0]!
+    act(() => { instance.actions.createFolder(parent, '子目录') })
+    const child = folderIdsOf(instance.getSnapshot().folders[parent])[0]!
+    act(() => {
+      instance.actions.moveWorkspaceIn(W('w-art'), child)
+      instance.actions.setGroupExpanded('w-art', false)
+      instance.actions.setGroupExpanded(recentGroupKey(W('w-art')), false)
+    })
+    expect(treeRowByText('绘画收集')).toBeUndefined()
+    act(() => { revealPaletteSession('w-art', 's6') })
+    expect(instance.getSnapshot().folderExpansion[parent]).toBe(true)
+    expect(instance.getSnapshot().folderExpansion[child]).toBe(true)
+    expect(treeRowByText('绘画收集')!.getAttribute('aria-expanded')).toBe('true')
+    expect(sessionRowByText('画布草图')).toBeDefined()
+    expect(sessionRowByText('导出脚本')).toBeUndefined()
+    expect(instance.getSnapshot().recentTouchById['w-art']).toBeGreaterThan(0)
+    const recents = container.querySelector('[data-workspace-section="recents"]')!
+    const recentRow = recents.querySelector('[class*="workspaceRow"]')!
+    expect(recentRow.textContent).toContain('绘画收集')
+    expect(recentRow.getAttribute('aria-expanded')).toBe('true')
+    expect(recents.querySelectorAll('[class*="sessionRow"]')).toHaveLength(3)
+    expect([...recents.querySelectorAll('[class*="sessionRow"]')].some(row => row.textContent?.includes('导出脚本'))).toBe(false)
+    // Ordinary collapse remains possible; the navigation is a one-shot request.
+    click(treeRowByText('父目录')!)
+    expect(treeRowByText('绘画收集')).toBeUndefined()
+  })
+
+  it('replays a palette jump after sidebar hydration, including a folded sidebar', async () => {
+    revealPaletteSession('w-docs', 's7')
+    const props = await renderBrowser(defaultPersistence(), false, false)
+    expect(instance.getSnapshot().recentTouchById['w-docs']).toBeGreaterThan(0)
+    expect(instance.getSnapshot().groupExpansion['w-docs']).toBe(true)
+    expect(props.expandSidebar).toHaveBeenCalled()
   })
 
   it('refreshes the recency stamp only when a new query lands; browsing gestures never touch', async () => {

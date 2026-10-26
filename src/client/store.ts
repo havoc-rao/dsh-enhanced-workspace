@@ -79,9 +79,8 @@ type EnhancedWorkspaceActions = {
    */
   collapseEverything: (draft: EnhancedWorkspaceState) => void
   /**
-   * Record a recency stamp at Date.now() — written only when a new query was
-   * sent in the workspace (observed via {@link observeSessionActivity}; clicks
-   * and opens never touch). Idempotent — one stamp per observation batch.
+   * Record a recency stamp at Date.now() on observed session activity or an
+   * explicit palette jump. Ordinary row clicks and opens never touch.
    */
   touchWorkspace: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId) => void
   syncSessionOrderAccount: (

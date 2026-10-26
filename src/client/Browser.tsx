@@ -107,6 +107,7 @@ import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTermina
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
 import { SpacePinIcon } from './SpacePinIcon.tsx'
 import { bindSessionStar } from './command-palette/star.ts'
+import { bindWorkspaceNavigation } from './command-palette/navigation.ts'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
 import {
   deriveFlat,
@@ -668,7 +669,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     return () => clearTimeout(timer)
   }, [persistedReady, workspaces.phase === 'ready', state, persistence])
 
-  // Recency stamps refresh ONLY on a new query send: the host bumps a
+  // Passive recency stamps refresh on a new query send: the host bumps a
   // session's updatedAt on durable session activity (a send dominates), so a
   // stamp advancing past the previous pass marks the session's workspace.
   // Workspace row clicks / opens / session starts never touch — the recency
@@ -728,6 +729,41 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     if (currentGroup === undefined || Object.hasOwn(state.groupExpansion, currentGroup)) return
     actions.setGroupExpanded(currentGroup, true)
   }, [currentGroup, state.groupExpansion, actions])
+
+  // An explicit palette jump must reveal its target even after the user
+  // collapsed it. Passive current-session observations above stay conservative.
+  useEffect(() => {
+    if (!persistedReady || workspaces.phase !== 'ready') return
+    return bindWorkspaceNavigation(({ workspaceId, sessionId }) => {
+      const workspace = workspaces.items.find(item => item.workspaceId === workspaceId)
+      if (!workspace || !workspace.sessionIds.includes(sessionId as SessionId)) return
+      actions.touchWorkspace(workspace.workspaceId)
+      actions.setGroupExpanded(workspaceId, true)
+      const recentKey = `${RECENT_GROUP_KEY_PREFIX}${workspaceId}`
+      actions.setGroupExpanded(recentKey, true)
+      let folderId = folderOfWorkspace(state.folders, workspace.workspaceId)
+      const seen = new Set<string>()
+      while (folderId !== undefined && folderId !== ROOT_FOLDER_ID && !seen.has(folderId)) {
+        seen.add(folderId)
+        actions.setFolderExpanded(folderId, true)
+        folderId = state.folders[folderId]?.parentFolderId ?? undefined
+      }
+      if (gitIndex) {
+        const tree = treeOfCwd(gitIndex, workspace.path)
+        if (tree) actions.setGroupExpanded(`${REPO_GROUP_KEY_PREFIX}${tree.repoKey}`, true)
+        const members = workspace.sessionIds.flatMap(id => sessions.byId[id] ? [sessions.byId[id]!] : [])
+        for (const group of deriveSubworkspaceGroups(workspace.path, members, gitIndex)) {
+          if (!group.sessionIds.includes(sessionId as SessionId)) continue
+          for (const rowKey of [workspaceId, recentKey]) {
+            const key = `${SUBWS_GROUP_KEY_PREFIX}${rowKey}:${group.key}`
+            actions.setGroupExpanded(key, true)
+          }
+        }
+      }
+      setSearchQuery('')
+      if (!wide) expandSidebar()
+    })
+  }, [persistedReady, workspaces.phase, workspaces.items, state.folders, sessions.byId, gitIndex, actions, setSearchQuery, wide, expandSidebar])
 
   // Cmd/Ctrl+N — New Session in the CURRENT workspace: the row plus-button
   // effect (expand the workspace's session group, then start) applied to the

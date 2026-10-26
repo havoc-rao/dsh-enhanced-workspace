@@ -1811,9 +1811,9 @@ export interface RecentsNode extends WorkspaceLeaf {
  * Every workspace is scored by `max(touchAt, derivedAt)` where derived
  * activity is the newest session `updatedAt` (falling back to the workspace
  * `createdAt` without sessions), newest first with the workspace id as the
- * deterministic tiebreak. Touch stamps are written exclusively by
- * {@link observeSessionActivity} — a stamp means a new query was sent in the
- * workspace (clicks and opens never touch), while the derived activity keeps
+ * deterministic tiebreak. Touch stamps are written by
+ * {@link observeSessionActivity} or an explicit palette navigation request
+ * (ordinary row clicks and opens never touch), while the derived activity keeps
  * workspaces ranked on session activity the observer had not seen yet.
  * @param workspaces - real workspaces in stable Host order.
  * @param sessions - sessions list snapshot.

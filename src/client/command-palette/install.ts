@@ -11,6 +11,7 @@ import { registerWorkspaceProvider, workspaceCommandMetadata, type WorkspaceAdap
 import { registerFileBrowser } from './install-file-browser.tsx';
 import { createPaletteSession } from './create-session.ts';
 import { installStarPalette } from './star.ts';
+import { revealPaletteSession } from './navigation.ts';
 import type { CreationObservation } from './creation-observation.ts';
 
 const NS = 'enhancedWorkspacePalette' as const;
@@ -87,8 +88,10 @@ export default function installWorkspacePalette(ctx: Context): void {
         const recent = catalogue.ids.map(id => catalogue.byId[id])
           .filter(row => row && members.has(row.id) && row.origin !== 'subagent')
           .sort((a, b) => b.updatedAt - a.updatedAt)[0];
-        if (recent) paletteCtx.uiWorkspace.openSession(recent.id);
-        else await adapter.createNewSession(workspaceId, signal);
+        if (recent) {
+          paletteCtx.uiWorkspace.openSession(recent.id);
+          revealPaletteSession(workspaceId, recent.id);
+        } else await adapter.createNewSession(workspaceId, signal);
       },
       // Explicit create never reuses a blank session (unlike openWorkspace/startSession).
       createNewSession: (workspaceId, signal) => createPaletteSession({
