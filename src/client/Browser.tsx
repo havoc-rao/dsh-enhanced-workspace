@@ -106,6 +106,7 @@ import {
 import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
 import { SpacePinIcon } from './SpacePinIcon.tsx'
+import { currentPathRemaining, currentPathStyle } from './current-path.ts'
 import { bindSessionStar } from './command-palette/star.ts'
 import { bindWorkspaceNavigation } from './command-palette/navigation.ts'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
@@ -2239,6 +2240,7 @@ function FolderRow(props: {
         aria-expanded={node.expanded}
         aria-selected={selected}
         style={{
+          ...(active ? currentPathStyle(props.ancestors.length, currentPathRemaining(node)) : {}),
           paddingLeft: `${rowIndent(props.ancestors.length)}px`,
           ...guideBackground(props.ancestors.length, node.expanded, highlightCol),
         }}
@@ -2556,6 +2558,7 @@ function LeafRow(props: {
       style={{
         paddingLeft: `${indentPx}px`,
         ...guideBackground(depth, leaf.expanded, highlightCol),
+        ...(active ? currentPathStyle(depth, 1) : {}),
       }}
       draggable={hasAccount}
       onDragStart={hasAccount ? workspaceDragStart : undefined}
@@ -3784,6 +3787,7 @@ function leafRowModel(props: {
     junction: leaf.expanded,
     indentPx,
     active,
+    ...(active && dropZone === undefined ? { className: css.pathCurrent, style: currentPathStyle(depth, 1) } : {}),
     ...(hasAccount
       ? {
         // 框架级多选契约（dsh-file-tree-ui selected/onSelectToggle）:选中
@@ -4078,6 +4082,7 @@ function folderRowModel(props: {
     junction: node.expanded,
     indentPx: rowIndent(props.ancestors.length),
     active,
+    ...(active && dropZone === undefined ? { className: css.pathCurrent, style: currentPathStyle(props.ancestors.length, currentPathRemaining(node)) } : {}),
     selected,
     onSelectToggle: () => props.select.toggle('folder', node.folderId),
     ...(dropZone === undefined ? {} : { dropState: dropZone }),

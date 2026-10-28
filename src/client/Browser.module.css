@@ -469,7 +469,7 @@
 /* The current-session wash ("正在展示 ing"): the row of the session open in
  * the viewer gets a soft blue wash, and — the dir-level sync rule, same as
  * the lit glyph — its workspace row and every ancestor folder row carry the
- * same wash whether expanded or not, so the open session's trail reads down
+ * progressively stronger wash whether expanded or not, so the open session's trail reads down
  * the tree even when its own rows are collapsed away (each collapsed level
  * still marks the path to the session).
  * The tone is the active glyph's business blue (.folderActive), diluted —
@@ -483,13 +483,20 @@
   /* Same pill as the row's regular hover fill (--dsw-row-radius), so the
      current-session wash never changes the row's corner size. */
   border-radius: var(--dsw-row-radius);
-  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 14%, transparent);
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) var(--ew-current-wash, 14%), transparent);
 }
 
 .folderRowCurrent:hover,
 .workspaceRowCurrent:hover,
 .sessionRowCurrent:hover {
   background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 24%, transparent);
+}
+
+/* Public fileTreeUi className/style hooks: override its resting current wash,
+ * including selected+current, without touching provider internals. Hover/drop
+ * remain the provider's own states; the selection accent bar is untouched. */
+.pathCurrent.pathCurrent.pathCurrent.pathCurrent:not(:hover) {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) var(--ew-current-wash, 14%), transparent);
 }
 
 /* Multi-selection (⌘/Ctrl+click) tint on workspace and folder rows — the
@@ -517,7 +524,7 @@
    visible on the active row. */
 .folderRow.rowSelected.folderRowCurrent,
 .workspaceRow.rowSelected.workspaceRowCurrent {
-  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 14%, transparent);
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) var(--ew-current-wash, 14%), transparent);
   box-shadow: inset 2px 0 0 var(--dsw-alias-state-business-primary, #4c8dff);
 }
 

@@ -1619,6 +1619,7 @@ describe('enhanced workspace browser', () => {
     expect(treeRowByText('绘画收集'), 'workspace hides under the collapsed folder').toBeUndefined()
     expect(sessionRowByText('画布草图'), 'the session hides with the workspace').toBeUndefined()
     expect(folderRow.className, 'the collapsed ancestor folder keeps the current-session wash').toContain('folderRowCurrent')
+    expect(folderRow.style.getPropertyValue('--ew-current-wash')).toBe('4.2%')
     expect(folderRow.querySelector('[class*="folderActive"]'), 'the collapsed ancestor folder keeps its glyph lit').not.toBeNull()
 
     // 展开目录，再收起工作区自己的会话列表：工作区行现身但会话行隐藏，该行
@@ -1629,6 +1630,7 @@ describe('enhanced workspace browser', () => {
     const artRow = treeRowByText('绘画收集')!
     expect(artRow.getAttribute('aria-expanded')).toBe('false')
     expect(artRow.className, 'the collapsed workspace row keeps the current-session wash').toContain('workspaceRowCurrent')
+    expect(artRow.style.getPropertyValue('--ew-current-wash')).toBe('9.1%')
     expect(artRow.querySelector('[class*="folderActive"]'), 'the collapsed workspace row keeps its glyph lit').not.toBeNull()
 
     // 展开会话列表：当前会话行才现身，带着自己的 wash。
