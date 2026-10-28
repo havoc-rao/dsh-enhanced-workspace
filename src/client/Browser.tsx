@@ -1877,7 +1877,7 @@ function GroupedView(props: {
             </Tooltip>
           </div>
           {visiblePinnedRows.map(leaf => (
-            <LeafRow key={leaf.key} leaf={leaf} ancestors={[]} callbacks={callbacks}
+            <LeafRow key={leaf.key} leaf={leaf} normalCurrentWash ancestors={[]} callbacks={callbacks}
               sessionSeat={sessionSeat} sessionsOverflow={props.sessionsOverflow}
               onToggleOverflow={props.onToggleOverflow} drag={drag} select={select}
               guide={guide} now={now} git={props.git.probe} gitMarkers={props.git.markers}
@@ -1913,6 +1913,7 @@ function GroupedView(props: {
               <LeafRow
                 key={recent.workspaceId}
                 leaf={recent}
+                normalCurrentWash
                 // Recency rows are top-level workspace rows: no ancestor
                 // folders, so no indent guides.
                 ancestors={[]}
@@ -2365,6 +2366,8 @@ function FolderRow(props: {
 /** One workspace leaf row (or the ungrouped bucket) with its session rows. */
 function LeafRow(props: {
   leaf: WorkspaceLeaf
+  /** Recents/pinned keep the normal wash; only All uses depth grading. */
+  normalCurrentWash?: boolean
   /** Root-side-first folder chain above this row; every entry is one 8px
    *  indent step AND one indent-guide column (`ancestors[k]` owns column k
    *  — a band click collapses it). Empty for top-level rows. */
@@ -2558,7 +2561,7 @@ function LeafRow(props: {
       style={{
         paddingLeft: `${indentPx}px`,
         ...guideBackground(depth, leaf.expanded, highlightCol),
-        ...(active ? currentPathStyle(depth, 1) : {}),
+        ...(active && !props.normalCurrentWash ? currentPathStyle(depth, 1) : {}),
       }}
       draggable={hasAccount}
       onDragStart={hasAccount ? workspaceDragStart : undefined}
@@ -3530,6 +3533,8 @@ function sessionRowModel(props: {
  *  subworkspace groups nest under their own header models. */
 function leafRowModel(props: {
   leaf: WorkspaceLeaf
+  /** Recents/pinned keep the normal wash; only All uses depth grading. */
+  normalCurrentWash?: boolean
   /** Root-side-first folder chain above this row. */
   ancestors: readonly FolderId[]
   callbacks: RowCallbacks
@@ -3787,7 +3792,7 @@ function leafRowModel(props: {
     junction: leaf.expanded,
     indentPx,
     active,
-    ...(active && dropZone === undefined ? { className: css.pathCurrent, style: currentPathStyle(depth, 1) } : {}),
+    ...(active && !props.normalCurrentWash && dropZone === undefined ? { className: css.pathCurrent, style: currentPathStyle(depth, 1) } : {}),
     ...(hasAccount
       ? {
         // 框架级多选契约（dsh-file-tree-ui selected/onSelectToggle）:选中
@@ -4276,6 +4281,7 @@ function ServiceGroupedView(props: {
   // indent guides), one per recently queried dir.
   const recentsRows = props.recents.map(recent => leafRowModel({
     leaf: recent,
+    normalCurrentWash: true,
     ancestors: [],
     callbacks: props.callbacks,
     sessionSeat: props.sessionSeat,
@@ -4455,7 +4461,7 @@ function ServiceGroupedView(props: {
             </Tooltip>
           </div>
           {props.fileTreeUi.renderFileTree({ treeKey: 'pinned', rows: props.pinnedRows.map(leaf => leafRowModel({
-            leaf, ancestors: [], callbacks: props.callbacks, sessionSeat: props.sessionSeat,
+            leaf, normalCurrentWash: true, ancestors: [], callbacks: props.callbacks, sessionSeat: props.sessionSeat,
             sessionsOverflow: props.sessionsOverflow, onToggleOverflow: props.onToggleOverflow,
             drag: props.drag, select: props.select, now: props.now, git: props.git.probe,
             gitMarkers: props.git.markers, sessionsForGit: props.sessionsForGit(leaf.workspaceId),

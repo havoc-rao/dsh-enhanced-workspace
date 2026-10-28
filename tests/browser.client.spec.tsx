@@ -1181,6 +1181,8 @@ describe('enhanced workspace browser', () => {
       .find(section => section.querySelector('h3')?.textContent === zh.recents)
     expect(recencySection?.querySelector('[class*="folderActive"]'), 'the collapsed recency row holding the current session keeps its glyph lit').not.toBeNull()
     expect(recencySection?.querySelector('[class*="workspaceRowCurrent"]'), 'the collapsed recency row keeps its wash on').not.toBeNull()
+    expect(recencySection?.querySelector<HTMLElement>('[class*="workspaceRowCurrent"]')?.style.getPropertyValue('--ew-current-wash'), 'recents keep the normal full wash').toBe('')
+    expect(artRow.style.getPropertyValue('--ew-current-wash'), 'All keeps depth grading').toBe('4.2%')
     const sessionRowOf = (text: string): HTMLElement =>
       [...container.querySelectorAll<HTMLElement>('[class*="sessionRow"]')]
         .find(row => row.closest('section')?.querySelector('h3')?.textContent !== zh.recents

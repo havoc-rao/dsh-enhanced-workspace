@@ -756,6 +756,10 @@ describe('fileTreeUi service path (tree session rows)', () => {
     await rerender()
     const currentRow = sessionRowByText('画布草图')!
     expect(currentRow.className, 'current row gets the wash (rowCurrent)').toContain('rowCurrent')
+    const recentCurrent = container.querySelector<HTMLElement>('[data-workspace-section="recents"] [class*="rowCurrent"]')
+    expect(recentCurrent, 'recent workspace remains highlighted').not.toBeNull()
+    expect(recentCurrent!.style.getPropertyValue('--ew-current-wash'), 'recents bypass depth grading').toBe('')
+    expect(container.querySelector('[data-workspace-section="recents"] [class*="pathCurrent"]')).toBeNull()
     const otherRow = sessionRowByText('配色研究')!
     expect(otherRow.className, 'non-current row stays plain').not.toContain('rowCurrent')
 
