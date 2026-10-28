@@ -72,6 +72,28 @@ function streamingService() {
 }
 
 describe('workspace terminal controls', () => {
+  it('never flashes icons for unconfirmed or confirmed-empty workspaces during error/recovery cycles', async () => {
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    const buttons = () => host.querySelectorAll('button:not([aria-label^="Copy "])')
+    const empty = { total: 0, busy: 0, idle: 0, unknown: 0, exited: 4 }
+    await render({ source, items: [workspace('a'), workspace('b'), workspace('c')] })
+    expect(buttons()).toHaveLength(0)
+    act(() => { for (const listener of listeners) listener.fail({ code: 'DISCONNECTED' }) })
+    expect(buttons()).toHaveLength(0)
+    act(() => { for (const listener of listeners) listener.emit(empty) })
+    act(() => { for (const listener of listeners) listener.fail({ code: 'RETRIES_EXHAUSTED' }) })
+    expect(buttons()).toHaveLength(0)
+    act(() => listeners[1]!.emit(summary(2)))
+    expect(buttons()).toHaveLength(1)
+    act(() => listeners[1]!.fail({ code: 'DISCONNECTED' }))
+    expect(buttons()).toHaveLength(1)
+    expect(buttons()[0]!.querySelector('span')).toBeNull()
+    act(() => listeners[1]!.emit(empty))
+    expect(buttons()).toHaveLength(0)
+    act(() => listeners[1]!.fail({ code: 'DISCONNECTED' }))
+    expect(buttons()).toHaveLength(0)
+  })
   it.each(['management', 'provider'])('silences unavailable %s without hiding real failures or blocking recovery', async kind => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { api, listeners } = streamingService()
@@ -145,7 +167,7 @@ describe('workspace terminal controls', () => {
     await render({ source, visible: false })
     await render({ source })
     expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(1)
-    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')?.title).toBe(en.workspaceTerminalsRetriesExhausted)
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')).toBeNull()
   })
   it('reconciles workspace additions, reordering, removal and rebinding without restarting unaffected streams', async () => {
     const { api, listeners } = streamingService()
@@ -246,14 +268,14 @@ describe('workspace terminal controls', () => {
     expect(warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
       workspaceId: 'a', code: 'UNAVAILABLE', status: 503, retryable: true,
     }), error)
-    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')?.title).toBe(en.workspaceTerminalsReadFailed)
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')).toBeNull()
   })
   it('retries legacy disconnected reads and recovers without fabricating zero terminals', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const api = service()
     api.getWorkspaceTerminalSummary.mockRejectedValueOnce({ code: 'DISCONNECTED', status: 503, retryable: true })
     await render({ source: { getService: () => api, subscribe: () => () => {} } })
-    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')?.title).toBe(en.workspaceTerminalsDisconnected)
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')).toBeNull()
     expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')).toBeNull()
     await act(async () => { vi.advanceTimersByTime(10_000) })
     expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
@@ -272,7 +294,7 @@ describe('workspace terminal controls', () => {
     api.getWorkspaceTerminalSummary.mockRejectedValue(error)
     await render({ source: { getService: () => api, subscribe: () => () => {} } })
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')?.title).toBe(en.workspaceTerminalsReadFailed)
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')).toBeNull()
   })
   it('consumes pushed summaries without one-shot reads and releases hidden/closed observers', async () => {
     const { api, listeners } = streamingService()
@@ -485,7 +507,7 @@ describe('workspace terminal controls', () => {
     await render({ source })
     await act(async () => { vi.advanceTimersByTime(10_000) })
     expect(warn).toHaveBeenCalledTimes(1)
-    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')?.getAttribute('title')).toContain('Terminal status unavailable')
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')).toBeNull()
     expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')).toBeNull()
     api.getWorkspaceTerminalSummary.mockResolvedValue(summary(0, 8))
     await act(async () => { vi.advanceTimersByTime(10_000) })

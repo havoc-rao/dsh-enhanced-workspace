@@ -68,6 +68,8 @@ interface TerminalEntry {
   scope: TerminalScope
   /** Undefined is a failed read, not a fabricated zero or stale busy count. */
   summary?: WorkspaceTerminalSummary
+  /** Keep failed-read access only after this binding confirmed live terminals. */
+  hasTerminals?: boolean
   /** An explicit provider state, never inferred from a path or error message. */
   disconnected?: boolean
   retriesExhausted?: boolean
@@ -189,13 +191,16 @@ export function useWorkspaceTerminals(
           // Push producers own permission gates and recovery generations. A
           // consumer-side block would reject their valid registry recovery.
           if (!push && isWorkspaceTerminalPolicyError(error)) policy.current.blocked.set(key, retriesExhausted)
-          setEntries(previous => new Map(previous).set(id, { scope, service: current, disconnected, retriesExhausted }))
+          setEntries(previous => new Map(previous).set(id, {
+            scope, service: current, disconnected, retriesExhausted,
+            hasTerminals: previous.get(id)?.hasTerminals === true,
+          }))
         }
         const onSummary = (summary: WorkspaceTerminalSummary): void => {
           if (!valid() || policy.current.blocked.has(key)) return
           if (!isWorkspaceTerminalSummary(summary)) { onError(new Error('Invalid workspace terminal summary')); return }
           failedScopes.delete(id)
-          setEntries(previous => new Map(previous).set(id, { scope, summary, service: current }))
+          setEntries(previous => new Map(previous).set(id, { scope, summary, service: current, hasTerminals: summary.total > 0 }))
         }
         if (push) {
           // Install a placeholder before subscribing: providers may synchronously emit.
@@ -332,7 +337,9 @@ export function WorkspaceTerminalButton(props: {
   const entry = useContext(WorkspaceTerminalsContext).get(props.workspaceId ?? '')
   const [failed, setFailed] = useState(false)
   useEffect(() => { setFailed(false) }, [entry])
-  if (entry === undefined || entry.summary?.total === 0) return null
+  // An unknown/error state is not evidence of a terminal. Showing it before
+  // the first summary makes every empty workspace flash an icon on reconnect.
+  if (entry === undefined || (entry.summary === undefined ? !entry.hasTerminals : entry.summary.total === 0)) return null
   const { summary, scope, service } = entry
   const label = summary === undefined
     ? props.t(entry.retriesExhausted ? 'workspaceTerminalsRetriesExhausted' : entry.disconnected ? 'workspaceTerminalsDisconnected' : 'workspaceTerminalsReadFailed')
