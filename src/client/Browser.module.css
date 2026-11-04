@@ -368,6 +368,25 @@
   flex-direction: column;
 }
 
+/* The empty pin target covers only the first section header, never inserts
+   space above the native drag source. Position relative to the grouped content
+   (including when the sidebar is scrolled), for both tree renderers. */
+.grouped {
+  position: relative;
+}
+
+.emptyPinnedDropTarget {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 28px;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 0 8px;
+  border: 1px dashed var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.35));
+  border-radius: 6px;
+  background: var(--dsw-alias-background-l1, var(--background, #252525));
+}
+
 /* With rounded 8px row pills, adjacent rows touch corner-to-corner — the 1px
    hairline gap applies to EVERY row-stack level of the tree: leaf branches
    (workspace row ↔ its session list, and via .sessionList between the session

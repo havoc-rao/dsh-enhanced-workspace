@@ -42,6 +42,7 @@ import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
 import { sessionMention, workspaceMention } from '../src/client/reference.ts'
 import { workspaceSearchHotkeyAction } from '../src/client/search-hotkey.ts'
+import { expectStablePinnedDragLayout } from './pinned-drag-layout.ts'
 import { revealPaletteSession } from '../src/client/command-palette/navigation.ts'
 
 const W = (id: string): WorkspaceId => id as WorkspaceId
@@ -469,6 +470,18 @@ describe('Space cross-section drag (built-in rows)', () => {
   const row = (name: 'pinned' | 'recents' | 'all', text: string): HTMLElement =>
     [...section(name)!.querySelectorAll<HTMLElement>('[role="treeitem"]')]
       .find(item => item.textContent?.includes(text))!
+
+  it.each(['recents', 'all'] as const)('keeps the %s native source mounted and layout stable with empty and populated pins', async (sourceSection) => {
+    await renderBrowser()
+    for (const populated of [false, true]) {
+      if (populated) act(() => { instance.actions.setWorkspacePinned(W('w-docs'), true) })
+      const source = row(sourceSection, '绘画收集')
+      expectStablePinnedDragLayout(source, () => dragStart(source), () => {
+        act(() => { source.dispatchEvent(dragEvent('dragend', 0)) })
+      })
+      expect(section('pinned') !== null).toBe(populated)
+    }
+  })
 
   it.each(['folder', 'workspace', 'background'] as const)('does not reorganize folders when a recent Space drops on an all-section %s', async (targetKind) => {
     await renderBrowser()

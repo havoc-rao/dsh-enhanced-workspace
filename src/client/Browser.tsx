@@ -1860,10 +1860,19 @@ function GroupedView(props: {
         clearDrag()
       }}
     >
+      {/* Keep the empty pin affordance OUT of layout: inserting a section above
+          the grabbed row during native dragstart shifts its box and Chromium /
+          Electron can cancel the drag before the first dragover. Share this
+          overlay across both renderers; populated pinned sections stay in flow. */}
+      {visiblePinnedRows.length === 0 && dragSource?.kind === 'workspace' && (
+        <section data-workspace-section="pinned" aria-label={t('pinnedWorkspaces')} className={css.emptyPinnedDropTarget}>
+          <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
+        </section>
+      )}
       {props.fileTreeUi === undefined
         ? (
       <>
-      {(visiblePinnedRows.length > 0 || dragSource?.kind === 'workspace') && (
+      {visiblePinnedRows.length > 0 && (
         <section data-workspace-section="pinned" aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
             <div className={css.sectionHeading}>
@@ -2066,7 +2075,6 @@ function GroupedView(props: {
             fileTreeUi={props.fileTreeUi}
             topRows={props.topRows}
             pinnedRows={visiblePinnedRows}
-            showPinnedDropTarget={dragSource?.kind === 'workspace'}
             recents={props.recents}
             ungrouped={props.ungrouped}
             openers={props.openers}
@@ -4240,7 +4248,6 @@ function repoGroupRowModel(props: {
  *  rows to ONE `renderFileTree` call (the section headers stay outside the
  *  FileTree containers). The row menu open state is hoisted here. */
 function ServiceGroupedView(props: {
-  showPinnedDropTarget: boolean
   pinnedRows: readonly WorkspaceLeaf[]
   props: EnhancedWorkspaceBrowserProps
   fileTreeUi: FileTreeUiServiceV2
@@ -4447,7 +4454,7 @@ function ServiceGroupedView(props: {
   const showAll = props.topRows.length > 0 || props.ungrouped !== undefined || props.state.groupBy === 'repo'
   return (
     <>
-      {(props.pinnedRows.length > 0 || props.showPinnedDropTarget) && (
+      {props.pinnedRows.length > 0 && (
         <section data-workspace-section="pinned" aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
             <div className={css.sectionHeading}>

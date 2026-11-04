@@ -34,6 +34,7 @@ import type {
   FileTreeUiServiceV2,
 } from 'dsh-file-tree-ui/client-contract'
 import { EnhancedWorkspaceBrowser } from '../src/client/Browser.tsx'
+import { expectStablePinnedDragLayout } from './pinned-drag-layout.ts'
 // The provider's CURRENT hover paint: since the guide-hover polish
 // (provider f0b6bee) the highlight lives on the row's `.guideHighlight`
 // overlay span (opacity transition), not the row base layer — assert the
@@ -321,6 +322,17 @@ describe('Space cross-section drag (framework rows)', () => {
   const row = (name: 'pinned' | 'recents' | 'all', text: string): HTMLElement =>
     [...section(name)!.querySelectorAll<HTMLElement>('[role="treeitem"]')]
       .find(item => item.textContent?.includes(text))!
+
+  it.each(['recents', 'all'] as const)('keeps the %s native source mounted and layout stable with empty and populated pins', async (sourceSection) => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    for (const populated of [false, true]) {
+      if (populated) act(() => { instance.actions.setWorkspacePinned(W('w-docs'), true) })
+      const source = row(sourceSection, '绘画收集')
+      expectStablePinnedDragLayout(source, () => dragStart(source), () => dragEnd(source))
+      expect(section('pinned') !== null).toBe(populated)
+    }
+  })
 
   it.each(['folder', 'workspace', 'background'] as const)('does not reorganize folders when a recent Space drops on an all-section %s', async (targetKind) => {
     fileTreeUiSeat = makeFileTreeUiService()
