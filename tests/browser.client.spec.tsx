@@ -2028,6 +2028,61 @@ describe('multi-select (⌘/Ctrl+click) and group drag', () => {
 })
 
 describe('search: in-place filter of the original dirs list', () => {
+  // jsdom has no layout observer; focusing the real tooltip trigger needs it.
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('starts as a header icon, opens and focuses on demand, and Escape clears and folds it', async () => {
+    vi.useFakeTimers()
+    try {
+      await renderBrowser()
+      const button = buttonByAria(zh.searchAria)!
+      const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)!
+      const bar = input.closest<HTMLElement>('[class*="searchBar"]')!
+      expect(button.closest('header')).not.toBeNull()
+      expect(button.getAttribute('aria-expanded')).toBe('false')
+      expect(bar.hidden).toBe(true)
+      click(button)
+      expect(bar.hidden).toBe(false)
+      act(() => { vi.advanceTimersByTime(300) })
+      expect(document.activeElement).toBe(input)
+      typeText(input, '文档')
+      act(() => { input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      expect(input.value).toBe('')
+      expect(bar.hidden).toBe(true)
+      expect(document.activeElement).toBe(button)
+      expect(treeRowByText('绘画收集')).toBeDefined()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('folds an empty field on blur but keeps an active filter visible', async () => {
+    vi.useFakeTimers()
+    try {
+      await renderBrowser()
+      const button = buttonByAria(zh.searchAria)!
+      const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)!
+      const bar = input.closest<HTMLElement>('[class*="searchBar"]')!
+      click(button)
+      act(() => { vi.advanceTimersByTime(300) })
+      act(() => { buttonByAria(zh.addWorkspace)!.focus() })
+      expect(bar.hidden).toBe(true)
+      click(button)
+      act(() => { vi.advanceTimersByTime(300) })
+      typeText(input, '文档')
+      act(() => { buttonByAria(zh.addWorkspace)!.focus() })
+      expect(bar.hidden).toBe(false)
+      click(button)
+      expect(bar.hidden).toBe(true)
+      expect(input.value).toBe('')
+    } finally { vi.useRealTimers() }
+  })
+
   /** The region's `type="search"` input. */
   const searchInput = (): HTMLInputElement =>
     [...document.body.querySelectorAll<HTMLInputElement>('input')]

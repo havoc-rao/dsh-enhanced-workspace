@@ -532,7 +532,16 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // expand request; once the shell flips wide the input mounts and takes
   // focus after the slide (the built-in browser's gesture).
   const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const searchButtonRef = useRef<HTMLButtonElement | null>(null)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [searchOnExpand, setSearchOnExpand] = useState(false)
+  const searchVisible = searchOpen || query !== ''
+  const closeSearch = (): void => {
+    setQuery('')
+    setSearchOpen(false)
+    setSearchOnExpand(false)
+    searchButtonRef.current?.focus({ preventScroll: true })
+  }
   useEffect(() => {
     if (!wide || !searchOnExpand) return
     const timer = window.setTimeout(() => {
@@ -558,6 +567,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   //    are safe to call through a stable wrapper), and the value survives a
   //    collapsed→wide fold.
   const focusSearch = useCallback((): void => {
+    setSearchOpen(true)
     setSearchOnExpand(true)
     expandSidebar()
   }, [expandSidebar])
@@ -1204,6 +1214,20 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 <IconChevronUpOutlineRegular />
               </button>
             </Tooltip>
+            <Tooltip label={t('searchAria')} side="bottom" delayMs={500}>
+              <button
+                ref={searchButtonRef}
+                type="button"
+                className={css.iconButton}
+                aria-label={t('searchAria')}
+                aria-expanded={searchVisible}
+                data-dsh-enhanced-workspace="search-button"
+                onMouseDown={event => event.preventDefault()}
+                onClick={() => { if (searchVisible) closeSearch(); else focusSearch() }}
+              >
+                <IconSearchOutlineRegular size={16} />
+              </button>
+            </Tooltip>
             <ViewOptionsMenu
               groupBy={state.groupBy}
               orderBy={state.orderBy}
@@ -1226,7 +1250,22 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       )}
       {wide
         ? (
-          <div className={css.searchBar}>
+          <div
+            className={css.searchBar}
+            hidden={!searchVisible}
+            onBlur={event => {
+              if (!event.currentTarget.contains(event.relatedTarget) && query === '' && !searchOnExpand) {
+                setSearchOpen(false)
+              }
+            }}
+            onKeyDown={event => {
+              if (event.key === 'Escape' && !event.nativeEvent.isComposing) {
+                event.preventDefault()
+                event.stopPropagation()
+                closeSearch()
+              }
+            }}
+          >
             {/* The field is one quiet containment: icon, input and the clear
                 button share a single filled, hairline-bordered box (the
                 input's own chrome is stripped in CSS). */}

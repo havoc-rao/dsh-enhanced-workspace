@@ -54,7 +54,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px 4px;
+  padding: 8px 12px 4px 0;
   flex: none;
 }
 
@@ -139,6 +139,11 @@
   gap: 6px;
   padding: 4px 12px 8px;
   flex: none;
+}
+
+/* Keep the hint outlet mounted, but reclaim the entire row when closed. */
+.searchBar[hidden] {
+  display: none;
 }
 
 /* The field is ONE quiet containment: icon, input, clear and hint share a soft
