@@ -126,15 +126,26 @@ export type SessionStatusTable = ReadonlyMap<SessionId, SessionStatusView>
  * Project the ui-session status snapshot onto the browser's per-session
  * status table. One boundary keeps the wire shape out of the derivations:
  * every row-dot fact (amber waiting, completion reminder) reads from here.
+ * ui-session currently exposes no public acknowledgement verb. The browser
+ * therefore overlays its durable read revisions without mutating that service.
  * @param snapshot - the ui-session status snapshot (`useSessionStatus`).
+ * @param acknowledged - session updatedAt revisions explicitly marked read.
+ * @param sessions - live summaries; a new revision restores the reminder.
  * @returns the browser's status table.
  */
-export function sessionStatusTableOf(snapshot: SessionStatusSnapshot): SessionStatusTable {
+export function sessionStatusTableOf(
+  snapshot: SessionStatusSnapshot,
+  acknowledged: Readonly<Record<string, number>> = {},
+  sessions?: SessionListState,
+): SessionStatusTable {
   const result = new Map<SessionId, SessionStatusView>()
   for (const [id, status] of snapshot) {
     result.set(id, {
       pendingInteraction: status.pendingInteraction,
-      completionUnread: status.completionUnread === true,
+      completionUnread: status.completionUnread === true
+        && !(sessions?.byId[id] !== undefined
+          && acknowledged[id] !== undefined
+          && acknowledged[id] === sessions.byId[id]!.updatedAt),
     })
   }
   return result
@@ -677,6 +688,8 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
 export interface PersistedViewState {
   /** Session favorites in first-favorited order; independent of the workspace baseline. */
   favoriteSessionIds?: string[]
+  /** Acknowledged completion revision per session; a later update restores the reminder. */
+  completionReadAtById?: Record<string, number>
   /** Workspace pins in first-pinned order; omitted in legacy envelopes (restored as []). */
   pinnedWorkspaceIds?: WorkspaceId[]
   /** The folder tree (root record included); display order = the records' unified
@@ -725,6 +738,7 @@ function isFiniteNumberMap(value: unknown): value is Record<string, number> {
  */
 export function isPersistedViewState(value: unknown): value is PersistedViewState {
   if (!isPlainRecord(value)) return false
+  if ('completionReadAtById' in value && !isFiniteNumberMap(value.completionReadAtById)) return false
   if ('favoriteSessionIds' in value
     && (!Array.isArray(value.favoriteSessionIds)
       || !value.favoriteSessionIds.every(id => typeof id === 'string')
@@ -922,6 +936,7 @@ export function restoredState(
   return {
     // Session and workspace baselines differ: never prune favorites against workspace ids.
     favoriteSessionIds: [...(envelope.favoriteSessionIds ?? [])],
+    completionReadAtById: { ...(envelope.completionReadAtById ?? {}) },
     pinnedWorkspaceIds: retained.pinnedWorkspaceIds ?? [],
     folders: retained.folders,
     folderExpansion: retained.folderExpansion,

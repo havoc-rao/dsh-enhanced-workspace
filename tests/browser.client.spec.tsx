@@ -590,6 +590,87 @@ afterEach(() => {
   }
 })
 
+describe('completion acknowledgement bulk actions', () => {
+  function seedUnread(ids: string[] = ['s1', 's6', 's7']): void {
+    // Keep the API's readonly-array archive contract; do not mask .has() misuse.
+    workspacesState = WORKSPACES_STATE
+    statusState = new Map<SessionId, SessionStatus>(ids.map(id => [id as SessionId, {
+      running: false, pendingInteraction: undefined, completionUnread: true,
+    }]))
+  }
+
+  it('marks all eligible sessions in one collapsed workspace, saves immediately, and restores new revisions', async () => {
+    seedUnread()
+    const persistence = defaultPersistence()
+    await renderBrowser(persistence)
+    const expansion = instance.getSnapshot().groupExpansion
+    const folders = instance.getSnapshot().folders
+    openRowMenu('绘画收集')
+    const mark = menuItemByText(zh.markWorkspaceRead)!
+    expect(mark).toBeDefined()
+    expect(mark.getAttribute('aria-disabled')).not.toBe('true')
+    click(mark)
+    expect(instance.getSnapshot().completionReadAtById).toEqual({
+      s1: SESSIONS_BY_ID.s1!.updatedAt, s6: SESSIONS_BY_ID.s6!.updatedAt,
+    })
+    expect(instance.getSnapshot().groupExpansion).toBe(expansion)
+    expect(instance.getSnapshot().folders).toBe(folders)
+    expect(latestProps.open).not.toHaveBeenCalled()
+    expect(latestProps.startSession).not.toHaveBeenCalled()
+    await act(async () => {})
+    expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({
+      completionReadAtById: { s1: SESSIONS_BY_ID.s1!.updatedAt, s6: SESSIONS_BY_ID.s6!.updatedAt },
+    }))
+    openRowMenu('绘画收集')
+    expect(menuItemByText(zh.markWorkspaceRead)?.getAttribute('aria-disabled')).toBe('true')
+    act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+    sessionsState = {
+      ...sessionsState,
+      byId: { ...sessionsState.byId, s1: { ...SESSIONS_BY_ID.s1!, updatedAt: SESSIONS_BY_ID.s1!.updatedAt + 1 } },
+    }
+    await rerenderWith({})
+    openRowMenu('绘画收集')
+    expect(menuItemByText(zh.markWorkspaceRead)?.getAttribute('aria-disabled')).not.toBe('true')
+  })
+
+  it('marks recent Spaces without opening sessions and disables the button after acknowledgement', async () => {
+    seedUnread()
+    await renderBrowser()
+    const button = buttonByAria(zh.markRecentSpacesRead)!
+    expect(button).toBeDefined()
+    expect(button.disabled).toBe(false)
+    click(button)
+    expect(instance.getSnapshot().completionReadAtById).toEqual({
+      s1: SESSIONS_BY_ID.s1!.updatedAt, s6: SESSIONS_BY_ID.s6!.updatedAt, s7: SESSIONS_BY_ID.s7!.updatedAt,
+    })
+    expect(buttonByAria(zh.markRecentSpacesRead)?.disabled).toBe(true)
+    expect(latestProps.open).not.toHaveBeenCalled()
+    expect(latestProps.startSession).not.toHaveBeenCalled()
+  })
+
+  it('does not acknowledge running, pending, archived, blank, or subagent sessions', async () => {
+    seedUnread(['s1', 's2', 's3', 's4', 's5', 's6'])
+    workspacesState = {
+      ...workspacesState, archivedSessionIds: ['s3' as SessionId],
+    } as unknown as typeof WORKSPACES_STATE
+    sessionsState = {
+      ...sessionsState, byId: {
+        ...sessionsState.byId,
+        s1: { ...SESSIONS_BY_ID.s1!, running: true },
+        s4: { ...SESSIONS_BY_ID.s4!, blank: true },
+        s5: { ...SESSIONS_BY_ID.s5!, origin: 'subagent' },
+      },
+    }
+    statusState = new Map(statusState).set('s2' as SessionId, {
+      running: false, completionUnread: true,
+      pendingInteraction: { key: 'approval:s2', kind: 'approval', sessionId: 's2' as SessionId },
+    })
+    await renderBrowser()
+    click(buttonByAria(zh.markRecentSpacesRead)!)
+    expect(instance.getSnapshot().completionReadAtById).toEqual({ s6: SESSIONS_BY_ID.s6!.updatedAt })
+  })
+})
+
 describe('session favorites', () => {
   it('toggles the current session through the star command using the sidebar store', async () => {
     const { registerStarCommand } = await import('../src/client/command-palette/star.ts')

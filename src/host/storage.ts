@@ -62,6 +62,8 @@ export interface PersistedFolderRecord {
 export interface PersistedEnvelope {
   /** Session favorites; absent in legacy envelopes and independent of workspace ids. */
   favoriteSessionIds?: string[]
+  /** Session update revision acknowledged by the browser. */
+  completionReadAtById?: Record<string, number>
   /** First-pinned workspace order; absent only in legacy envelopes. */
   pinnedWorkspaceIds?: string[]
   folders: Record<string, PersistedFolderRecord>
@@ -130,7 +132,8 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   const requiredKeys = new Set<string>(ENVELOPE_KEYS)
   if (ENVELOPE_KEYS.some(key => !(key in value))
     || Object.keys(value).some(key => !requiredKeys.has(key)
-      && key !== 'pinnedWorkspaceIds' && key !== 'favoriteSessionIds')) return false
+      && key !== 'pinnedWorkspaceIds' && key !== 'favoriteSessionIds' && key !== 'completionReadAtById')) return false
+  if ('completionReadAtById' in value && !isFiniteNumberRecord(value.completionReadAtById)) return false
   if ('favoriteSessionIds' in value
     && (!isStringArray(value.favoriteSessionIds)
       || new Set(value.favoriteSessionIds).size !== value.favoriteSessionIds.length)) return false

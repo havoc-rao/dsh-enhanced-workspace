@@ -85,6 +85,32 @@ function envelope(): PersistedEnvelope {
   return structuredClone(validEnvelope())
 }
 
+describe('completion acknowledgement envelope validation', () => {
+  it('accepts legacy envelopes and finite session revision maps on host and client', async () => {
+    const { isPersistedViewState, restoredState } = await import('../src/client/model.ts')
+    const legacy = envelope()
+    expect(validateEnvelope(legacy)).toBe(true)
+    expect(isPersistedViewState(legacy)).toBe(true)
+    expect(restoredState(legacy, [], '0').completionReadAtById).toEqual({})
+    const current = { ...legacy, completionReadAtById: { s1: 0, s2: 12345 } }
+    expect(validateEnvelope(current)).toBe(true)
+    expect(isPersistedViewState(current)).toBe(true)
+    const restored = restoredState(current, [], '0')
+    expect(restored.completionReadAtById).toEqual(current.completionReadAtById)
+    expect(restored.completionReadAtById).not.toBe(current.completionReadAtById)
+  })
+
+  it.each([null, undefined, [], 'bad', { s1: '100' }, { s1: NaN }, { s1: Infinity }, { s1: -Infinity }])(
+    'rejects malformed completion revision map %j at both validation boundaries',
+    async completionReadAtById => {
+      const { isPersistedViewState } = await import('../src/client/model.ts')
+      const candidate = { ...envelope(), completionReadAtById }
+      expect(validateEnvelope(candidate)).toBe(false)
+      expect(isPersistedViewState(candidate)).toBe(false)
+    },
+  )
+})
+
 let scratch: string | undefined
 
 afterEach(async () => {

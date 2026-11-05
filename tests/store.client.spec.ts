@@ -27,6 +27,36 @@ beforeEach(() => {
 })
 
 describe('enhanced workspace store', () => {
+  it('merges completion acknowledgements by revision without changing unrelated viewing state', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    const before = instance.getSnapshot()
+    instance.actions.markCompletionsRead({ s1: 100, s2: 200 })
+    const first = instance.getSnapshot()
+    instance.actions.markCompletionsRead({ s1: 101, s3: 300 })
+    const next = instance.getSnapshot()
+    expect(next.completionReadAtById).toEqual({ s1: 101, s2: 200, s3: 300 })
+    expect(first.completionReadAtById).toEqual({ s1: 100, s2: 200 })
+    expect(next.folders).toBe(before.folders)
+    expect(next.recentTouchById).toBe(before.recentTouchById)
+    expect(next.groupExpansion).toBe(before.groupExpansion)
+    instance.actions.retainLiveKeys([])
+    expect(instance.getSnapshot().completionReadAtById).toEqual({ s1: 101, s2: 200, s3: 300 })
+  })
+
+  it('round-trips acknowledgement revisions and clears them when restoring a legacy envelope', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    instance.actions.markCompletionsRead({ s1: 100 })
+    const envelope = structuredClone(instance.getSnapshot())
+    const restored = createEnhancedWorkspaceStore().create()
+    restored.actions.restoreEnvelope(envelope, [])
+    expect(restored.getSnapshot().completionReadAtById).toEqual({ s1: 100 })
+    restored.actions.markCompletionsRead({ s1: 101 })
+    expect(envelope.completionReadAtById).toEqual({ s1: 100 })
+    delete envelope.completionReadAtById
+    restored.actions.restoreEnvelope(envelope, [])
+    expect(restored.getSnapshot().completionReadAtById).toEqual({})
+  })
+
   it('initializes with the root folder record and default view fields', () => {
     const store = createEnhancedWorkspaceStore().create()
     const state = store.getSnapshot()

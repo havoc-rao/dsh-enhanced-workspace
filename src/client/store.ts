@@ -45,6 +45,7 @@ export type EnhancedWorkspaceState = PersistedViewState
 
 /** Annotation twin of the actions literal below; drift fails assignability at the defineStore call. */
 type EnhancedWorkspaceActions = {
+  markCompletionsRead: (draft: EnhancedWorkspaceState, revisions: Record<string, number>) => void
   /** Set session membership without duplicates or workspace-baseline pruning. */
   setSessionFavorite: (draft: EnhancedWorkspaceState, sessionId: string, favorite: boolean) => void
   /** Append a new pin without moving existing pins; unpin removes it without touching tree order. */
@@ -164,6 +165,9 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
     // `/enhanced-workspace` RPC channel; the browser hydrates with
     // `restoreEnvelope` and writes back debounced.
     actions: {
+      markCompletionsRead: (draft, revisions) => {
+        draft.completionReadAtById = { ...draft.completionReadAtById, ...revisions }
+      },
       setSessionFavorite: (draft, sessionId, favorite) => {
         const ids = draft.favoriteSessionIds ?? []
         const included = ids.includes(sessionId)
@@ -255,6 +259,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       restoreEnvelope: (draft, envelope, liveWorkspaceIds) => {
         const next = restoredState(envelope, liveWorkspaceIds, now())
         draft.favoriteSessionIds = next.favoriteSessionIds ?? []
+        draft.completionReadAtById = next.completionReadAtById ?? {}
         draft.pinnedWorkspaceIds = next.pinnedWorkspaceIds ?? []
         draft.folders = next.folders
         draft.folderExpansion = next.folderExpansion

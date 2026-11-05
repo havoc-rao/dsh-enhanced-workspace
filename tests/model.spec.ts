@@ -671,6 +671,43 @@ describe('pendingInteractionOf / sessionPendingInteractionsOf', () => {
 })
 
 describe('sessionStatusTableOf', () => {
+  it('hides only an acknowledged revision and restores the reminder for a later revision', () => {
+    const id = S('revision-session')
+    const pendingInteraction: SessionStatus['pendingInteraction'] = {
+      key: 'q:revision', kind: 'question', sessionId: id,
+    }
+    const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
+      [id, { running: false, pendingInteraction, completionUnread: true }],
+    ])
+    const sessions: SessionListState = {
+      ids: [id], phase: 'ready', projectionsBySession: {},
+      byId: { [id]: { id, displayTitle: 'Revision', running: false, blank: false, retainedBy: {}, updatedAt: 100 } },
+    }
+    const acknowledged = { [id]: 100 }
+    expect(sessionStatusTableOf(snapshot, acknowledged, sessions).get(id)).toEqual({
+      pendingInteraction, completionUnread: false,
+    })
+    const advanced: SessionListState = {
+      ...sessions, byId: { [id]: { ...sessions.byId[id]!, updatedAt: 101 } },
+    }
+    expect(sessionStatusTableOf(snapshot, acknowledged, advanced).get(id)?.completionUnread).toBe(true)
+    expect(sessionStatusTableOf(snapshot, { [id]: 101 }, advanced).get(id)?.completionUnread).toBe(false)
+    expect(sessionStatusTableOf(snapshot, {}, sessions).get(id)?.completionUnread).toBe(true)
+    expect(sessionStatusTableOf(snapshot, acknowledged).get(id)?.completionUnread).toBe(true)
+    expect(sessionStatusTableOf(snapshot, acknowledged, { ...sessions, byId: {} }).get(id)?.completionUnread).toBe(true)
+    expect(snapshot.get(id)?.completionUnread).toBe(true)
+    expect(acknowledged).toEqual({ [id]: 100 })
+  })
+
+  it('never invents an unread completion for an idle or absent status', () => {
+    const id = S('idle-revision')
+    const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
+      [id, { running: false, pendingInteraction: undefined, completionUnread: false }],
+    ])
+    expect(sessionStatusTableOf(snapshot, { [id]: 1 }).get(id)?.completionUnread).toBe(false)
+    expect(sessionStatusTableOf(snapshot, { missing: 1 }).get(S('missing'))).toBeUndefined()
+  })
+
   it('projects pending interactions and the completion reminder 1:1 from the snapshot', () => {
     const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
       [S('s1'), { running: false, pendingInteraction: undefined, completionUnread: true }],

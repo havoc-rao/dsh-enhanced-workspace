@@ -369,6 +369,21 @@ function guideHitBands(
   return bands
 }
 
+/** Read acknowledgement glyph; kept local to avoid depending on newer icon exports. */
+function MarkReadIcon(): ReactNode {
+  return <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m2 8 3 3 6-6M8 11l6-6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+}
+
+function MarkRecentSpacesRead(props: { recents: readonly WorkspaceLeaf[]; callbacks: RowCallbacks }): ReactNode {
+  const ids = props.recents.flatMap(row => row.workspaceId === undefined ? [] : [row.workspaceId])
+  const label = props.callbacks.t('markRecentSpacesRead')
+  return <Tooltip label={label} side="bottom" delayMs={500}>
+    <button type="button" className={css.iconButton} aria-label={label}
+      disabled={!props.callbacks.hasUnreadCompletions(ids)}
+      onClick={() => props.callbacks.onMarkWorkspaceRead(ids)}><MarkReadIcon /></button>
+  </Tooltip>
+}
+
 /** Immutable membership toggle for local expand arrays. */
 function toggled(list: readonly string[], key: string): string[] {
   return list.includes(key) ? list.filter(candidate => candidate !== key) : [...list, key]
@@ -415,8 +430,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   } = props
   const workspaces = props.useWorkspaces(identity)
   const sessions = props.useSessions(identity)
-  const statuses = sessionStatusTableOf(props.useSessionStatus(identity))
   const state = useStore(identity)
+  const statuses = sessionStatusTableOf(props.useSessionStatus(identity), state.completionReadAtById, sessions)
   const [query, setQuery] = useState('')
   // The optional fileTreeUi v2 service snapshot (undefined = missing /
   // incompatible / unloaded → every row renders the built-in fallback).
@@ -649,6 +664,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
 
   const [saveFailed, setSaveFailed] = useState(false)
   const lastFavorites = useRef(state.favoriteSessionIds)
+  const lastCompletionReads = useRef(state.completionReadAtById)
   // Failed reads never authorize a write, including a later edit or reconnect.
   useEffect(() => {
     if (!persistedReady || workspaces.phase !== 'ready') return
@@ -662,7 +678,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     // pending debounce when the user immediately refreshes after starring.
     const favoritesChanged = lastFavorites.current !== state.favoriteSessionIds
     lastFavorites.current = state.favoriteSessionIds
-    if (favoritesChanged) {
+    const completionReadsChanged = lastCompletionReads.current !== state.completionReadAtById
+    lastCompletionReads.current = state.completionReadAtById
+    if (favoritesChanged || completionReadsChanged) {
       save()
       return
     }
@@ -1133,6 +1151,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     }),
   }
   const toggleOverflow = (key: string): void => setSessionsOverflow(keys => toggled(keys, key))
+  const collapseWorkspaceSessions = (key: string): void => {
+    // Reset only the "show remaining" state for this occurrence and its
+    // subgroups. Keep the Space and every subgroup's expansion untouched.
+    const subPrefix = `${SUBWS_GROUP_KEY_PREFIX}${key}:`
+    setSessionsOverflow(keys => keys.filter(candidate => candidate !== key && !candidate.startsWith(subPrefix)))
+  }
   // Pinned shortcuts own their expansion and overflow independently.
   const collapsePinned = (): void => {
     actions.collapsePinned()
@@ -1311,6 +1335,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 openers={openers}
                 sessionsOverflow={sessionsOverflow}
                 onToggleOverflow={toggleOverflow}
+                 onCollapseWorkspaceSessions={collapseWorkspaceSessions}
                 onCollapseRecents={collapseRecents}
                 onCollapsePinned={collapsePinned}
               onCollapseAll={collapseAll}
@@ -1328,6 +1353,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               openers={openers}
               sessionsOverflow={sessionsOverflow}
               onToggleOverflow={toggleOverflow}
+                 onCollapseWorkspaceSessions={collapseWorkspaceSessions}
               onCollapseRecents={collapseRecents}
               onCollapsePinned={collapsePinned}
               onCollapseAll={collapseAll}
@@ -1449,6 +1475,9 @@ interface RowCallbacks {
   onToggleGroup: (key: string) => void
   onToggleFolder: (folderId: FolderId) => void
   onWorkspaceClick: (key: string) => void
+  onCollapseWorkspaceSessions: (key: string) => void
+  onMarkWorkspaceRead: (workspaceIds: readonly WorkspaceId[]) => void
+  hasUnreadCompletions: (workspaceIds: readonly WorkspaceId[]) => boolean
   isWorkspacePinned: (workspaceId: WorkspaceId) => boolean
   onToggleWorkspacePinned: (workspaceId: WorkspaceId) => void
   onSessionOpen: (sessionId: SessionId) => void
@@ -1519,6 +1548,7 @@ function GroupedView(props: {
   openers: RowOpeners
   sessionsOverflow: readonly string[]
   onToggleOverflow: (key: string) => void
+  onCollapseWorkspaceSessions: (key: string) => void
   onCollapseRecents: () => void
   onCollapsePinned: () => void
   onCollapseAll: () => void
@@ -1543,6 +1573,23 @@ function GroupedView(props: {
   // functions).
   const workspaceList = props.props.useWorkspaces(identity)
   const sessionList = props.props.useSessions(identity)
+  const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity), state.completionReadAtById, sessionList)
+  const unreadRevisions = (workspaceIds: readonly WorkspaceId[]): Record<string, number> => {
+    const ids = new Set(workspaceIds)
+    const revisions: Record<string, number> = {}
+    for (const workspace of workspaceList.items) {
+      if (!ids.has(workspace.workspaceId)) continue
+      for (const id of workspace.sessionIds) {
+        const summary = sessionList.byId[id]
+        if (summary === undefined || summary.blank || summary.origin === 'subagent'
+          || workspaceList.archivedSessionIds.includes(id) || summary.running
+          || statuses.get(id)?.pendingInteraction !== undefined
+          || !statuses.get(id)?.completionUnread) continue
+        revisions[id] = summary.updatedAt
+      }
+    }
+    return revisions
+  }
   // Workspace → session cwd list, for the git aggregation (cross-tree
   // count + subworkspace groups): the derived leaves only carry sessions
   // while expanded, so the git layer reads the live session list directly.
@@ -1606,7 +1653,7 @@ function GroupedView(props: {
     { ...state, sessionOrderBy: state.sessionOrderByAccount,
       groupExpansion: Object.fromEntries(pinnedIds.map(id => [id, state.groupExpansion[pinnedGroupKey(id)] === true])),
     },
-    sessionStatusTableOf(props.props.useSessionStatus(identity)),
+    statuses,
   )
   const leavesById = new Map<WorkspaceId, WorkspaceLeaf>()
   const collectLeaves = (rows: readonly FolderRowNode[]): void => {
@@ -1629,6 +1676,9 @@ function GroupedView(props: {
       .some(text => text.toLowerCase().includes(q))
   })
   const callbacks: RowCallbacks = {
+    onCollapseWorkspaceSessions: props.onCollapseWorkspaceSessions,
+    onMarkWorkspaceRead: ids => actions.markCompletionsRead(unreadRevisions(ids)),
+    hasUnreadCompletions: ids => Object.keys(unreadRevisions(ids)).length > 0,
     isWorkspacePinned: id => pinnedIds.includes(id),
     onToggleWorkspacePinned: id => actions.setWorkspacePinned(id, !pinnedIds.includes(id)),
     onToggleGroup: key => actions.setGroupExpanded(key, !state.groupExpansion[key]),
@@ -1907,6 +1957,8 @@ function GroupedView(props: {
                 <h3 className={css.sectionTitle}>{t('recents')}</h3>
                 <span className={css.sectionCount}>{props.recents.length}</span>
               </div>
+              <div className={css.headerActions}>
+              <MarkRecentSpacesRead recents={props.recents} callbacks={callbacks} />
               <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
                 <button
                   type="button"
@@ -1917,6 +1969,7 @@ function GroupedView(props: {
                   <IconChevronUpOutlineRegular />
                 </button>
               </Tooltip>
+              </div>
             </div>
             {props.recents.map(recent => (
               <LeafRow
@@ -2080,6 +2133,7 @@ function GroupedView(props: {
             openers={props.openers}
             sessionsOverflow={props.sessionsOverflow}
             onToggleOverflow={props.onToggleOverflow}
+            onCollapseWorkspaceSessions={props.onCollapseWorkspaceSessions}
             onCollapseRecents={props.onCollapseRecents}
             onCollapsePinned={props.onCollapsePinned}
             onCollapseAll={props.onCollapseAll}
@@ -2602,6 +2656,8 @@ function LeafRow(props: {
               open={menuOpen}
               onClose={() => { setMenuOpen(false) }}
               items={[
+                { id: 'compact-sessions', label: callbacks.t('collapseWorkspaceSessions'), icon: <IconChevronUpOutlineRegular />, disabled: !props.sessionsOverflow.some(key => key === leaf.key || key.startsWith(`${SUBWS_GROUP_KEY_PREFIX}${leaf.key}:`)) },
+                { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
                 { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
                 { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
                 { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
@@ -2620,7 +2676,9 @@ function LeafRow(props: {
               ]}
               onSelect={(id) => {
                 setMenuOpen(false)
-                if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
+                if (id === 'compact-sessions') callbacks.onCollapseWorkspaceSessions(leaf.key)
+                else if (id === 'mark-read') callbacks.onMarkWorkspaceRead([leaf.workspaceId as WorkspaceId])
+                else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
                 else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
@@ -3093,7 +3151,7 @@ function RepoForestView(props: {
   const state = props.props.useStore(identity)
   const workspaces = props.props.useWorkspaces(identity)
   const sessions = props.props.useSessions(identity)
-  const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity))
+  const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity), state.completionReadAtById, sessions)
   const probe = props.git.probe
   const q = props.query.trim().toLowerCase()
   const callbacks = props.callbacks
@@ -3622,7 +3680,9 @@ function leafRowModel(props: {
     { id: leaf.key, onToggle: () => callbacks.onWorkspaceClick(leaf.key) },
   ]
   const workspaceMenuEntries: readonly MenuEntry[] = [
-    { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
+    { id: 'compact-sessions', label: callbacks.t('collapseWorkspaceSessions'), icon: <IconChevronUpOutlineRegular />, disabled: !props.sessionsOverflow.some(key => key === leaf.key || key.startsWith(`${SUBWS_GROUP_KEY_PREFIX}${leaf.key}:`)) },
+                { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
+                { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
     ...(continueTrees.length > 0
@@ -3640,7 +3700,9 @@ function leafRowModel(props: {
   ]
   const onWorkspaceMenuSelect = (id: string): void => {
     props.menu.onOpenChange(leaf.key, false)
-    if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
+    if (id === 'compact-sessions') callbacks.onCollapseWorkspaceSessions(leaf.key)
+    else if (id === 'mark-read') callbacks.onMarkWorkspaceRead([leaf.workspaceId as WorkspaceId])
+    else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
     else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
@@ -4257,6 +4319,7 @@ function ServiceGroupedView(props: {
   openers: RowOpeners
   sessionsOverflow: readonly string[]
   onToggleOverflow: (key: string) => void
+  onCollapseWorkspaceSessions: (key: string) => void
   onCollapseRecents: () => void
   onCollapsePinned: () => void
   onCollapseAll: () => void
@@ -4278,7 +4341,7 @@ function ServiceGroupedView(props: {
   // git-gated rendering varies but the hook order never may).
   const workspaces = props.props.useWorkspaces(identity)
   const sessions = props.props.useSessions(identity)
-  const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity))
+  const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity), props.state.completionReadAtById, sessions)
   const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({})
   const menu: MenuSeat = {
     open: key => openMenus[key] === true,
@@ -4483,6 +4546,8 @@ function ServiceGroupedView(props: {
                 <h3 className={css.sectionTitle}>{t('recents')}</h3>
                 <span className={css.sectionCount}>{props.recents.length}</span>
               </div>
+            <div className={css.headerActions}>
+            <MarkRecentSpacesRead recents={props.recents} callbacks={props.callbacks} />
             <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
               <button
                 type="button"
@@ -4493,6 +4558,7 @@ function ServiceGroupedView(props: {
                 <IconChevronUpOutlineRegular />
               </button>
             </Tooltip>
+            </div>
           </div>
           {props.fileTreeUi.renderFileTree({ treeKey: 'recents', rows: recentsRows })}
         </section>
