@@ -5,7 +5,7 @@
  * main worktree, `gitdir:` file into `worktrees/<name>` = linked worktree,
  * `modules/<name>` = submodule treated as its own repository), enumerate the
  * repo's trees through the commondir plumbing, and cache per repository on
- * (commondir, worktrees-dir) mtimes with a TTL floor. `git worktree list
+ * directory and worktree metadata fingerprints with a TTL. `git worktree list
  * --porcelain` remains the optional exec fallback (parseWorktreePorcelain is
  * exported for that path and for unit tests).
  *
@@ -29,7 +29,7 @@ import type { GitProbeResultJSON, GitTreeInfoJSON } from '../shared/git.ts'
 /** Walk ceiling: how many ancestor levels a `.git` may sit above an input path. */
 export const MAX_WALK_DEPTH = 64
 
-/** Cache TTL floor: a probe result younger than this is reused as-is. */
+/** Maximum age of an enumeration whose filesystem fingerprints still match. */
 export const PROBE_TTL_MS = 5000
 
 /** Kind of a discovered `.git` entry. */
@@ -225,30 +225,32 @@ export function canonicalInputPath(p: string): string {
   return normalized === '' ? sep : normalized
 }
 
-/** mtime signature of a repo's layout: (commondir, worktrees dir) stamps. */
-function repoSignature(commondir: string, now: number): string {
-  const stamp = (p: string): string => {
-    try { return String(statSync(p).mtimeMs) } catch { return '-' }
-  }
-  return `${now}:${stamp(commondir)}:${stamp(join(commondir, 'worktrees'))}`
+/** Fingerprint every file or directory that contributed to an enumeration. */
+function repoSignature(paths: readonly string[]): string {
+  return JSON.stringify(paths.map(path => {
+    try {
+      const stat = statSync(path)
+      return [stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]
+    } catch { return null }
+  }))
 }
 
-/** Per-repository tree enumeration cache (mtime signature + TTL floor). */
-const repoCache = new Map<string, { signature: string; trees: TreeInfo[]; scannedAt: number }>()
+/** Cached enumeration and the metadata needed to detect changes within its TTL. */
+const repoCache = new Map<string, { signature: string; paths: string[]; trees: TreeInfo[]; scannedAt: number }>()
 
 /**
  * Enumerate every tree of the repository identified by `commondir` (the
  * main `.git` directory): the main tree plus each `worktrees/<name>` admin
  * dir (HEAD for branch/detached, `gitdir` back-pointer's dirname for the
- * root). Results are cached on (commondir, worktrees-dir) mtimes with the
- * probe TTL floor; a signature change or TTL expiry recomputes.
+ * root). Unchanged directory, HEAD and gitdir fingerprints reuse the same
+ * result until the TTL expires. Changed metadata is read on the next probe.
  */
 export function enumerateRepoTrees(commondir: string, opts: ProbeOptions = {}): TreeInfo[] {
   const now = opts.now ?? Date.now()
   const ttl = opts.ttlMs ?? PROBE_TTL_MS
-  const signature = repoSignature(commondir, now)
   const cached = repoCache.get(commondir)
-  if (cached !== undefined && cached.signature === signature && now - cached.scannedAt < ttl) {
+  if (cached !== undefined && now >= cached.scannedAt && now - cached.scannedAt < ttl
+    && cached.signature === repoSignature(cached.paths)) {
     return cached.trees
   }
   const trees: TreeInfo[] = []
@@ -257,6 +259,10 @@ export function enumerateRepoTrees(commondir: string, opts: ProbeOptions = {}): 
   let names: string[] = []
   try { names = readdirSync(worktreesDir) } catch { /* no linked trees */ }
   names.sort()
+  const paths = [commondir, worktreesDir, ...names.flatMap(name => [
+    join(worktreesDir, name, 'HEAD'), join(worktreesDir, name, 'gitdir'),
+  ])]
+  const signature = repoSignature(paths)
   for (const name of names) {
     const adminDir = join(worktreesDir, name)
     let head
@@ -278,7 +284,7 @@ export function enumerateRepoTrees(commondir: string, opts: ProbeOptions = {}): 
       ...(detached !== undefined ? { detached } : {}),
     })
   }
-  repoCache.set(commondir, { signature, trees, scannedAt: now })
+  repoCache.set(commondir, { signature, paths, trees, scannedAt: now })
   return trees
 }
 

@@ -79,7 +79,9 @@ Harness 本体**：以 `priority: -1` 遮蔽 `sidebar.workspaces` 槽位，替�
   分组（本工作区 / linked 树 / 其他）、「按仓库分组」视图（repo 组 + 无
   git 工作区平铺）、工作区 hover 卡片 git 区（分支 / 角色 / 同仓库树）、
   行菜单「在目标树继续…」。已移除「未注册工作树」分组、计数与一键注册入口；
-  Git 探测、同仓库树列表及「在目标树继续…」保留。
+  Git 探测、同仓库树列表及「在目标树继续…」保留。宿主枚举缓存最多复用 5 秒；
+  每次探测检查目录和 worktree 的 HEAD/gitdir 文件指纹，变化立即重新读取，
+  未变化时省去目录枚举、文件内容读取与解析。
 - **远程镜像 git 标记（联动 dsh-remote）**：镜像工作区
   （`~/.dsh/remote-workspaces/…`，本地目录无 `.git`，本地 probe 恒报无 git）
   的 hover 卡片改为直接消费 dsh-remote 宿主半的同源端点

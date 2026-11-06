@@ -230,10 +230,38 @@ describe('probe cache', () => {
     const git = join(scratch, 'repo', '.git')
     const a = enumerateRepoTrees(git, { now: 1000, ttlMs: 5000 })
     const b = enumerateRepoTrees(git, { now: 3000, ttlMs: 5000 })
-    expect(JSON.stringify(a)).toBe(JSON.stringify(b)) // same layout
+    expect(b).toBe(a)
     // TTL expiry recomputes (still identical layout, but fresh pass)
     const c = enumerateRepoTrees(git, { now: 9000, ttlMs: 5000 })
-    expect(c).toHaveLength(4)
+    expect(c).not.toBe(b)
+    expect(c).toEqual(b)
+  })
+
+  it.each(['HEAD', 'gitdir'] as const)('refreshes changed %s within the TTL', (file) => {
+    scratch = createFixture()
+    const git = join(scratch, 'repo', '.git')
+    const admin = join(git, 'worktrees', 'wt-feat')
+    const before = enumerateRepoTrees(git, { now: 1000, ttlMs: 5000 })
+    const moved = join(scratch, 'relocated-worktree')
+    writeFileSync(join(admin, file), file === 'HEAD'
+      ? '0123456789abcdef0123456789abcdef01234567\n' : join(moved, '.git'))
+    utimesSync(join(admin, file), new Date(2000000), new Date(2000000))
+    const after = enumerateRepoTrees(git, { now: 1001, ttlMs: 5000 })
+    expect(after).not.toBe(before)
+    const tree = after.find(item => item.root === (file === 'gitdir' ? moved : join(scratch, 'wt-feat')))
+    expect(tree).toMatchObject(file === 'HEAD' ? { detached: '0123456' } : { branch: 'feat/x' })
+    if (file === 'HEAD') expect(tree?.branch).toBeUndefined()
+  })
+
+  it('removes deleted worktrees within the TTL', () => {
+    scratch = createFixture()
+    const git = join(scratch, 'repo', '.git')
+    const before = enumerateRepoTrees(git, { now: 1000, ttlMs: 5000 })
+    rmSync(join(git, 'worktrees', 'wt-feat'), { recursive: true })
+    utimesSync(join(git, 'worktrees'), new Date(2000000), new Date(2000000))
+    const after = enumerateRepoTrees(git, { now: 1001, ttlMs: 5000 })
+    expect(after).toHaveLength(before.length - 1)
+    expect(after.some(tree => tree.root === join(scratch, 'wt-feat'))).toBe(false)
   })
 
   it('recomputes when the worktrees directory mtime changes', () => {
