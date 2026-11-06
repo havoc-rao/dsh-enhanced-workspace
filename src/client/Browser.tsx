@@ -442,9 +442,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
 
   // ── Git probe (derived cache, never persisted) ──────────────────────────
   // The repo index lives in browser state, not the envelope: it is a
-  // read-only derivation of workspace paths + session cwds, refreshed on
-  // mount (once the workspace baseline is ready) and on window focus
-  // (debounced) — git state changes outside DSH (worktree add/remove, branch
+  // read-only derivation of workspace paths + session cwds, refreshed when
+  // the ready workspace path set changes and on window focus (debounced).
+  // Git state changes outside DSH (worktree add/remove, branch
   // switch) self-heal on the next refresh. null = probe unavailable/failed:
   // every git-derived surface renders its no-git fallback. Remote-mirror
   // markers ride along: the LOCAL probe can never see a mirror's git state
@@ -452,9 +452,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // parallel and its results overlay the probe as virtual remote trees.
   const [gitProbe, setGitProbe] = useState<GitProbeResultJSON | null>(null)
   const [gitMarkers, setGitMarkers] = useState<WorkspaceMachineMarkers>(() => new Map())
-  const collectGitPaths = useCallback((): string[] => (
-    collectRegisteredGitPaths(workspaces.items, sessions.byId)
+  // Probe inputs depend on path membership, not row titles, status or ordering.
+  // Preserve path spelling: browser normalization can change filesystem meaning.
+  const gitPathsKey = useMemo(() => JSON.stringify(
+    collectRegisteredGitPaths(workspaces.items, sessions.byId).sort(),
   ), [workspaces.items, sessions.byId])
+  const gitPaths = useMemo<string[]>(() => JSON.parse(gitPathsKey), [gitPathsKey])
   const gitRequestRef = useRef<AbortController | null>(null)
   const remoteRetryTimerRef = useRef<number | null>(null)
   const refreshGit = useCallback((hard = false): void => {
@@ -463,7 +466,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     if (workspaces.phase !== 'ready') return
     const request = new AbortController()
     gitRequestRef.current = request
-    const paths = collectGitPaths()
+    const paths = gitPaths
     if (paths.length === 0) {
       setGitProbe(null)
       setGitMarkers(new Map())
@@ -483,7 +486,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         remoteRetryTimerRef.current = window.setTimeout(() => { refreshGit() }, Math.max(1, delay))
       }
     })
-  }, [collectGitPaths, probeGit, remoteGit, workspaces.phase])
+  }, [gitPaths, probeGit, remoteGit, workspaces.phase])
   useEffect(() => {
     refreshGit()
     const unsubscribe = remoteGit.subscribeRecovery?.(() => { refreshGit() })
@@ -510,7 +513,6 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // plus the marker map itself for the hover detail. The
   // merge is reference-stable: with no markers it returns the probe as-is,
   // so state changes unrelated to git never churn the derived surfaces.
-  const gitPaths = useMemo(collectGitPaths, [collectGitPaths])
   const gitIndex = useMemo(
     () => overlayRemoteMarkers(gitProbe, gitMarkers, gitPaths),
     [gitProbe, gitMarkers, gitPaths],

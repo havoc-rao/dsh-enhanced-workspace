@@ -221,6 +221,80 @@ afterEach(() => {
 })
 
 describe('git-worktree browser layer', () => {
+  it('keeps probes stable across unrelated session updates and workspace reordering', async () => {
+    await renderBrowser()
+    const probe = vi.mocked(latestProps.probeGit)
+    const markers = vi.mocked(latestProps.remoteGit.fetchMarkers)
+    const signal = markers.mock.calls[0]?.[1]
+    for (let index = 0; index < 20; index++) {
+      const next = { ...SESSIONS_STATE, byId: {
+        ...SESSIONS_BY_ID,
+        sa1: { ...SESSIONS_BY_ID.sa1!, displayTitle: `Task ${index}`, running: index % 2 === 0,
+          updatedAt: NOW + index, retainedBy: { mainView: 1 } },
+      } }
+      latestProps = { ...latestProps, useSessions: selector => selector(next as never) }
+      await rerender()
+    }
+    const reordered = {
+      ...WORKSPACES_STATE, items: [...WORKSPACES].reverse().map(w => ({ ...w, title: `${w.title}!`, sessionIds: [...w.sessionIds].reverse() })),
+    }
+    latestProps = { ...latestProps, useWorkspaces: selector => selector(reordered as never) }
+    await rerender()
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(markers).toHaveBeenCalledTimes(1)
+    expect(signal?.aborted).toBe(false)
+  })
+
+  it('refreshes when an associated session changes its probe path', async () => {
+    await renderBrowser()
+    const markers = vi.mocked(latestProps.remoteGit.fetchMarkers)
+    const signal = markers.mock.calls[0]?.[1]
+    const moved = {
+      ...SESSIONS_STATE, byId: { ...SESSIONS_BY_ID, sc1: { ...SESSIONS_BY_ID.sc1!, cwd: '/work/new-tree' } },
+    }
+    latestProps = { ...latestProps, useSessions: selector => selector(moved as never) }
+    await rerender()
+    expect(markers).toHaveBeenCalledTimes(2)
+    expect(signal?.aborted).toBe(true)
+    expect(vi.mocked(latestProps.probeGit).mock.calls.at(-1)?.[0]).toContain('/work/new-tree')
+    expect(vi.mocked(latestProps.probeGit).mock.calls.at(-1)?.[0]).not.toContain(HF)
+  })
+
+  it('cancels the previous probe scope when no registered paths remain', async () => {
+    await renderBrowser()
+    const markers = vi.mocked(latestProps.remoteGit.fetchMarkers)
+    const signal = markers.mock.calls[0]?.[1]
+    const empty = { ...WORKSPACES_STATE, items: [] }
+    latestProps = { ...latestProps, useWorkspaces: selector => selector(empty as never) }
+    await rerender()
+    expect(signal?.aborted).toBe(true)
+    expect(latestProps.probeGit).toHaveBeenCalledTimes(1)
+    expect(markers).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps manual detection as a hard refresh for unchanged paths', async () => {
+    await renderBrowser()
+    await act(async () => { instance.actions.setGroupBy('repo') })
+    const button = container.querySelector<HTMLButtonElement>(`button[aria-label="${zh.refreshGitProbe}"]`)!
+    expect(button).not.toBeNull()
+    await act(async () => { button.click() })
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .find(element => element.textContent?.includes(zh.refreshGitProbe))!
+    expect(item).toBeDefined()
+    await act(async () => { item.click() })
+    expect(latestProps.probeGit).toHaveBeenCalledTimes(2)
+    expect(latestProps.remoteGit.refresh).toHaveBeenCalledTimes(1)
+  })
+
+  it('still refreshes unchanged paths on focus', async () => {
+    vi.useFakeTimers()
+    await renderBrowser()
+    act(() => { window.dispatchEvent(new Event('focus')) })
+    await act(async () => { vi.advanceTimersByTime(1200) })
+    expect(latestProps.probeGit).toHaveBeenCalledTimes(2)
+    expect(latestProps.remoteGit.fetchMarkers).toHaveBeenCalledTimes(2)
+  })
+
   it('schedules paused-source recovery, reacts to host reset, and disposes on unmount', async () => {
     vi.useFakeTimers()
     await renderBrowser()
@@ -249,12 +323,13 @@ describe('git-worktree browser layer', () => {
     const fetchMarkers = vi.mocked(latestProps.remoteGit.fetchMarkers)
     const previousSignal = fetchMarkers.mock.calls.at(-1)?.[1]
     expect(fetchMarkers.mock.calls.at(-1)?.[0]).toContain(REMOTE_PATH)
+    const remaining = {
+      ...WORKSPACES_STATE,
+      items: WORKSPACES.filter(w => w.workspaceId !== W('w-rm')),
+    }
     latestProps = {
       ...latestProps,
-      useWorkspaces: selector => selector({
-        ...WORKSPACES_STATE,
-        items: WORKSPACES.filter(w => w.workspaceId !== W('w-rm')),
-      } as never),
+      useWorkspaces: selector => selector(remaining as never),
     }
     await rerender()
     expect(previousSignal?.aborted).toBe(true)
