@@ -1037,6 +1037,24 @@ describe('deriveFolderForest', () => {
     expect(forest.topRows[0]?.kind).toBe('workspace')
     expect(enumerations).toBeLessThanOrEqual(5)
   })
+  it.each(['forest', 'recents'] as const)('resolves selection once across many workspace rows in %s', kind => {
+    const items = Array.from({ length: 256 }, (_, i) => summary(`s${i}`))
+    const state = sessionState(items, S('s255'))
+    const workspaces = Array.from({ length: 64 }, (_, i) => workspace(`w${i}`, items.slice(i * 4, i * 4 + 4).map(item => item.id)))
+    let enumerations = 0
+    const counted = { ...state, byId: new Proxy(state.byId, {
+      ownKeys(target) { enumerations++; return Reflect.ownKeys(target) },
+    }) }
+    const view = { folderExpansion: {}, groupExpansion: Object.fromEntries(workspaces.flatMap(item => [[item.workspaceId, true], [recentGroupKey(item.workspaceId), true]])) }
+    const rows = kind === 'forest'
+      ? topWorkspacesOf(deriveFolderForest(counted, workspaces, rootTree(workspaces.map(item => item.workspaceId)), [], view))
+      : deriveRecentWorkspaces(workspaces, counted, {}, Infinity, view)
+    expect(rows).toHaveLength(64)
+    expect(rows.filter(row => row.containsCurrent).map(row => row.workspaceId)).toEqual([W('w63')])
+    expect(rows.flatMap(row => row.sessions).filter(row => row.current).map(row => row.id)).toEqual([S('s255')])
+    expect(enumerations).toBeLessThanOrEqual(2)
+  })
+
   it('assembles the forest from the root and skips unreachable folders', () => {
     let tree = rootTree(['w0', 'w1'])
     tree = createFolderIn(tree, ROOT_FOLDER_ID, 'a', F('a'), NOW).folders

@@ -752,10 +752,10 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // selected session opens unless the user already recorded a choice, so the
   // workspace that collects the current session shows its rows right away.
   const currentGroup = useMemo(() => {
-    if (currentSessionIdOf(sessions) === undefined) return undefined
-    return (workspaces.items.find(workspace => workspace.sessionIds.includes(currentSessionIdOf(sessions) as SessionId))
+    if (starSessionId === undefined) return undefined
+    return (workspaces.items.find(workspace => workspace.sessionIds.includes(starSessionId))
       ?.workspaceId as string | undefined) ?? UNGROUPED_KEY
-  }, [currentSessionIdOf(sessions), workspaces.items])
+  }, [starSessionId, workspaces.items])
   useEffect(() => {
     if (currentGroup === undefined || Object.hasOwn(state.groupExpansion, currentGroup)) return
     actions.setGroupExpanded(currentGroup, true)
@@ -3396,6 +3396,7 @@ function sessionLeafOf(
   statuses: SessionStatusTable = new Map(),
 ): WorkspaceLeaf | undefined {
   if (workspace === undefined) return undefined
+  const current = currentSessionIdOf(sessions)
   const expanded = state.groupExpansion[workspace.workspaceId] === true
   // The row's visible members (blank / subagent rows off the rows and off
   // the working count — the same filter the session rows below apply).
@@ -3411,7 +3412,7 @@ function sessionLeafOf(
     label: workspace.title,
     sessionCount: workspace.sessionIds.length,
     expanded,
-    containsCurrent: currentSessionIdOf(sessions) !== undefined && workspace.sessionIds.includes(currentSessionIdOf(sessions) as SessionId),
+    containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
     // Repo-group leaves carry no subagent descendant index (their session
     // rows render runningSubagentCount: 0 too) — own activity only.
     status: workspaceSessionStatus(members, undefined, statuses),
@@ -3421,7 +3422,7 @@ function sessionLeafOf(
         const pendingInteraction = pendingInteractionOf(status?.pendingInteraction)
         return {
           id: summary.id,
-          current: summary.id === currentSessionIdOf(sessions),
+          current: summary.id === current,
           title: summary.blank ? '' : summary.displayTitle,
           blank: summary.blank,
           running: summary.running,

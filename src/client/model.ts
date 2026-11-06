@@ -1405,7 +1405,8 @@ export function workspaceSessionStatus(
  * per-account session order, and the session rows when expanded. Shared by
  * the folder forest and the recency module so both render the same row.
  * @param workspace - the real workspace view.
- * @param list - sessions list snapshot (`current` feeds containsCurrent).
+ * @param list - sessions list snapshot.
+ * @param current - selected session resolved once for the containing derivation.
  * @param archived - registry-global archive set.
  * @param expandedGroups - group keys the user expanded.
  * @param view - expansion state and per-account session orders.
@@ -1419,6 +1420,7 @@ export function workspaceSessionStatus(
 function buildLeaf(
   workspace: WorkspaceView,
   list: SessionListState,
+  current: SessionId | undefined,
   archived: ReadonlySet<SessionId>,
   expandedGroups: ReadonlySet<string>,
   view: ForestView,
@@ -1426,7 +1428,6 @@ function buildLeaf(
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
   rowKey: string = workspace.workspaceId,
 ): WorkspaceLeaf {
-  const current = currentSessionIdOf(list)
   const members: SessionSummary[] = []
   for (const id of workspace.sessionIds) {
     const summary = list.byId[id]
@@ -1477,7 +1478,7 @@ export function deriveWorkspaceLeaf(
   view: ForestView,
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
 ): WorkspaceLeaf {
-  return buildLeaf(workspace, list, new Set(archivedSessionIds), expandedGroupKeys(view), view, indexSubagentDescendants(list.byId), statuses)
+  return buildLeaf(workspace, list, currentSessionIdOf(list), new Set(archivedSessionIds), expandedGroupKeys(view), view, indexSubagentDescendants(list.byId), statuses)
 }
 
 /**
@@ -1533,7 +1534,7 @@ export function deriveFolderForest(
         } else {
           const workspace = workspaceById.get(child.id)
           if (workspace === undefined) continue
-          const leaf = buildLeaf(workspace, list, archived, expandedGroups, view, descendants, statuses)
+          const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses)
           rows.push({ kind: 'workspace', leaf })
           sessionCount += leaf.sessionCount
           containsCurrent ||= leaf.containsCurrent
@@ -1864,6 +1865,7 @@ export function deriveRecentWorkspaces(
   const archived = new Set(archivedSessionIds)
   const expandedGroups = expandedGroupKeys(view)
   const descendants = indexSubagentDescendants(sessions.byId)
+  const current = currentSessionIdOf(sessions)
   const scored = workspaces.map((workspace): { node: RecentsNode; score: number } => {
     let derived = Date.parse(workspace.createdAt)
     for (const id of workspace.sessionIds) {
@@ -1875,7 +1877,7 @@ export function deriveRecentWorkspaces(
       node: {
         // The prefixed row key keeps the recency module's expand/collapse
         // independent from the workspace list's rows (no linkage).
-        ...buildLeaf(workspace, sessions, archived, expandedGroups, view, descendants, statuses, recentGroupKey(workspace.workspaceId)),
+        ...buildLeaf(workspace, sessions, current, archived, expandedGroups, view, descendants, statuses, recentGroupKey(workspace.workspaceId)),
         updatedAt: score,
       },
       score,
