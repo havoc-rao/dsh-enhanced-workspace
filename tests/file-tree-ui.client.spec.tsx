@@ -610,6 +610,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   act(() => { root?.unmount() })
+  vi.unstubAllGlobals()
   container?.remove()
   document.body.querySelectorAll('[data-testid]').forEach(node => node.remove())
   for (const node of [...document.body.children]) {
@@ -674,6 +675,93 @@ describe('fileTreeUi v2 service seat (index.tsx resolver)', () => {
 })
 
 describe('fileTreeUi service path (tree session rows)', () => {
+  it('filters provider workspaces from the shared view options menu', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+    await renderBrowser()
+    fileTreeUiSeat = makeFileTreeUiService()
+    await rerender()
+    act(() => { instance.actions.setSessionTodo('s1', true); instance.actions.setSessionFavorite('s7', true) })
+    const choose = (label: string) => {
+      const button = [...container.querySelectorAll<HTMLButtonElement>('button')].find(node => node.getAttribute('aria-label') === zh.viewOptionsLabel)!
+      click(button)
+      click(menuItemByText(label)!)
+    }
+    choose(zh.markFilterTodo)
+    expect(treeRowByText('绘画收集')).toBeDefined()
+    expect(treeRowByText('文档')).toBeUndefined()
+    choose(zh.markFilterFavorite)
+    expect(treeRowByText('文档')).toBeDefined()
+    expect(treeRowByText('绘画收集')).toBeUndefined()
+    choose(zh.markFilterAll)
+    expect(treeRowByText('绘画收集')).toBeDefined()
+  })
+
+  it('shows a TODO summary on collapsed provider workspace rows', async () => {
+    await renderBrowser()
+    fileTreeUiSeat = makeFileTreeUiService()
+    await rerender()
+    const row = () => treeRowByText('绘画收集')!
+    act(() => { instance.actions.setSessionTodo('s2', true) })
+    expect(row().querySelector('[data-session-todo]')?.getAttribute('aria-label')).toBe(zh.sessionTodo)
+    expect(treeRowByText('文档')!.querySelector('[data-session-todo]')).toBeNull()
+    click(row())
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+    click(row())
+    expect(row().querySelector('[data-session-todo]')).not.toBeNull()
+    act(() => { instance.actions.setSessionTodo('s2', false) })
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+  })
+
+  for (const mode of ['workspace', 'flat'] as const) {
+    it(`acknowledges TODO on icon double-click without opening the provider row (${mode})`, async () => {
+      const props = await renderBrowser()
+      fileTreeUiSeat = makeFileTreeUiService()
+      await rerender()
+      click(treeRowByText('绘画收集')!)
+      act(() => {
+        instance.actions.setGroupBy(mode)
+        instance.actions.setSessionTodo('s1', true)
+      })
+      const row = () => sessionRowByText('画布草图')!
+      const icon = row().querySelector('[data-session-todo]')!
+      expect(icon.querySelector('[data-session-todo-delete]')).toBeNull()
+      act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+      expect(icon.querySelector('[data-session-todo-delete]')).not.toBeNull()
+      expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
+      expect(props.open).not.toHaveBeenCalled()
+      act(() => {
+        icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
+        icon.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))
+      })
+      expect(instance.getSnapshot().todoSessionIds).toEqual([])
+      expect(row().querySelector('[data-session-todo]')).toBeNull()
+      expect(props.open).not.toHaveBeenCalled()
+    })
+  }
+
+  it('marks TODO through the provider menu and clears it with read in flat view, preserving favorites', async () => {
+    const props = await renderBrowser()
+    fileTreeUiSeat = makeFileTreeUiService()
+    await rerender()
+    click(treeRowByText('绘画收集')!)
+    const row = () => sessionRowByText('画布草图')!
+    act(() => { instance.actions.setSessionFavorite('s1', true) })
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+    click(row().querySelector('button[aria-label]')!)
+    click(menuItemByText(zh.sessionMarkTodo)!)
+    expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
+    expect(row().querySelector('[data-session-todo]')?.getAttribute('aria-label')).toBe(zh.sessionTodoReadHint)
+    expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
+    act(() => { instance.actions.setGroupBy('flat') })
+    expect(row().querySelector('[data-session-todo]')).not.toBeNull()
+    click(row().querySelector('button[aria-label]')!)
+    click(menuItemByText(zh.sessionTodoRead)!)
+    expect(instance.getSnapshot().todoSessionIds).toEqual([])
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+    expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
+    expect(props.open).not.toHaveBeenCalled()
+  })
+
   it('toggles session favorites through the provider menu and preserves them in flat view', async () => {
     const props = await renderBrowser()
     fileTreeUiSeat = makeFileTreeUiService()

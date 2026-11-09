@@ -637,6 +637,26 @@
   vertical-align: middle;
 }
 
+.sessionTodoMark {
+  display: inline-block;
+  flex: none;
+  color: #3b82f6;
+  vertical-align: middle;
+  overflow: visible;
+}
+
+.sessionTodoMark[role='button'] {
+  cursor: pointer;
+  user-select: none;
+  outline: none;
+}
+
+.sessionTodoMark[role='button']:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .rowLabel {
   flex: 1;
   min-width: 0;
@@ -763,7 +783,10 @@
 .rowBusy {
   display: inline-flex;
   align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
   flex: none;
+  min-width: 16px;
   margin-right: 4px;
 }
 

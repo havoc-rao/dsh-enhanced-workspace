@@ -123,6 +123,16 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   的保留前缀编码，仍写 DSH 文件，读取时解码并清理；宿主支持新字段后自动
   回归标准形状。真实写盘失败必须 reject 并在界面提示，禁止伪装成 localStorage
   保存成功（Host 优先读会使该兜底刷新即丢）。收藏操作立即发起保存。
+- Session TODO 由可选 `todoSessionIds: string[]` 保存（旧信封缺省为空），与收藏
+  独立且可共存；菜单「TODO」后行右侧显示蓝色清单图标，菜单「已阅」
+  或双击行内图标仅移除 TODO（图标单击不打开会话；键盘 Enter/Space 也可已阅）。
+  打开会话不自动清除，不与运行完成的已阅状态混用，不改变排序。
+  内置 / fileTreeUi、分组 / 平铺共用状态；不按 workspace 基线修剪，操作立即
+  保存。旧 Host 拒绝新增字段时沿用保留前缀兼容写盘，读取后解码清理。
+- 顶部「视图选项」集成标记筛选：全部 / TODO / 收藏。按工作区内有效顶层
+  会话的标记筛 workspace，排除归档、blank、subagent；保留目录祖先和原顺序，
+  不改变展开状态，命中工作区仍展示其全部会话。与搜索叠加，置顶、仓库分组、
+  平铺及 fileTreeUi 同步过滤；筛选是本次视图状态，不写持久化信封。
 - 恢复时序：Host load 成功且 `baselinesReady` 后才用最新工作区基线恢复；
   此前禁止 adopt / prune、Host 顺序同步和 save。load 失败（含损坏信封）
   禁止本次挂载写盘；只有明确无文件才视为空存储。localStorage 仅在 Host

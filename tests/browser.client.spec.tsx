@@ -608,7 +608,7 @@ describe('completion acknowledgement bulk actions', () => {
     openRowMenu('绘画收集')
     const mark = menuItemByText(zh.markWorkspaceRead)!
     expect(mark).toBeDefined()
-    expect(mark.getAttribute('aria-disabled')).not.toBe('true')
+    expect((mark as HTMLButtonElement).disabled).toBe(false)
     click(mark)
     expect(instance.getSnapshot().completionReadAtById).toEqual({
       s1: SESSIONS_BY_ID.s1!.updatedAt, s6: SESSIONS_BY_ID.s6!.updatedAt,
@@ -622,7 +622,7 @@ describe('completion acknowledgement bulk actions', () => {
       completionReadAtById: { s1: SESSIONS_BY_ID.s1!.updatedAt, s6: SESSIONS_BY_ID.s6!.updatedAt },
     }))
     openRowMenu('绘画收集')
-    expect(menuItemByText(zh.markWorkspaceRead)?.getAttribute('aria-disabled')).toBe('true')
+    expect((menuItemByText(zh.markWorkspaceRead) as HTMLButtonElement).disabled).toBe(true)
     act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
     sessionsState = {
       ...sessionsState,
@@ -630,7 +630,7 @@ describe('completion acknowledgement bulk actions', () => {
     }
     await rerenderWith({})
     openRowMenu('绘画收集')
-    expect(menuItemByText(zh.markWorkspaceRead)?.getAttribute('aria-disabled')).not.toBe('true')
+    expect((menuItemByText(zh.markWorkspaceRead) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('marks recent Spaces without opening sessions and disables the button after acknowledgement', async () => {
@@ -668,6 +668,151 @@ describe('completion acknowledgement bulk actions', () => {
     await renderBrowser()
     click(buttonByAria(zh.markRecentSpacesRead)!)
     expect(instance.getSnapshot().completionReadAtById).toEqual({ s6: SESSIONS_BY_ID.s6!.updatedAt })
+  })
+})
+
+describe('global mark filter', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  it('filters workspaces from view options, composes search, and updates when marks clear', async () => {
+    const props = await renderBrowser()
+    act(() => { instance.actions.setSessionTodo('s1', true); instance.actions.setSessionFavorite('s7', true) })
+    const choose = (label: string) => {
+      click(buttonByAria(zh.viewOptionsLabel)!)
+      click(menuItemByText(label)!)
+    }
+    choose(zh.markFilterTodo)
+    expect(treeRowByText('绘画收集')).toBeDefined()
+    expect(treeRowByText('文档')).toBeUndefined()
+    expect(buttonByAria(zh.viewOptionsLabel)?.getAttribute('data-mark-filter')).toBe('todo')
+    choose(zh.markFilterFavorite)
+    expect(treeRowByText('绘画收集')).toBeUndefined()
+    expect(treeRowByText('文档')).toBeDefined()
+    choose(zh.markFilterTodo)
+    act(() => { instance.actions.setSessionTodo('s1', false) })
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(zh.searchNoMatches)
+    choose(zh.markFilterAll)
+    expect(treeRowByText('文档')).toBeDefined()
+    expect(treeRowByText('绘画收集')).toBeDefined()
+    expect(props.open).not.toHaveBeenCalled()
+  })
+
+  it('keeps all sessions of matching workspaces in flat mode', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.setSessionTodo('s1', true); instance.actions.setGroupBy('flat') })
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.markFilterTodo)!)
+    expect(sessionRowByText('画布草图')).toBeDefined()
+    expect(sessionRowByText('配色研究')).toBeDefined()
+    expect(sessionRowByText('README 整理')).toBeUndefined()
+  })
+})
+
+describe('session TODO tags', () => {
+  it('summarizes hidden TODO sessions on collapsed workspace rows only', async () => {
+    await renderBrowser()
+    const row = () => treeRowByText('绘画收集')!
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+    act(() => { instance.actions.setSessionTodo('s6', true) })
+    expect(row().querySelector('[data-session-todo]')?.getAttribute('aria-label')).toBe(zh.sessionTodo)
+    expect(treeRowByText('文档')!.querySelector('[data-session-todo]')).toBeNull()
+    click(row())
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+    click(row())
+    expect(row().querySelector('[data-session-todo]')).not.toBeNull()
+    act(() => { instance.actions.setSessionTodo('s6', false) })
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+  })
+
+  for (const mode of ['workspace', 'flat'] as const) {
+    it(`double-clicks the TODO icon to acknowledge without opening the session (${mode})`, async () => {
+      const persistence = defaultPersistence()
+      const props = await renderBrowser(persistence)
+      click(treeRowByText('绘画收集')!)
+      act(() => {
+        instance.actions.setGroupBy(mode)
+        instance.actions.setSessionTodo('s1', true)
+        instance.actions.setSessionFavorite('s1', true)
+      })
+      const row = () => sessionRowByText('画布草图')!
+      const icon = row().querySelector('[data-session-todo]')!
+      expect(icon.querySelector('[data-session-todo-delete]')).toBeNull()
+      const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+      act(() => { icon.dispatchEvent(down) })
+      expect(down.defaultPrevented).toBe(true)
+      act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+      expect(icon.querySelector('[data-session-todo-delete]')).not.toBeNull()
+      act(() => { icon.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })) })
+      expect(icon.querySelector('[data-session-todo-delete]')).toBeNull()
+      act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
+      expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
+      expect(props.open).not.toHaveBeenCalled()
+      act(() => {
+        icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 }))
+        icon.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }))
+      })
+      expect(instance.getSnapshot().todoSessionIds).toEqual([])
+      expect(row().querySelector('[data-session-todo]')).toBeNull()
+      expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
+      expect(props.open).not.toHaveBeenCalled()
+      await act(async () => {})
+      expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: [] }))
+    })
+  }
+
+  it('marks TODO, keeps it when opening or switching views, and explicitly acknowledges it without affecting favorites', async () => {
+    const persistence = defaultPersistence()
+    const props = await renderBrowser(persistence)
+    click(treeRowByText('绘画收集')!)
+    const row = () => sessionRowByText('画布草图')!
+    act(() => { instance.actions.setSessionFavorite('s1', true) })
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+    click(row().querySelector('button')!)
+    click(menuItemByText(zh.sessionMarkTodo)!)
+    expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
+    expect(row().querySelector('[data-session-todo]')?.getAttribute('aria-label')).toBe(zh.sessionTodoReadHint)
+    expect(props.open).not.toHaveBeenCalled()
+    await act(async () => {})
+    expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: ['s1'] }))
+    click(row())
+    expect(props.open).toHaveBeenCalledWith('s1')
+    expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
+    vi.mocked(props.open).mockClear()
+    act(() => { instance.actions.setGroupBy('flat') })
+    expect(row().querySelector('[data-session-todo]')).not.toBeNull()
+    click(row().querySelector('button')!)
+    click(menuItemByText(zh.sessionTodoRead)!)
+    expect(instance.getSnapshot().todoSessionIds).toEqual([])
+    expect(row().querySelector('[data-session-todo]')).toBeNull()
+    expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
+    expect(props.open).not.toHaveBeenCalled()
+    await act(async () => {})
+    expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: [] }))
+  })
+
+  it('restores TODO tags after a fresh mount and reports failed saves', async () => {
+    let disk: EnhancedWorkspaceState | null = null
+    const persistence = {
+      load: vi.fn(async () => structuredClone(disk)),
+      save: vi.fn(async (state: EnhancedWorkspaceState) => { disk = structuredClone(state) }),
+    }
+    await renderBrowser(persistence)
+    click(treeRowByText('绘画收集')!)
+    click(sessionRowByText('画布草图')!.querySelector('button')!)
+    click(menuItemByText(zh.sessionMarkTodo)!)
+    await act(async () => {})
+    expect((disk as EnhancedWorkspaceState | null)?.todoSessionIds).toEqual(['s1'])
+    act(() => { root.unmount() })
+    container.remove()
+    await renderBrowser(persistence)
+    expect(sessionRowByText('画布草图')!.querySelector('[data-session-todo]')).not.toBeNull()
+    persistence.save.mockRejectedValueOnce(new Error('disk unavailable'))
+    click(sessionRowByText('画布草图')!.querySelector('button')!)
+    click(menuItemByText(zh.sessionTodoRead)!)
+    await act(async () => {})
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(zh.persistenceSaveFailed)
   })
 })
 

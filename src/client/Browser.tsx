@@ -107,6 +107,7 @@ import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTermina
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
 import { SpacePinIcon } from './SpacePinIcon.tsx'
 import { currentPathRemaining, currentPathStyle } from './current-path.ts'
+import { deriveMarkedWorkspaceIds, filterForestByWorkspaceIds, type MarkFilter } from './mark-filter.ts'
 import { bindSessionStar } from './command-palette/star.ts'
 import { bindWorkspaceNavigation } from './command-palette/navigation.ts'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
@@ -433,6 +434,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const state = useStore(identity)
   const statuses = sessionStatusTableOf(props.useSessionStatus(identity), state.completionReadAtById, sessions)
   const [query, setQuery] = useState('')
+  const [markFilter, setMarkFilter] = useState<MarkFilter>('all')
   // The optional fileTreeUi v2 service snapshot (undefined = missing /
   // incompatible / unloaded → every row renders the built-in fallback).
   // Subscribed at this top level so provide/unload flips the whole tree
@@ -676,6 +678,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
 
   const [saveFailed, setSaveFailed] = useState(false)
   const lastFavorites = useRef(state.favoriteSessionIds)
+  const lastTodos = useRef(state.todoSessionIds)
   const lastCompletionReads = useRef(state.completionReadAtById)
   // Failed reads never authorize a write, including a later edit or reconnect.
   useEffect(() => {
@@ -686,13 +689,15 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         console.warn('dsh-enhanced-workspace: envelope save failed', error)
       })
     }
-    // Favorites are deliberate user actions: send now rather than losing a
-    // pending debounce when the user immediately refreshes after starring.
+    // Session tags and read acknowledgements are deliberate user actions:
+    // send now rather than losing a pending debounce on immediate refresh.
     const favoritesChanged = lastFavorites.current !== state.favoriteSessionIds
     lastFavorites.current = state.favoriteSessionIds
     const completionReadsChanged = lastCompletionReads.current !== state.completionReadAtById
     lastCompletionReads.current = state.completionReadAtById
-    if (favoritesChanged || completionReadsChanged) {
+    const todosChanged = lastTodos.current !== state.todoSessionIds
+    lastTodos.current = state.todoSessionIds
+    if (favoritesChanged || completionReadsChanged || todosChanged) {
       save()
       return
     }
@@ -947,17 +952,27 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // dirs (workspace title / cwd basename / session title hits; folders keep
   // the match path) — no separate results surface. The recency module is
   // omitted in this state (`recents={[]}` below).
+  const markedWorkspaceIds = useMemo(
+    () => deriveMarkedWorkspaceIds(markFilter, workspaces.items, sessions, workspaces.archivedSessionIds, state),
+    [markFilter, workspaces.items, sessions, workspaces.archivedSessionIds, state.todoSessionIds, state.favoriteSessionIds],
+  )
+  const markedForest = useMemo(() => filterForestByWorkspaceIds(forest, markedWorkspaceIds), [forest, markedWorkspaceIds])
   const filteredForest = useMemo(
     () => searching
-      ? filterForestByQuery(forest, sessions, workspaces.items, query, workspaces.archivedSessionIds)
-      : forest,
-    [searching, forest, sessions, workspaces.items, query, workspaces.archivedSessionIds],
+      ? filterForestByQuery(markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds)
+      : markedForest,
+    [searching, markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds],
   )
+  const markedFlat = useMemo(() => {
+    if (markedWorkspaceIds === undefined) return flat
+    const sessionIds = new Set(workspaces.items.filter(workspace => markedWorkspaceIds.has(workspace.workspaceId)).flatMap(workspace => workspace.sessionIds))
+    return flat.filter(session => sessionIds.has(session.id))
+  }, [flat, markedWorkspaceIds, workspaces.items])
   const filteredFlat = useMemo(
-    () => searching ? filterFlatByQuery(flat, query) : flat,
-    [searching, flat, query],
+    () => searching ? filterFlatByQuery(markedFlat, query) : markedFlat,
+    [searching, markedFlat, query],
   )
-  const searchEmpty = searching
+  const searchEmpty = (searching || markFilter !== 'all')
     && (state.groupBy === 'flat'
       ? filteredFlat.length === 0
       : filteredForest.topRows.length === 0
@@ -1232,6 +1247,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
             </Tooltip>
             <ViewOptionsMenu
               groupBy={state.groupBy}
+              markFilter={markFilter}
+              onMarkFilterPick={setMarkFilter}
               orderBy={state.orderBy}
               onGroupPick={mode => actions.setGroupBy(mode)}
               onOrderPick={mode => actions.setOrderBy(mode)}
@@ -1357,7 +1374,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       <div className={css.scroll}>
         <WorkspaceIconBadgeContext.Provider value={owner => renderSlot(WORKSPACE_ICON_BADGE_SLOT, owner)}>
         <WorkspaceTerminalsContext.Provider value={terminalEntries}>
-        {wide && (searching
+        {wide && ((searching || markFilter !== 'all')
           ? searchEmpty
             ? (
               // The filtered tree is fully empty — a quiet hint instead of a
@@ -1369,6 +1386,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               : <GroupedView
                 props={props}
                 topRows={filteredForest.topRows}
+                markedWorkspaceIds={markedWorkspaceIds}
                 // While filtering, the recency module is omitted: the user
                 // sees only the matching dirs of the original list.
                 recents={[]}
@@ -1451,7 +1469,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
 }
 
 /** Grouping and ordering menu; own open state (built-in parity). */
-function ViewOptionsMenu({ groupBy, orderBy, onGroupPick, onOrderPick, t }: {
+function ViewOptionsMenu({ groupBy, orderBy, markFilter, onMarkFilterPick, onGroupPick, onOrderPick, t }: {
+  markFilter: MarkFilter
+  onMarkFilterPick: (filter: MarkFilter) => void
   groupBy: SessionGroupBy
   orderBy: 'manual' | 'updated'
   onGroupPick: (mode: SessionGroupBy) => void
@@ -1472,11 +1492,19 @@ function ViewOptionsMenu({ groupBy, orderBy, onGroupPick, onOrderPick, t }: {
         { type: 'label' as const, id: 'order-by', text: t('orderByLabel') },
         { id: 'manual', label: t('orderByManual') },
         { id: 'updated', label: t('orderByUpdated') },
+        { type: 'separator' as const, id: 'mark-filter-separator' },
+        { type: 'label' as const, id: 'mark-filter-label', text: t('markFilterLabel') },
+        { id: 'mark-all', label: t('markFilterAll') },
+        { id: 'mark-todo', label: t('markFilterTodo'), icon: <SessionTodoMark label={t('sessionTodo')} /> },
+        { id: 'mark-favorite', label: t('markFilterFavorite'), icon: <SessionFavoriteStar label={t('sessionFavorited')} /> },
       ]}
-      selectedIds={[groupBy, orderBy]}
+      selectedIds={[groupBy, orderBy, `mark-${markFilter}`]}
       onSelect={(id) => {
         if (id === 'workspace' || id === 'repo' || id === 'flat') onGroupPick(id)
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
+        else if (id === 'mark-all') onMarkFilterPick('all')
+        else if (id === 'mark-todo') onMarkFilterPick('todo')
+        else if (id === 'mark-favorite') onMarkFilterPick('favorite')
         setOpen(false)
       }}
       align="end"
@@ -1488,6 +1516,7 @@ function ViewOptionsMenu({ groupBy, orderBy, onGroupPick, onOrderPick, t }: {
             type="button"
             className={css.iconButton}
             aria-label={t('viewOptionsLabel')}
+            data-mark-filter={markFilter}
             onClick={() => { setOpen(value => !value) }}
           >
             <IconPersonalizationOutlineRegular />
@@ -1519,6 +1548,7 @@ interface RowCallbacks {
   onCollapseWorkspaceSessions: (key: string) => void
   onMarkWorkspaceRead: (workspaceIds: readonly WorkspaceId[]) => void
   hasUnreadCompletions: (workspaceIds: readonly WorkspaceId[]) => boolean
+  hasWorkspaceTodo: (workspaceId: WorkspaceId | undefined) => boolean
   isWorkspacePinned: (workspaceId: WorkspaceId) => boolean
   onToggleWorkspacePinned: (workspaceId: WorkspaceId) => void
   onSessionOpen: (sessionId: SessionId) => void
@@ -1576,6 +1606,8 @@ interface SessionRowSeat {
   onArchive: (sessionId: SessionId) => void
   isFavorite: (sessionId: SessionId) => boolean
   onToggleFavorite: (sessionId: SessionId) => void
+  isTodo: (sessionId: SessionId) => boolean
+  onToggleTodo: (sessionId: SessionId) => void
   t: EnhancedWorkspaceBrowserProps['t']
 }
 
@@ -1584,6 +1616,7 @@ interface SessionRowSeat {
 function GroupedView(props: {
   props: EnhancedWorkspaceBrowserProps
   topRows: readonly FolderRowNode[]
+  markedWorkspaceIds?: ReadonlySet<string> | undefined
   recents: ReturnType<typeof deriveRecentWorkspaces>
   ungrouped: WorkspaceLeaf | undefined
   openers: RowOpeners
@@ -1706,7 +1739,7 @@ function GroupedView(props: {
   collectLeaves(pinnedForest.topRows)
   const pinnedRows = pinnedIds.flatMap(id => {
     const leaf = leavesById.get(id)
-    if (leaf === undefined) return []
+    if (leaf === undefined || (props.markedWorkspaceIds !== undefined && !props.markedWorkspaceIds.has(id))) return []
     return [{ ...leaf, key: pinnedGroupKey(id) }]
   })
   const visiblePinnedRows = props.query.trim() === '' ? pinnedRows : pinnedRows.filter(leaf => {
@@ -1720,6 +1753,12 @@ function GroupedView(props: {
     onCollapseWorkspaceSessions: props.onCollapseWorkspaceSessions,
     onMarkWorkspaceRead: ids => actions.markCompletionsRead(unreadRevisions(ids)),
     hasUnreadCompletions: ids => Object.keys(unreadRevisions(ids)).length > 0,
+    hasWorkspaceTodo: workspaceId => workspaceId !== undefined && workspaceList.items.some(workspace =>
+      workspace.workspaceId === workspaceId && workspace.sessionIds.some(id => {
+        const session = sessionList.byId[id]
+        return session !== undefined && !session.blank && session.origin !== 'subagent'
+          && !workspaceList.archivedSessionIds.includes(id) && (state.todoSessionIds ?? []).includes(id)
+      })),
     isWorkspacePinned: id => pinnedIds.includes(id),
     onToggleWorkspacePinned: id => actions.setWorkspacePinned(id, !pinnedIds.includes(id)),
     onToggleGroup: key => actions.setGroupExpanded(key, !state.groupExpansion[key]),
@@ -1765,6 +1804,8 @@ function GroupedView(props: {
   const sessionSeat: SessionRowSeat = {
     isFavorite: id => (state.favoriteSessionIds ?? []).includes(id),
     onToggleFavorite: id => actions.setSessionFavorite(id, !(state.favoriteSessionIds ?? []).includes(id)),
+    isTodo: id => (state.todoSessionIds ?? []).includes(id),
+    onToggleTodo: id => actions.setSessionTodo(id, !(state.todoSessionIds ?? []).includes(id)),
     onOpen: callbacks.onSessionOpen,
     onRename: props.openers.onRenameSession,
     onFork: sessionId => props.props.forkSession(sessionId),
@@ -2085,6 +2126,7 @@ function GroupedView(props: {
                     now={now}
                     sessionsForGit={sessionCwdsByWorkspace}
                     query={props.query}
+                    markedWorkspaceIds={props.markedWorkspaceIds}
                   />
                 </>
               )
@@ -2168,6 +2210,7 @@ function GroupedView(props: {
             props={props.props}
             fileTreeUi={props.fileTreeUi}
             topRows={props.topRows}
+            markedWorkspaceIds={props.markedWorkspaceIds}
             pinnedRows={visiblePinnedRows}
             recents={props.recents}
             ungrouped={props.ungrouped}
@@ -2762,10 +2805,13 @@ function LeafRow(props: {
           own dot — amber waiting / loading working / green completed — at
           rest; on row hover it yields the slot to the action buttons
           (either/or, never both). */}
-      {busyLabelBuiltin !== undefined && busyState !== undefined && (
+      {((busyLabelBuiltin !== undefined && busyState !== undefined) || (!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId))) && (
         <span className={css.rowBusy} title={busyLabelBuiltin}>
-          <StateDot state={busyState} />
-          <span className={css.visuallyHidden}>{busyLabelBuiltin}</span>
+          {busyLabelBuiltin !== undefined && busyState !== undefined && <span title={busyLabelBuiltin}>
+            <StateDot state={busyState} />
+            <span className={css.visuallyHidden}>{busyLabelBuiltin}</span>
+          </span>}
+          {!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId) && <SessionTodoMark label={callbacks.t('sessionTodo')} />}
         </span>
       )}
     </div>
@@ -2944,6 +2990,44 @@ function SessionFavoriteStar({ label }: { label: string }): ReactNode {
   )
 }
 
+/** Blue checklist tag, distinct from the favorite star and runtime status dot. */
+function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void }): ReactNode {
+  const [armed, setArmed] = useState(false)
+  return (
+    <svg className={css.sessionTodoMark} width="14" height="14" viewBox="0 0 24 24"
+      role={onRead ? 'button' : 'img'} aria-label={label} focusable={onRead ? 'true' : 'false'}
+      tabIndex={onRead ? 0 : undefined} data-session-todo="true"
+      onMouseDown={onRead ? event => {
+        // Keep pointer clicks visually inert; keyboard Tab still exposes focus.
+        event.preventDefault()
+        event.stopPropagation()
+      } : undefined}
+      onClick={onRead ? event => { event.stopPropagation(); setArmed(true) } : undefined}
+      onMouseLeave={onRead ? () => setArmed(false) : undefined}
+      onBlur={onRead ? () => setArmed(false) : undefined}
+      onDoubleClick={onRead ? event => { event.stopPropagation(); onRead() } : undefined}
+      onKeyDown={onRead ? event => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault()
+          event.stopPropagation()
+          onRead()
+        }
+      } : undefined}>
+      <title>{label}</title>
+      <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="4" y="3" width="16" height="18" rx="3" />
+        <path d="m7 9 1.5 1.5L11 8M13 9h4M7 15h3M13 15h4" />
+      </g>
+      {onRead && armed && (
+        <g data-session-todo-delete="true" pointerEvents="none">
+          <circle cx="23" cy="1" r="6" fill="#dc4446" stroke="var(--dsw-alias-background-l1, var(--background, #303030))" strokeWidth="1.8" />
+          <path d="m21.2-.8 3.6 3.6m0-3.6-3.6 3.6" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" />
+        </g>
+      )}
+    </svg>
+  )
+}
+
 /** One session row (status dot + title + row action menu) with its hover card. */
 function SessionRow(props: {
   session: SessionNode
@@ -2987,6 +3071,7 @@ function SessionRow(props: {
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
+    { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
     { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
   ] satisfies readonly MenuEntry[]
@@ -2997,6 +3082,7 @@ function SessionRow(props: {
     setMenuOpen(false)
     if (id === 'rename') seat.onRename(session.id, session.title)
     else if (id === 'favorite') seat.onToggleFavorite(session.id)
+    else if (id === 'todo') seat.onToggleTodo(session.id)
     else if (id === 'fork') seat.onFork(session.id)
     else if (id === 'archive') seat.onArchive(session.id)
   }
@@ -3042,6 +3128,7 @@ function SessionRow(props: {
           : null}
         {statusSlot}
         <span className={css.rowLabel}>{session.blank ? seat.t('newSession') : session.title}</span>
+        {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
         {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteStar label={seat.t('sessionFavorited')} />}
         {session.pendingInteraction === 'escalation' && (
           <EscalationMark label={seat.t('sessionStatusEscalation')} />
@@ -3103,6 +3190,8 @@ function FlatList(props: {
   const seat: SessionRowSeat = {
     isFavorite: id => (state.favoriteSessionIds ?? []).includes(id),
     onToggleFavorite: id => props.props.actions.setSessionFavorite(id, !(state.favoriteSessionIds ?? []).includes(id)),
+    isTodo: id => (state.todoSessionIds ?? []).includes(id),
+    onToggleTodo: id => props.props.actions.setSessionTodo(id, !(state.todoSessionIds ?? []).includes(id)),
     onOpen: sessionId => props.props.open(sessionId),
     onRename: props.onRename,
     onFork: sessionId => props.props.forkSession(sessionId),
@@ -3186,6 +3275,7 @@ function RepoForestView(props: {
   guide: GuideSeat
   now: number
   query: string
+  markedWorkspaceIds?: ReadonlySet<string> | undefined
   sessionsForGit: (workspaceId: WorkspaceId | undefined) => readonly { id: SessionId; cwd?: string }[]
 }): ReactNode {
   const { t, actions } = props.props
@@ -3205,7 +3295,7 @@ function RepoForestView(props: {
   if (probe === null) {
     return <div className={css.searchStatus} role="status">{t('searchNoMatches')}</div>
   }
-  const { repos, nogit } = deriveRepoGroups(probe, workspaces.items)
+  const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace => props.markedWorkspaceIds === undefined || props.markedWorkspaceIds.has(workspace.workspaceId)))
   const workspaceById = new Map(workspaces.items.map(workspace => [workspace.workspaceId, workspace]))
   const sessionTitlesOf = (workspaceId: WorkspaceId): { id: SessionId; title?: string; cwd?: string }[] =>
     (workspaceById.get(workspaceId)?.sessionIds as SessionId[] | undefined)?.map(id => {
@@ -3546,6 +3636,7 @@ function sessionRowModel(props: {
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
+    { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
     { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
   ] satisfies readonly MenuEntry[]
@@ -3553,6 +3644,7 @@ function sessionRowModel(props: {
     props.menu.onOpenChange(menuKey, false)
     if (id === 'rename') seat.onRename(session.id, session.title)
     else if (id === 'favorite') seat.onToggleFavorite(session.id)
+    else if (id === 'todo') seat.onToggleTodo(session.id)
     else if (id === 'fork') seat.onFork(session.id)
     else if (id === 'archive') seat.onArchive(session.id)
   }
@@ -3603,9 +3695,10 @@ function sessionRowModel(props: {
     ),
     leading: statusSlot,
     leadingSlotWidth: 16,
-    ...((!session.blank && seat.isFavorite(session.id)) || session.pendingInteraction === 'escalation'
+    ...((!session.blank && (seat.isFavorite(session.id) || seat.isTodo(session.id))) || session.pendingInteraction === 'escalation'
       ? { trailing: (
         <>
+          {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
           {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteStar label={seat.t('sessionFavorited')} />}
           {session.pendingInteraction === 'escalation' && <EscalationMark label={seat.t('sessionStatusEscalation')} />}
         </>
@@ -3914,7 +4007,9 @@ function leafRowModel(props: {
         onSelectToggle: () => props.select.toggle('workspace', leaf.workspaceId as string),
       }
       : {}),
-    trailing: <><WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />{gitPillMulti}</>,
+    trailing: <>
+      <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />{gitPillMulti}
+    </>,
     ...(dropZone === undefined ? {} : { dropState: dropZone }),
     ...(!hasAccount
       ? {}
@@ -3942,16 +4037,19 @@ function leafRowModel(props: {
           </>
         ),
       }),
-    ...(busyLabel === undefined || busyState === undefined
-      ? {}
-      : {
+    ...((busyLabel !== undefined && busyState !== undefined) || (!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId))
+      ? {
         restingIndicator: (
-          <span className={css.rowBusy} title={busyLabel}>
-            <StateDot state={busyState} />
-            <span className={css.visuallyHidden}>{busyLabel}</span>
+          <span className={css.rowBusy}>
+            {busyLabel !== undefined && busyState !== undefined && <span title={busyLabel}>
+              <StateDot state={busyState} />
+              <span className={css.visuallyHidden}>{busyLabel}</span>
+            </span>}
+            {!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId) && <SessionTodoMark label={callbacks.t('sessionTodo')} />}
           </span>
         ),
-      }),
+      }
+      : {}),
     role: 'treeitem',
     draggable: hasAccount,
     ...(hasAccount
@@ -4356,6 +4454,7 @@ function ServiceGroupedView(props: {
   props: EnhancedWorkspaceBrowserProps
   fileTreeUi: FileTreeUiServiceV2
   topRows: readonly FolderRowNode[]
+  markedWorkspaceIds?: ReadonlySet<string> | undefined
   recents: ReturnType<typeof deriveRecentWorkspaces>
   ungrouped: WorkspaceLeaf | undefined
   openers: RowOpeners
@@ -4419,7 +4518,7 @@ function ServiceGroupedView(props: {
     } else {
       const probe = props.git.probe
       const q = props.query.trim().toLowerCase()
-      const { repos, nogit } = deriveRepoGroups(probe, workspaces.items)
+      const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace => props.markedWorkspaceIds === undefined || props.markedWorkspaceIds.has(workspace.workspaceId)))
       const workspaceById = new Map(workspaces.items.map(workspace => [workspace.workspaceId, workspace]))
       const sessionTitlesOf = (workspaceId: WorkspaceId): { id: SessionId; title?: string; cwd?: string }[] =>
         (workspaceById.get(workspaceId)?.sessionIds as SessionId[] | undefined)?.map(id => {
