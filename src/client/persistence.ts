@@ -35,16 +35,25 @@ export function createGitProbe(getConnection: () => ConnectionHandle | undefined
   }
 }
 
-/** Compatibility wire encoding for hosts loaded before session favorites were added. */
+/** Compatibility wire encoding for hosts loaded before session membership fields were added. */
 const FAVORITE_WIRE_PREFIX = '__enhanced_workspace_session_favorite__:'
+const TODO_WIRE_PREFIX = '__enhanced_workspace_session_todo__:'
 
-function decodeFavorites(state: EnhancedWorkspaceState): EnhancedWorkspaceState {
-  const encoded = Object.entries(state.groupExpansion).filter(([key, value]) => key.startsWith(FAVORITE_WIRE_PREFIX) && value)
-  if (encoded.length === 0) return state
+function isMembershipKey(key: string): boolean {
+  return key.startsWith(FAVORITE_WIRE_PREFIX) || key.startsWith(TODO_WIRE_PREFIX)
+}
+
+function decodeMembership(state: EnhancedWorkspaceState): EnhancedWorkspaceState {
+  const entries = Object.entries(state.groupExpansion)
+  if (!entries.some(([key]) => isMembershipKey(key))) return state
+  const decode = (prefix: string): string[] => entries
+    .filter(([key, value]) => key.startsWith(prefix) && value)
+    .map(([key]) => key.slice(prefix.length))
   return {
     ...state,
-    favoriteSessionIds: state.favoriteSessionIds ?? encoded.map(([key]) => key.slice(FAVORITE_WIRE_PREFIX.length)),
-    groupExpansion: Object.fromEntries(Object.entries(state.groupExpansion).filter(([key]) => !key.startsWith(FAVORITE_WIRE_PREFIX))),
+    favoriteSessionIds: state.favoriteSessionIds ?? decode(FAVORITE_WIRE_PREFIX),
+    todoSessionIds: state.todoSessionIds ?? decode(TODO_WIRE_PREFIX),
+    groupExpansion: Object.fromEntries(entries.filter(([key]) => !isMembershipKey(key))),
   }
 }
 
@@ -57,7 +66,7 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       if (!result.ok) throw new Error(`Host envelope load rejected: ${result.error.message}`)
       if (result.value !== null) {
         if (!isPersistedViewState(result.value)) throw new TypeError('Invalid host workspace envelope')
-        return decodeFavorites(result.value)
+        return decodeMembership(result.value)
       }
       // A failed host read must never fall back to a potentially older tree
       // and later overwrite the authoritative file on reconnect.
@@ -65,25 +74,29 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       if (raw === null) return null
       const parsed: unknown = JSON.parse(raw)
       if (!isPersistedViewState(parsed)) throw new TypeError('Invalid fallback workspace envelope')
-      return parsed
+      return decodeMembership(parsed)
     },
     save: async state => {
+      // Do not let compatibility encoding turn malformed arrays into valid maps.
+      if (!isPersistedViewState(state)) throw new TypeError('Invalid workspace envelope save')
+      state = decodeMembership(state)
       const connection = getConnection()
       if (connection === undefined) throw new Error('Connection unavailable during envelope save')
       let result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, { state })
       // Client HMR does not reload the already-running Electron host module.
-      // Its exact-key validator rejects favoriteSessionIds. Encode membership
+      // Its exact-key validator rejects newer session fields. Encode membership
       // in an existing opaque map only for that explicit validation rejection;
       // never disguise transport/disk failures as a successful local save.
       if (!result.ok && result.error.message === 'dsh-enhanced-workspace: envelope validation rejected the save') {
-        const { favoriteSessionIds, ...legacy } = state
-        if (favoriteSessionIds !== undefined) {
+        const { favoriteSessionIds, todoSessionIds, ...legacy } = state
+        if (favoriteSessionIds !== undefined || todoSessionIds !== undefined) {
           result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, {
             state: {
               ...legacy,
               groupExpansion: {
-                ...Object.fromEntries(Object.entries(legacy.groupExpansion).filter(([key]) => !key.startsWith(FAVORITE_WIRE_PREFIX))),
-                ...Object.fromEntries(favoriteSessionIds.map(id => [FAVORITE_WIRE_PREFIX + id, true])),
+                ...Object.fromEntries(Object.entries(legacy.groupExpansion).filter(([key]) => !isMembershipKey(key))),
+                ...Object.fromEntries((favoriteSessionIds ?? []).map(id => [FAVORITE_WIRE_PREFIX + id, true])),
+                ...Object.fromEntries((todoSessionIds ?? []).map(id => [TODO_WIRE_PREFIX + id, true])),
               },
             },
           })

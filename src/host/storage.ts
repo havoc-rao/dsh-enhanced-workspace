@@ -62,6 +62,8 @@ export interface PersistedFolderRecord {
 export interface PersistedEnvelope {
   /** Session favorites; absent in legacy envelopes and independent of workspace ids. */
   favoriteSessionIds?: string[]
+  /** Session TODO membership; absent in legacy envelopes and independent of workspace ids. */
+  todoSessionIds?: string[]
   /** Session update revision acknowledged by the browser. */
   completionReadAtById?: Record<string, number>
   /** First-pinned workspace order; absent only in legacy envelopes. */
@@ -76,7 +78,7 @@ export interface PersistedEnvelope {
   sessionUpdatedAtByAccount: Record<string, Record<string, number>>
 }
 
-/** Required legacy keys; workspace pins and session favorites are optional additions. */
+/** Required legacy keys; workspace pins and session memberships are optional additions. */
 const ENVELOPE_KEYS = [
   'folderExpansion',
   'folders',
@@ -132,11 +134,14 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   const requiredKeys = new Set<string>(ENVELOPE_KEYS)
   if (ENVELOPE_KEYS.some(key => !(key in value))
     || Object.keys(value).some(key => !requiredKeys.has(key)
-      && key !== 'pinnedWorkspaceIds' && key !== 'favoriteSessionIds' && key !== 'completionReadAtById')) return false
+      && key !== 'pinnedWorkspaceIds' && key !== 'favoriteSessionIds' && key !== 'todoSessionIds' && key !== 'completionReadAtById')) return false
   if ('completionReadAtById' in value && !isFiniteNumberRecord(value.completionReadAtById)) return false
   if ('favoriteSessionIds' in value
     && (!isStringArray(value.favoriteSessionIds)
       || new Set(value.favoriteSessionIds).size !== value.favoriteSessionIds.length)) return false
+  if ('todoSessionIds' in value
+    && (!isStringArray(value.todoSessionIds)
+      || new Set(value.todoSessionIds).size !== value.todoSessionIds.length)) return false
   if ('pinnedWorkspaceIds' in value
     && (!isStringArray(value.pinnedWorkspaceIds)
       || new Set(value.pinnedWorkspaceIds).size !== value.pinnedWorkspaceIds.length)) return false

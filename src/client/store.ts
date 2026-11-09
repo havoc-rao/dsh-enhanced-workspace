@@ -48,6 +48,8 @@ type EnhancedWorkspaceActions = {
   markCompletionsRead: (draft: EnhancedWorkspaceState, revisions: Record<string, number>) => void
   /** Set session membership without duplicates or workspace-baseline pruning. */
   setSessionFavorite: (draft: EnhancedWorkspaceState, sessionId: string, favorite: boolean) => void
+  /** Set TODO membership without duplicates or workspace-baseline pruning. */
+  setSessionTodo: (draft: EnhancedWorkspaceState, sessionId: string, todo: boolean) => void
   /** Append a new pin without moving existing pins; unpin removes it without touching tree order. */
   setWorkspacePinned: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId, pinned: boolean) => void
   setGroupBy: (draft: EnhancedWorkspaceState, mode: SessionGroupBy) => void
@@ -138,6 +140,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
   return defineStore({
     init: (): EnhancedWorkspaceState => ({
       favoriteSessionIds: [],
+      todoSessionIds: [],
       pinnedWorkspaceIds: [],
       folders: {
         root: {
@@ -173,6 +176,12 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
         const included = ids.includes(sessionId)
         if (favorite && !included) draft.favoriteSessionIds = [...ids, sessionId]
         else if (!favorite && included) draft.favoriteSessionIds = ids.filter(id => id !== sessionId)
+      },
+      setSessionTodo: (draft, sessionId, todo) => {
+        const ids = draft.todoSessionIds ?? []
+        const included = ids.includes(sessionId)
+        if (todo && !included) draft.todoSessionIds = [...ids, sessionId]
+        else if (!todo && included) draft.todoSessionIds = ids.filter(id => id !== sessionId)
       },
       setWorkspacePinned: (draft, workspaceId, pinned) => {
         const ids = draft.pinnedWorkspaceIds ?? []
@@ -259,6 +268,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       restoreEnvelope: (draft, envelope, liveWorkspaceIds) => {
         const next = restoredState(envelope, liveWorkspaceIds, now())
         draft.favoriteSessionIds = next.favoriteSessionIds ?? []
+        draft.todoSessionIds = next.todoSessionIds ?? []
         draft.completionReadAtById = next.completionReadAtById ?? {}
         draft.pinnedWorkspaceIds = next.pinnedWorkspaceIds ?? []
         draft.folders = next.folders

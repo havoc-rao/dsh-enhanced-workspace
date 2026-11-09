@@ -688,6 +688,8 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
 export interface PersistedViewState {
   /** Session favorites in first-favorited order; independent of the workspace baseline. */
   favoriteSessionIds?: string[]
+  /** Session TODO membership in first-marked order; independent of workspace ids. */
+  todoSessionIds?: string[]
   /** Acknowledged completion revision per session; a later update restores the reminder. */
   completionReadAtById?: Record<string, number>
   /** Workspace pins in first-pinned order; omitted in legacy envelopes (restored as []). */
@@ -743,6 +745,10 @@ export function isPersistedViewState(value: unknown): value is PersistedViewStat
     && (!Array.isArray(value.favoriteSessionIds)
       || !value.favoriteSessionIds.every(id => typeof id === 'string')
       || new Set(value.favoriteSessionIds).size !== value.favoriteSessionIds.length)) return false
+  if ('todoSessionIds' in value
+    && (!Array.isArray(value.todoSessionIds)
+      || !value.todoSessionIds.every(id => typeof id === 'string')
+      || new Set(value.todoSessionIds).size !== value.todoSessionIds.length)) return false
   if ('pinnedWorkspaceIds' in value
     && (!Array.isArray(value.pinnedWorkspaceIds)
       || !value.pinnedWorkspaceIds.every(id => typeof id === 'string')
@@ -934,8 +940,9 @@ export function restoredState(
     live,
   )
   return {
-    // Session and workspace baselines differ: never prune favorites against workspace ids.
+    // Session and workspace baselines differ: never prune session memberships against workspace ids.
     favoriteSessionIds: [...(envelope.favoriteSessionIds ?? [])],
+    todoSessionIds: [...(envelope.todoSessionIds ?? [])],
     completionReadAtById: { ...(envelope.completionReadAtById ?? {}) },
     pinnedWorkspaceIds: retained.pinnedWorkspaceIds ?? [],
     folders: retained.folders,

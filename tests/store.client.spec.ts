@@ -27,6 +27,46 @@ beforeEach(() => {
 })
 
 describe('enhanced workspace store', () => {
+  it('sets TODO idempotently in insertion order independently from favorites and workspace pruning', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    const before = instance.getSnapshot()
+    expect(before.todoSessionIds).toEqual([])
+    instance.actions.setSessionTodo('missing', false)
+    expect(instance.getSnapshot()).toBe(before)
+    instance.actions.setSessionFavorite('s1', true)
+    instance.actions.setSessionTodo('s2', true)
+    instance.actions.setSessionTodo('s1', true)
+    const marked = instance.getSnapshot()
+    instance.actions.setSessionTodo('s2', true)
+    expect(instance.getSnapshot()).toBe(marked)
+    expect(marked.todoSessionIds).toEqual(['s2', 's1'])
+    instance.actions.setSessionTodo('s2', false)
+    instance.actions.setSessionTodo('s2', true)
+    instance.actions.retainLiveKeys([])
+    const next = instance.getSnapshot()
+    expect(next.todoSessionIds).toEqual(['s1', 's2'])
+    expect(next.favoriteSessionIds).toEqual(['s1'])
+    expect(next.folders).toBe(before.folders)
+    expect(next.recentTouchById).toBe(before.recentTouchById)
+    expect(next.groupExpansion).toBe(before.groupExpansion)
+  })
+
+  it('restores a copied TODO account and resets it when restoring old envelopes', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    instance.actions.setSessionTodo('s1', true)
+    const envelope = structuredClone(instance.getSnapshot())
+    instance.actions.restoreEnvelope(envelope, [])
+    expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
+    expect(instance.getSnapshot().todoSessionIds).not.toBe(envelope.todoSessionIds)
+    instance.actions.setSessionTodo('s2', true)
+    expect(envelope.todoSessionIds).toEqual(['s1'])
+    delete envelope.todoSessionIds
+    instance.actions.restoreEnvelope(envelope, [])
+    expect(instance.getSnapshot().todoSessionIds).toEqual([])
+    instance.actions.setSessionTodo('s3', true)
+    expect(instance.getSnapshot().todoSessionIds).toEqual(['s3'])
+  })
+
   it('merges completion acknowledgements by revision without changing unrelated viewing state', () => {
     const instance = createEnhancedWorkspaceStore().create()
     const before = instance.getSnapshot()
