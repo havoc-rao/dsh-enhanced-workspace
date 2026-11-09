@@ -675,6 +675,23 @@ describe('fileTreeUi v2 service seat (index.tsx resolver)', () => {
 })
 
 describe('fileTreeUi service path (tree session rows)', () => {
+  it('automatically opens a single-child folder chain through workspace sessions', async () => {
+    await renderBrowser()
+    fileTreeUiSeat = makeFileTreeUiService()
+    await rerender()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '单链') })
+    const parent = folderIdsOf(instance.getSnapshot().folders.root)[0]!
+    act(() => { instance.actions.createFolder(parent, '子目录') })
+    const child = folderIdsOf(instance.getSnapshot().folders[parent])[0]!
+    act(() => { instance.actions.moveWorkspaceIn(W('w-art'), child) })
+    click(treeRowByText('单链')!)
+    expect(instance.getSnapshot().folderExpansion[child]).toBe(true)
+    expect(instance.getSnapshot().groupExpansion['w-art']).toBe(true)
+    expect(sessionRowByText('画布草图')).toBeDefined()
+    click(treeRowByText('单链')!)
+    expect(instance.getSnapshot().folderExpansion[parent]).toBe(false)
+  })
+
   it('filters provider workspaces from the shared view options menu', async () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
     await renderBrowser()

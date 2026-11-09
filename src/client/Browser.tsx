@@ -108,6 +108,7 @@ import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolde
 import { SpacePinIcon } from './SpacePinIcon.tsx'
 import { currentPathRemaining, currentPathStyle } from './current-path.ts'
 import { deriveMarkedWorkspaceIds, filterForestByWorkspaceIds, type MarkFilter } from './mark-filter.ts'
+import { singleChildExpansion } from './single-child-expansion.ts'
 import { bindSessionStar } from './command-palette/star.ts'
 import { bindWorkspaceNavigation } from './command-palette/navigation.ts'
 import { BrowserHoverCard, SessionHoverContent, WorkspaceHoverContent, workspaceStatusLabel, HoverCardSurfaceSync, HoverRowAnchorSync } from './HoverCards.tsx'
@@ -1762,7 +1763,15 @@ function GroupedView(props: {
     isWorkspacePinned: id => pinnedIds.includes(id),
     onToggleWorkspacePinned: id => actions.setWorkspacePinned(id, !pinnedIds.includes(id)),
     onToggleGroup: key => actions.setGroupExpanded(key, !state.groupExpansion[key]),
-    onToggleFolder: folderId => actions.setFolderExpanded(folderId, !state.folderExpansion[folderId]),
+    onToggleFolder: folderId => {
+      if (state.folderExpansion[folderId]) {
+        actions.setFolderExpanded(folderId, false)
+        return
+      }
+      const expansion = singleChildExpansion(props.topRows, folderId)
+      for (const id of expansion.folderIds) actions.setFolderExpanded(id as FolderId, true)
+      for (const key of expansion.groupKeys) actions.setGroupExpanded(key, true)
+    },
     // Clicking a workspace row only toggles its session list — it never
     // refreshes the recency stamp (only a new query send does).
     onWorkspaceClick: key => {

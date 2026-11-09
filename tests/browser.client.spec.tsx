@@ -671,6 +671,32 @@ describe('completion acknowledgement bulk actions', () => {
   })
 })
 
+describe('single-child directory expansion', () => {
+  it('opens through a lone workspace to sessions, but stops at a branching folder', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '父目录') })
+    const parent = folderIdsOf(instance.getSnapshot().folders.root)[0]!
+    act(() => { instance.actions.createFolder(parent, '子目录') })
+    const child = folderIdsOf(instance.getSnapshot().folders[parent])[0]!
+    act(() => { instance.actions.moveWorkspaceIn(W('w-art'), child) })
+    click(treeRowByText('父目录')!)
+    expect(instance.getSnapshot().folderExpansion[child]).toBe(true)
+    expect(instance.getSnapshot().groupExpansion['w-art']).toBe(true)
+    expect(sessionRowByText('画布草图')).toBeDefined()
+    click(treeRowByText('父目录')!)
+    expect(treeRowByText('子目录')).toBeUndefined()
+    act(() => {
+      instance.actions.moveWorkspaceIn(W('w-docs'), child)
+      instance.actions.setFolderExpanded(child, false)
+      instance.actions.setGroupExpanded('w-art', false)
+    })
+    click(treeRowByText('父目录')!)
+    expect(instance.getSnapshot().folderExpansion[child]).toBe(true)
+    expect(instance.getSnapshot().groupExpansion['w-art']).toBe(false)
+    expect(sessionRowByText('画布草图')).toBeUndefined()
+  })
+})
+
 describe('global mark filter', () => {
   beforeEach(() => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
@@ -1235,8 +1261,7 @@ describe('enhanced workspace browser', () => {
     // workspace's session list, and the recency row's own session list.
     click(rowByText('产品组')!)
     expect(treeRowByText('绘画收集'), 'nested workspace reveals once the folder opens').toBeDefined()
-    click(treeRowByText('绘画收集')!)
-    expect(sessionRowByText('画布草图'), 'tree workspace row expands its session list').toBeDefined()
+    expect(sessionRowByText('画布草图'), 'single-child folder automatically opens the workspace session list').toBeDefined()
     const recencySection = [...container.querySelectorAll('section')]
       .find(section => section.querySelector('h3')?.textContent === zh.recents)!
     click([...recencySection.querySelectorAll<HTMLElement>('[class*="workspaceRow"]')][0]!)
@@ -1291,8 +1316,7 @@ describe('enhanced workspace browser', () => {
     // workspace's session list, and the recency row's own session list.
     click(rowByText('产品组')!)
     expect(treeRowByText('绘画收集'), 'nested workspace reveals once the folder opens').toBeDefined()
-    click(treeRowByText('绘画收集')!)
-    expect(sessionRowByText('画布草图'), 'tree workspace row expands its session list').toBeDefined()
+    expect(sessionRowByText('画布草图'), 'single-child folder automatically opens the workspace session list').toBeDefined()
     const recencySection = [...container.querySelectorAll('section')]
       .find(section => section.querySelector('h3')?.textContent === zh.recents)!
     click([...recencySection.querySelectorAll<HTMLElement>('[class*="workspaceRow"]')][0]!)
