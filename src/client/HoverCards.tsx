@@ -286,7 +286,7 @@ export function WorkspaceHoverContent({ label, cwd, createdAt, t, git, remote, s
       {/* The collapsed-dir marker's detail: each nonzero session-state count
           renders a live status line in the session card's own status-line
           language, top-priority first (waiting > working > completed). */}
-      {status !== undefined && (['warning', 'ongoing', 'done'] as const).map(state => {
+      {status !== undefined && (['warning', 'ongoing', 'error', 'done'] as const).map(state => {
         const count = status[state]
         if (count === undefined || count < 1) return null
         return (
@@ -369,6 +369,8 @@ export function workspaceStatusLabel(state: StateDotState, n: number, t: HoverTr
       return one ? t('workspaceSessionsWaitingOne', { n }) : t('workspaceSessionsWaitingOther', { n })
     case 'ongoing':
       return one ? t('workspaceSessionsWorkingOne', { n }) : t('workspaceSessionsWorkingOther', { n })
+    case 'error':
+      return one ? t('workspaceSessionsFailedOne', { n }) : t('workspaceSessionsFailedOther', { n })
     case 'done':
       return one ? t('workspaceSessionsCompletedOne', { n }) : t('workspaceSessionsCompletedOther', { n })
     /* v8 ignore next -- closed ui-primitives StateDotState union */
@@ -414,7 +416,7 @@ function hoverStatuses(node: SessionNode, t: HoverTranslate): readonly HoverStat
     return subagents === undefined ? [primary] : [primary, subagents]
   }
   if (subagents !== undefined) return [subagents]
-  if (node.completed) return [{ state: 'done', label: t('sessionStatusDone') }]
+  if (node.completed) return [{ state: node.failed ? 'error' : 'done', label: t(node.failed ? 'sessionStatusFailed' : 'sessionStatusDone') }]
   return [{ state: 'done', label: t('sessionStatusIdle') }]
 }
 

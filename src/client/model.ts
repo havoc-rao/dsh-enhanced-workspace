@@ -116,6 +116,7 @@ export function sessionPendingInteractionsOf(
 export interface SessionStatusView {
   pendingInteraction: SessionPendingInteractionEntry | undefined
   completionUnread: boolean
+  completionFailed?: boolean
 }
 
 /** Session UI-status facts by id, projected 1:1 from the ui-session status
@@ -142,6 +143,9 @@ export function sessionStatusTableOf(
   for (const [id, status] of snapshot) {
     result.set(id, {
       pendingInteraction: status.pendingInteraction,
+      // Older ui-session versions omit this public status field.
+      ...((status as { readonly completionFailed?: boolean }).completionFailed === true
+        ? { completionFailed: true } : {}),
       completionUnread: status.completionUnread === true
         && !(sessions?.byId[id] !== undefined
           && acknowledged[id] !== undefined
@@ -1113,13 +1117,13 @@ function byRecency(a: SessionSummary, b: SessionSummary): number {
 
 /** Session-row status dot (built-in parity): pending interaction outranks
  *  live activity, which outranks the completion reminder. */
-export type SessionStatusDot = 'done' | 'ongoing' | 'warning'
+export type SessionStatusDot = 'done' | 'ongoing' | 'warning' | 'error'
 
 /**
  * The session row's status dot, mirroring the built-in presentation: a
  * pending user interaction renders amber ('warning'), own or subagent
  * activity renders the blue pixel-chase loading dot ('ongoing'), a finished
- * but unviewed session renders green ('done'), and idle sessions — like the
+ * but unviewed session renders red ('error') on failure or green ('done') otherwise, and idle sessions — like the
  * blank New Session placeholder — show no dot at all.
  * @param node - the derived session row.
  * @returns the dot state, or undefined for no dot.
@@ -1130,13 +1134,14 @@ export function sessionStatusDot(
     running: boolean
     runningSubagentCount: number
     completed: boolean
+    failed?: boolean
     blank: boolean
   },
 ): SessionStatusDot | undefined {
   if (node.blank) return undefined
   if (node.pendingInteraction !== undefined) return 'warning'
   if (node.running || node.runningSubagentCount > 0) return 'ongoing'
-  if (node.completed) return 'done'
+  if (node.completed) return node.failed ? 'error' : 'done'
   return undefined
 }
 
@@ -1164,6 +1169,7 @@ export interface SessionNode {
   running: boolean
   runningSubagentCount: number
   completed: boolean
+  failed?: boolean
   updatedAt: number
   cwd?: string
   recentInputs: readonly string[]
@@ -1338,6 +1344,7 @@ function sessionNode(
     // the main view that still needs acknowledgement) renders green — never
     // every non-running session, which would mark idle rows as done.
     completed: status?.completionUnread === true,
+    failed: status?.completionFailed === true,
     updatedAt: session.updatedAt,
     recentInputs: stats?.recentInputs ?? [],
     recentOutputs: stats?.recentOutputs ?? [],
@@ -1398,6 +1405,7 @@ export function workspaceSessionStatus(
       runningSubagentCount: descendants.get(member.id)?.runningCount ?? 0,
       // Built-in parity: only the completion reminder counts as done.
       completed: status?.completionUnread === true,
+      failed: status?.completionFailed === true,
       blank: member.blank,
     })
     if (dot === undefined) continue

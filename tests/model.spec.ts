@@ -581,6 +581,11 @@ describe('sessionStatusDot / dirActive', () => {
     expect(sessionStatusDot(node({ running: true }))).toBe('ongoing')
     expect(sessionStatusDot(node({ runningSubagentCount: 2 }))).toBe('ongoing')
     expect(sessionStatusDot(node({ completed: true }))).toBe('done')
+    expect(sessionStatusDot(node({ completed: true, failed: true }))).toBe('error')
+    expect(sessionStatusDot(node({ failed: true }))).toBeUndefined()
+    expect(sessionStatusDot(node({ completed: true, failed: true, running: true }))).toBe('ongoing')
+    expect(sessionStatusDot(node({ completed: true, failed: true, runningSubagentCount: 1 }))).toBe('ongoing')
+    expect(sessionStatusDot(node({ completed: true, failed: true, pendingInteraction: 'approval' }))).toBe('warning')
   })
 
   it('marks every dir holding the current session, collapsed or expanded', () => {
@@ -671,6 +676,21 @@ describe('pendingInteractionOf / sessionPendingInteractionsOf', () => {
 })
 
 describe('sessionStatusTableOf', () => {
+  it('propagates failed completions into rows and collapsed workspace counts until acknowledged', () => {
+    const id = S('failed-session')
+    const failure = { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: true }
+    const snapshot: SessionStatusSnapshot = new Map([[id, failure]])
+    const summary: SessionSummary = { id, displayTitle: 'Failed', running: false, blank: false, retainedBy: {}, updatedAt: 100 }
+    const sessions: SessionListState = { ids: [id], phase: 'ready', projectionsBySession: {}, byId: { [id]: summary } }
+    const table = sessionStatusTableOf(snapshot, {}, sessions)
+    expect(table.get(id)?.completionFailed).toBe(true)
+    expect(deriveFlat(sessions, [], table)[0]).toMatchObject({ failed: true, completed: true })
+    expect(workspaceSessionStatus([summary], undefined, table)).toEqual({ error: 1 })
+    const read = sessionStatusTableOf(snapshot, { [id]: 100 }, sessions)
+    expect(workspaceSessionStatus([summary], undefined, read)).toEqual({})
+    expect(snapshot.get(id)?.completionUnread).toBe(true)
+  })
+
   it('hides only an acknowledged revision and restores the reminder for a later revision', () => {
     const id = S('revision-session')
     const pendingInteraction: SessionStatus['pendingInteraction'] = {

@@ -2315,9 +2315,11 @@ function FolderRow(props: {
     ? 'warning'
     : (node.status.ongoing ?? 0) > 0
       ? 'ongoing'
-      : (node.status.done ?? 0) > 0
-        ? 'done'
-        : undefined
+      : (node.status.error ?? 0) > 0
+        ? 'error'
+        : (node.status.done ?? 0) > 0
+          ? 'done'
+          : undefined
   const busyLabel = !node.expanded && busyState !== undefined && !rowHovered
     ? workspaceStatusLabel(busyState, node.status[busyState] ?? 1, callbacks.t)
     : undefined
@@ -2624,9 +2626,11 @@ function LeafRow(props: {
     ? 'warning'
     : (leaf.status.ongoing ?? 0) > 0
       ? 'ongoing'
-      : (leaf.status.done ?? 0) > 0
-        ? 'done'
-        : undefined
+      : (leaf.status.error ?? 0) > 0
+        ? 'error'
+        : (leaf.status.done ?? 0) > 0
+          ? 'done'
+          : undefined
   // The built-in path keeps the JS hover mutual exclusion (its stylesheet has
   // no resting-indicator rule — the existing rowBusy spec asserts the element
   // unmounts on hover).
@@ -3062,6 +3066,7 @@ function SessionRow(props: {
     running: session.running,
     runningSubagentCount: session.runningSubagentCount,
     completed: session.completed,
+    failed: session.failed === true,
     blank: session.blank,
   })
   const dotLabel = dot === 'warning'
@@ -3070,7 +3075,8 @@ function SessionRow(props: {
     // row's status text names the elevation, not the generic wait.
     ? session.pendingInteraction === 'escalation' ? seat.t('sessionStatusEscalation') : seat.t('sessionStatusWarning')
     : dot === 'ongoing' ? seat.t('sessionStatusOngoing')
-      : dot === 'done' ? seat.t('sessionStatusDone') : undefined
+      : dot === 'error' ? seat.t('sessionStatusFailed')
+        : dot === 'done' ? seat.t('sessionStatusDone') : undefined
   // See FolderRow: the session rows are the deepest leaf level — they carry
   // every ancestor stroke (folders plus the workspace's own column) and the
   // hovered ancestor's line lights up through them too.
@@ -3528,6 +3534,7 @@ function sessionLeafOf(
           runningSubagentCount: 0,
           // Built-in parity: only the completion reminder renders green.
           completed: status?.completionUnread === true,
+          failed: status?.completionFailed === true,
           updatedAt: summary.updatedAt,
           recentInputs: [],
           recentOutputs: [],
@@ -3634,12 +3641,14 @@ function sessionRowModel(props: {
     running: session.running,
     runningSubagentCount: session.runningSubagentCount,
     completed: session.completed,
+    failed: session.failed === true,
     blank: session.blank,
   })
   const dotLabel = dot === 'warning'
     ? session.pendingInteraction === 'escalation' ? seat.t('sessionStatusEscalation') : seat.t('sessionStatusWarning')
     : dot === 'ongoing' ? seat.t('sessionStatusOngoing')
-      : dot === 'done' ? seat.t('sessionStatusDone') : undefined
+      : dot === 'error' ? seat.t('sessionStatusFailed')
+        : dot === 'done' ? seat.t('sessionStatusDone') : undefined
   // The row menu entries (rename / fork / archive) — the same business list
   // the built-in path renders through its own Menu.
   const menuEntries = [
@@ -3811,9 +3820,11 @@ function leafRowModel(props: {
     ? 'warning'
     : (leaf.status.ongoing ?? 0) > 0
       ? 'ongoing'
-      : (leaf.status.done ?? 0) > 0
-        ? 'done'
-        : undefined
+      : (leaf.status.error ?? 0) > 0
+        ? 'error'
+        : (leaf.status.done ?? 0) > 0
+          ? 'done'
+          : undefined
   const busyLabel = hasAccount && !leaf.expanded && busyState !== undefined
     ? workspaceStatusLabel(busyState, leaf.status[busyState] ?? 1, callbacks.t)
     : undefined
@@ -4200,9 +4211,11 @@ function folderRowModel(props: {
     ? 'warning'
     : (node.status.ongoing ?? 0) > 0
       ? 'ongoing'
-      : (node.status.done ?? 0) > 0
-        ? 'done'
-        : undefined
+      : (node.status.error ?? 0) > 0
+        ? 'error'
+        : (node.status.done ?? 0) > 0
+          ? 'done'
+          : undefined
   const busyLabel = !node.expanded && busyState !== undefined
     ? workspaceStatusLabel(busyState, node.status[busyState] ?? 1, callbacks.t)
     : undefined

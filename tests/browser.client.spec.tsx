@@ -1406,6 +1406,26 @@ describe('enhanced workspace browser', () => {
     expect(instance.getSnapshot().recentTouchById['w-docs']).toBeUndefined()
   })
 
+  it('renders failed unread completions red and removes the dot once read', async () => {
+    const failure = { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: true }
+    statusState = new Map([['s2' as SessionId, failure]])
+    sessionsState = {
+      ...SESSIONS_STATE,
+      byId: { ...SESSIONS_BY_ID, s1: { ...SESSIONS_BY_ID['s1']!, retainedBy: { mainView: 1 } } },
+    }
+    const props = await renderBrowser()
+    const failedRow = (): HTMLElement => [...container.querySelectorAll<HTMLElement>('[class*="sessionRow"]')]
+      .find(row => row.textContent?.includes('配色研究'))!
+    expect(failedRow().querySelector('[data-state="error"]')).not.toBeNull()
+    expect(failedRow().querySelector('[data-state="done"]')).toBeNull()
+    expect(failedRow().textContent).toContain(zh.sessionStatusFailed)
+    await act(async () => {
+      statusState = new Map([['s2' as SessionId, { ...failure, completionUnread: false }]])
+      root.render(<EnhancedWorkspaceBrowser {...props} />)
+    })
+    expect(failedRow().querySelector('[data-state]')).toBeNull()
+  })
+
   it('renders the built-in status presentation: the loading dot on the running session and dir-level sync on its workspace', async () => {
     // 本会话 = s1（绘画收集 工作区的会话）且正在运行；s2 完成未读；s8 空闲。
     const byId = {
