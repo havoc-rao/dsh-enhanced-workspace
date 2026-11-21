@@ -2839,8 +2839,6 @@ function LeafRow(props: {
       <BrowserHoverCard
         anchor={<HoverRowAnchorSync>{ownRow}</HoverRowAnchorSync>}
         content={(
-          // The primitive's compact bed is fixed dark in both themes; the
-          // sync flips it to the alias surface token (HoverCards.tsx).
           <HoverCardSurfaceSync>
             <WorkspaceHoverContent
               label={leaf.label}

@@ -1024,18 +1024,23 @@
   background: color-mix(in srgb, var(--workspace-drop-accent) 6%, transparent);
 }
 
-/* ---- Hover cards (replicated from the built-in ui-workspace rows) ----
- * The card BED (the compact `.card` surface of the shared HoverCard
- * primitive) is NOT theme-adaptive on its own: the primitive hard-codes
- * `--dsw-hovercard-bg: #2C2C2E`, a fixed dark surface in both themes.
- * `HoverCardSurfaceSync` (HoverCards.tsx) syncs the portaled card element
- * to `--dsw-alias-bg-layer-2` (its dark value IS the record #2C2C2E, so
- * dark mode is unchanged; light mode gets a proper light card) and to the
- * alias label color. These classes shape the card body content only.
- * Content colors ride the host's --dsw-alias-* theme tokens like the
- * built-in cards: their dark values equal the former fixed light-on-dark
- * hexes, so dark mode is unchanged, light mode gets a proper light card.
- * Falls back to the old dark-hex values when a host ships no tokens. */
+/* ---- Hover cards ---- */
+
+/* Use the general theme surface directly: older primitives use
+   --dsw-hovercard-bg and newer ones use --dsw-alias-hovercard-bg, both dark.
+   Only surfaces marked by HoverCardSurfaceSync are affected. */
+:global(div[data-dsw-enh-hover-surface]) {
+  background: var(--dsw-alias-bg-layer-2, #2C2C2E);
+  color: var(--dsw-alias-label-primary, #FFFFFF);
+  padding-left: 12px;
+}
+
+/* The primitive replaces our wrapper with a direct aria-hidden span while
+   showing copy feedback. Override its own color even on older hosts that
+   hard-code white; the live announcement remains in the anchor. */
+:global(div[data-dsw-enh-hover-surface] > span[aria-hidden='true']) {
+  color: inherit;
+}
 
 .hoverContent {
   display: flex;

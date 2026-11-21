@@ -1727,39 +1727,6 @@ describe('enhanced workspace browser', () => {
     expect(doneBusy!.getAttribute('title'), 'the aggregate counts every descendant session').toBe('2 个会话已完成')
   })
 
-  it('syncs the HoverCard primitive bed to the alias surface token (light theme gets a light card)', async () => {
-    // Stand-in for the primitive's portaled `.card`: the bed declares a
-    // FIXED dark surface that the sync's inline overrides must win over —
-    // the two inline assertions are the whole behavior (var() indirection
-    // keeps the bed live-adaptive to theme switches, the element-scoped
-    // record color #2C2C2E equals dark `--dsw-alias-bg-layer-2`).
-    const bed = document.createElement('div')
-    bed.style.setProperty('--dsw-hovercard-bg', '#2C2C2E')
-    bed.style.color = '#FFFFFF'
-    bed.style.position = 'fixed'
-    const holder = document.createElement('div')
-    document.body.appendChild(holder)
-    holder.appendChild(bed)
-    const hoverRoot = createRoot(bed)
-    await act(async () => {
-      hoverRoot.render(
-        <HoverCardSurfaceSync>
-          <div data-testid="bed-content">床面内容</div>
-        </HoverCardSurfaceSync>,
-      )
-    })
-    expect(bed.style.getPropertyValue('--dsw-hovercard-bg')).toBe('var(--dsw-alias-bg-layer-2, #2C2C2E)')
-    expect(bed.style.color).toBe('var(--dsw-alias-label-primary, #FFFFFF)')
-    // The card's left padding is tightened from the primitive's 16px to the
-    // vertical 12px — the card sits at the row's right edge, so the wider
-    // outset would read as a stray gap.
-    expect(bed.style.paddingLeft).toBe('12px')
-    expect(bed.querySelector('[data-testid="bed-content"]')?.textContent, 'the body renders through the sync').toBe('床面内容')
-    expect(holder.textContent).toContain('床面内容')
-    await act(async () => { hoverRoot.unmount() })
-    holder.remove()
-  })
-
   it('leaves a non-card parent alone (spec harnesses mount the bodies directly)', async () => {
     const holder = document.createElement('div')
     document.body.appendChild(holder)
@@ -1772,7 +1739,7 @@ describe('enhanced workspace browser', () => {
       )
     })
     expect(holder.textContent).toContain('1 个会话正在工作')
-    expect(holder.style.getPropertyValue('--dsw-hovercard-bg'), 'no card: no bed override').toBe('')
+    expect(holder.hasAttribute('data-dsw-enh-hover-surface')).toBe(false)
     await act(async () => { hoverRoot.unmount() })
     holder.remove()
   })
@@ -3108,6 +3075,11 @@ describe('hover cards (built-in ui-workspace parity)', () => {
     vi.useFakeTimers()
     const writeText = vi.fn(async () => {})
     const restoreClipboard = installClipboard(writeText)
+    // Vitest stubs the primitive's CSS module; restore the compact portal's
+    // positioning rule so the test exercises the real surface marker guard.
+    const style = document.createElement('style')
+    style.textContent = 'div[role="button"][aria-label="复制: /projects/w-art"] { position: fixed; }'
+    document.head.append(style)
     try {
       await renderBrowser()
       const row = treeRowByText('绘画收集')!
@@ -3121,15 +3093,18 @@ describe('hover cards (built-in ui-workspace parity)', () => {
       expect(card!.textContent).toMatch(/创建于 \d+年\d+月\d+日 \d{2}:\d{2}/)
       // The whole card is a copy target for the full path.
       const copyButton = roleButtonByAria('复制: /projects/w-art')
-      expect(copyButton).toBeDefined()
+      expect(copyButton?.hasAttribute('data-dsw-enh-hover-surface')).toBe(true)
       click(copyButton!)
       await act(async () => {})
       expect(writeText).toHaveBeenCalledWith('/projects/w-art')
       // The copied label replaces the card body and the wrapper's visually
       // hidden status seat reports it (both live on document.body).
       expect(document.querySelector('[role="status"]')?.textContent).toBe('已复制')
+      expect(copyButton!.querySelector(':scope > span[aria-hidden="true"]')?.textContent).toBe('已复制')
+      expect(copyButton!.hasAttribute('data-dsw-enh-hover-surface')).toBe(true)
       expect(cardContent()).toBeUndefined()
     } finally {
+      style.remove()
       restoreClipboard()
       vi.useRealTimers()
     }

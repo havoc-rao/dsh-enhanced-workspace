@@ -144,26 +144,10 @@ export function HoverRowAnchorSync({ children }: { children: ReactNode }): React
 }
 
 /**
- * Adapt the shared `HoverCard` primitive's compact "bed" (the portaled card
- * surface) to the current DSH theme module. The primitive's `.card` is NOT
- * a component this plugin registers — it hard-codes
- * `--dsw-hovercard-bg: #2C2C2E`, a fixed dark surface in BOTH themes —
- * while this plugin's card bodies ride the host's `--dsw-alias-*` tokens:
- * in the light theme that pairing is a dark bed under light-theme (dark)
- * copy, unreadable. Mounted inside a card's `content` (the content is the
- * card's direct child), this component syncs the card element itself: the
- * bed token flips to `--dsw-alias-bg-layer-2` — its dark value IS the
- * record #2C2C2E, so dark mode is pixel-unchanged and light mode gets a
- * proper light card — and the card color to `--dsw-alias-label-primary`,
- * which also keeps the primitive's copy-feedback state (the primitive swaps
- * the content for a fixed-#FFFFFF label while copying) readable. The card's
- * left inset is also tightened to 12px (the primitive's 16px feels too far
- * from the row at the sidebar's right edge; the vertical 12px stays as-is).
- * Inline styles beat the primitive's class declarations, the var()
- * indirection re-resolves live on a theme switch (no re-render needed), and
- * the card element dies with the outlet — no cleanup. Hosts without alias
- * tokens fall back to the primitive's own colors; rendered off a card (spec
- * harnesses mount the bodies directly) the sync is a strict no-op.
+ * Theme the compact portal surface to match our card body. The primitive
+ * intentionally uses a dark material in both themes, but our body uses the
+ * general theme's labels. Mark the surface itself so the theme is retained
+ * when the primitive temporarily replaces this wrapper with copy feedback.
  */
 export function HoverCardSurfaceSync({ children }: { children: ReactNode }): ReactNode {
   const surfaceRef = useRef<HTMLDivElement>(null)
@@ -174,12 +158,7 @@ export function HoverCardSurfaceSync({ children }: { children: ReactNode }): Rea
     // is `position: fixed`. Inert parents (spec harnesses, content mounted
     // outside the primitive) are left untouched.
     if (getComputedStyle(card).position !== 'fixed') return
-    card.style.setProperty('--dsw-hovercard-bg', 'var(--dsw-alias-bg-layer-2, #2C2C2E)')
-    card.style.color = 'var(--dsw-alias-label-primary, #FFFFFF)'
-    // Tighten the primitive's 16px left padding to match the vertical 12px:
-    // the card is at the row's right edge, so a wider outset reads as a
-    // stray gap. The right/vertical padding stays at the primitive's values.
-    card.style.paddingLeft = '12px'
+    card.setAttribute('data-dsw-enh-hover-surface', '')
   }, [])
   // `display:contents` keeps the wrapper out of layout — the card still
   // measures the body's own box, and the wrapper is pure addressable seam.
