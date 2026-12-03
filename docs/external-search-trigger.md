@@ -147,7 +147,7 @@ function actSearchEnhancedWorkspace(query) {
 }
 
 // action 表条目
-{ id: "focus.workspaceSearch", def: "ctrl+shift+f", group: "core",
+{ id: "focus.workspaceSearch", def: null, group: "core",
   zh: "聚焦工作区搜索", en: "Focus workspace search", run: actFocusEnhancedSearch }
 ```
 

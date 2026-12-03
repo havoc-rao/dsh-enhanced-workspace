@@ -26,10 +26,10 @@ async function settle() {
 }
 
 describe('workspace search owner hotkey registration', () => {
-  it('preserves the action identity and explicit per-platform defaults', () => {
+  it('preserves the action identity and leaves the default unbound', () => {
     expect(workspaceSearchHotkeyAction).toMatchObject({
       id: 'focus.workspaceSearch', group: 'input',
-      def: { default: 'ctrl+shift+f', mac: 'meta+shift+f' },
+      def: null,
       zh: expect.any(String), en: expect.any(String),
     })
   })

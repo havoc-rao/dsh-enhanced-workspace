@@ -20,7 +20,7 @@ interface HotkeyRegistrationService {
  * provider only matches/configures keys and consumes an event on literal true. */
 export const workspaceSearchHotkeyAction: WorkspaceSearchHotkeyAction = {
   id: 'focus.workspaceSearch',
-  def: { default: 'ctrl+shift+f', mac: 'meta+shift+f' },
+  def: null,
   group: 'input',
   zh: '聚焦工作区搜索',
   en: 'Focus workspace search',
