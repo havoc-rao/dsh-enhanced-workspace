@@ -60,7 +60,7 @@ import {
 } from './contract.ts'
 import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
 import { NS, en, zh, type EnhancedWorkspaceKey } from './locales.ts'
-import { createGitProbe, createPersistence } from './persistence.ts'
+import { createAvailabilityProbe, createGitProbe, createPersistence } from './persistence.ts'
 import { createRemoteGitSource } from './remote-git.ts'
 import { createEnhancedWorkspaceStore } from './store.ts'
 import { createWorkspaceTerminalSource } from './workspace-terminals.tsx'
@@ -210,6 +210,11 @@ export function apply(ctx: ClientContext): void {
   const probeGit = createGitProbe(
     () => ctx.get('connection') as ConnectionHandle | undefined,
   )
+  // Workspace availability: a directory that vanished auto-archives its row
+  // instead of letting every consumer (terminal watch, git probe) fail on it.
+  const probeWorkspaceAvailability = createAvailabilityProbe(
+    () => ctx.get('connection') as ConnectionHandle | undefined,
+  )
   // Remote-mirror git markers: the browser half fetches the dsh-remote
   // endpoint directly (same origin); the source owns the per-path memo/TTL
   // and the silent-degrade posture.
@@ -274,6 +279,7 @@ export function apply(ctx: ClientContext): void {
     createWorkspace: input => ctx.workspaces.create(input),
     pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
     probeGit,
+    probeWorkspaceAvailability,
     remoteGit,
     // The client sessions face is read-only (+ open); starting a session in
     // a workspace is the workspaces service verb — the same call the row's

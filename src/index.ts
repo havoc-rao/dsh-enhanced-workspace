@@ -44,6 +44,8 @@ import {
   PERSISTENCE_SAVE_ENDPOINT,
 } from './shared/persistence.ts'
 import { GIT_PROBE_ENDPOINT } from './shared/git.ts'
+import { AVAILABILITY_ENDPOINT } from './shared/availability.ts'
+import { probeMissingPaths } from './host/availability.ts'
 import { FILE_BROWSER_ENDPOINT, type BrowserRequest } from './shared/file-browser.ts'
 import { browseWorkspace, type BrowserRegistry } from './host/file-browser.ts'
 import {
@@ -185,6 +187,31 @@ export function apply(ctx: Context): void {
             error: {
               code: 'internal',
               message: `dsh-enhanced-workspace: git probe failed: ${String(error)}`,
+              details: {},
+            },
+          } as const
+        }
+      }
+      if (endpoint === AVAILABILITY_ENDPOINT) {
+        const paths = (payload as { paths?: unknown } | null | undefined)?.paths
+        if (!Array.isArray(paths) || paths.some(item => typeof item !== 'string')) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: 'dsh-enhanced-workspace: workspace/availability expects { paths: string[] }',
+              details: {},
+            },
+          } as const
+        }
+        try {
+          return { ok: true, value: await probeMissingPaths(paths as string[]) } as const
+        } catch (error) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: `dsh-enhanced-workspace: availability probe failed: ${String(error)}`,
               details: {},
             },
           } as const

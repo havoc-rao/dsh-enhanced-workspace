@@ -68,6 +68,8 @@ export interface PersistedEnvelope {
   completionReadAtById?: Record<string, number>
   /** First-pinned workspace order; absent only in legacy envelopes. */
   pinnedWorkspaceIds?: string[]
+  /** Explicitly archived Workspaces; absent only in legacy envelopes. */
+  archivedWorkspaceIds?: string[]
   folders: Record<string, PersistedFolderRecord>
   folderExpansion: Record<string, boolean>
   recentTouchById: Record<string, number>
@@ -134,7 +136,8 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   const requiredKeys = new Set<string>(ENVELOPE_KEYS)
   if (ENVELOPE_KEYS.some(key => !(key in value))
     || Object.keys(value).some(key => !requiredKeys.has(key)
-      && key !== 'pinnedWorkspaceIds' && key !== 'favoriteSessionIds' && key !== 'todoSessionIds' && key !== 'completionReadAtById')) return false
+      && key !== 'pinnedWorkspaceIds' && key !== 'archivedWorkspaceIds'
+      && key !== 'favoriteSessionIds' && key !== 'todoSessionIds' && key !== 'completionReadAtById')) return false
   if ('completionReadAtById' in value && !isFiniteNumberRecord(value.completionReadAtById)) return false
   if ('favoriteSessionIds' in value
     && (!isStringArray(value.favoriteSessionIds)
@@ -145,6 +148,9 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   if ('pinnedWorkspaceIds' in value
     && (!isStringArray(value.pinnedWorkspaceIds)
       || new Set(value.pinnedWorkspaceIds).size !== value.pinnedWorkspaceIds.length)) return false
+  if ('archivedWorkspaceIds' in value
+    && (!isStringArray(value.archivedWorkspaceIds)
+      || new Set(value.archivedWorkspaceIds).size !== value.archivedWorkspaceIds.length)) return false
   if (value.groupBy !== 'workspace' && value.groupBy !== 'repo' && value.groupBy !== 'flat') return false
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
   if (!isBooleanRecord(value.folderExpansion)) return false

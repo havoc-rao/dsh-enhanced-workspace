@@ -52,6 +52,13 @@ type EnhancedWorkspaceActions = {
   setSessionTodo: (draft: EnhancedWorkspaceState, sessionId: string, todo: boolean) => void
   /** Append a new pin without moving existing pins; unpin removes it without touching tree order. */
   setWorkspacePinned: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId, pinned: boolean) => void
+  /**
+   * Set explicit archive membership. Unarchiving also drops the automatic
+   * directory-missing mark, so a restored row returns the moment the user asks.
+   */
+  setWorkspaceArchived: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId, archived: boolean) => void
+  /** Replace the automatic archive account with the probe's current missing set (idempotent). */
+  setMissingWorkspaces: (draft: EnhancedWorkspaceState, workspaceIds: readonly WorkspaceId[]) => void
   setGroupBy: (draft: EnhancedWorkspaceState, mode: SessionGroupBy) => void
   setOrderBy: (draft: EnhancedWorkspaceState, mode: SessionOrderBy) => void
   setGroupExpanded: (draft: EnhancedWorkspaceState, key: string, expanded: boolean) => void
@@ -142,6 +149,8 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       favoriteSessionIds: [],
       todoSessionIds: [],
       pinnedWorkspaceIds: [],
+      archivedWorkspaceIds: [],
+      missingWorkspaceIds: [],
       folders: {
         root: {
           folderId: 'root' as FolderId,
@@ -190,6 +199,21 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
         } else {
           draft.pinnedWorkspaceIds = ids.filter(id => id !== workspaceId)
         }
+      },
+      setWorkspaceArchived: (draft, workspaceId, archived) => {
+        const ids = draft.archivedWorkspaceIds ?? []
+        if (archived) {
+          if (!ids.includes(workspaceId)) draft.archivedWorkspaceIds = [...ids, workspaceId]
+          return
+        }
+        draft.archivedWorkspaceIds = ids.filter(id => id !== workspaceId)
+        draft.missingWorkspaceIds = (draft.missingWorkspaceIds ?? []).filter(id => id !== workspaceId)
+      },
+      setMissingWorkspaces: (draft, workspaceIds) => {
+        const next = [...new Set(workspaceIds)]
+        const previous = draft.missingWorkspaceIds ?? []
+        if (next.length === previous.length && next.every((id, index) => id === previous[index])) return
+        draft.missingWorkspaceIds = next
       },
       setGroupBy: (draft, mode) => { draft.groupBy = mode },
       setOrderBy: (draft, mode) => { draft.orderBy = mode },
@@ -249,6 +273,8 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       retainLiveKeys: (draft, liveWorkspaceIds) => {
         const slice: LiveKeysSlice = {
           pinnedWorkspaceIds: draft.pinnedWorkspaceIds ?? [],
+          archivedWorkspaceIds: draft.archivedWorkspaceIds ?? [],
+          missingWorkspaceIds: draft.missingWorkspaceIds ?? [],
           folders: draft.folders,
           folderExpansion: draft.folderExpansion,
           recentTouchById: draft.recentTouchById,
@@ -258,6 +284,8 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
         }
         const retained = retainLiveKeys(slice, liveWorkspaceIds)
         draft.pinnedWorkspaceIds = retained.pinnedWorkspaceIds ?? []
+        draft.archivedWorkspaceIds = retained.archivedWorkspaceIds ?? []
+        draft.missingWorkspaceIds = retained.missingWorkspaceIds ?? []
         draft.folders = retained.folders
         draft.folderExpansion = retained.folderExpansion
         draft.recentTouchById = retained.recentTouchById
@@ -271,6 +299,8 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
         draft.todoSessionIds = next.todoSessionIds ?? []
         draft.completionReadAtById = next.completionReadAtById ?? {}
         draft.pinnedWorkspaceIds = next.pinnedWorkspaceIds ?? []
+        draft.archivedWorkspaceIds = next.archivedWorkspaceIds ?? []
+        draft.missingWorkspaceIds = next.missingWorkspaceIds ?? []
         draft.folders = next.folders
         draft.folderExpansion = next.folderExpansion
         draft.recentTouchById = next.recentTouchById

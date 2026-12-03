@@ -852,6 +852,29 @@
   color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9));
 }
 
+/* Empty filter/search result: a centered glyph over one quiet line, matching
+ * the built-in browser's empty placeholder (24px icon at the caption ink,
+ * 80px from the list top, 13px tertiary text). `role="status"` on the
+ * container keeps the one-line announcement for screen readers. */
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin-top: 80px;
+  padding: 0 12px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9));
+}
+
+.emptyState > svg {
+  flex: none;
+  margin-bottom: 4px;
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9)));
+}
+
 .overflowButton {
   align-self: flex-start;
   margin: 1px 0 2px 32px; /* left aligns with the rows' indent; right inset from the container */

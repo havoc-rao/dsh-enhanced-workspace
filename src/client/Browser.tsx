@@ -49,6 +49,8 @@ import {
   IconSearchOutlineRegular,
   IconTrashOutlineRegular,
   IconTriangleRightFillRegular,
+  IconUnarchiveOutlineRegular,
+  IconWorkspaceTreeOutlineRegular,
   Menu,
   StateDot,
   Tooltip,
@@ -108,6 +110,7 @@ import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolde
 import { SpacePinIcon } from './SpacePinIcon.tsx'
 import { currentPathRemaining, currentPathStyle } from './current-path.ts'
 import { deriveMarkedWorkspaceIds, filterForestByWorkspaceIds, type MarkFilter } from './mark-filter.ts'
+import { activeWorkspaces, archivedWorkspaceIdSet, excludeArchivedWorkspaces, scopeFlatRows, scopedWorkspaces } from './archive.ts'
 import { singleChildExpansion } from './single-child-expansion.ts'
 import { bindSessionStar } from './command-palette/star.ts'
 import { bindWorkspaceNavigation } from './command-palette/navigation.ts'
@@ -429,6 +432,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     renameSession, forkSession, archiveSession,
     renameWorkspace, deleteWorkspace,
     insertWorkspaceBefore, createWorkspace, pickDirectory, probeGit, remoteGit, persistence,
+    probeWorkspaceAvailability,
   } = props
   const workspaces = props.useWorkspaces(identity)
   const sessions = props.useSessions(identity)
@@ -436,12 +440,25 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const statuses = sessionStatusTableOf(props.useSessionStatus(identity), state.completionReadAtById, sessions)
   const [query, setQuery] = useState('')
   const [markFilter, setMarkFilter] = useState<MarkFilter>('all')
+  // Archived Workspaces are hidden from every active surface (recents, pinned,
+  // tree, flat list, terminal watch, git probe). Two accounts feed the set:
+  // the explicit user archive and the automatic directory-missing archive.
+  const archivedIds = useMemo(
+    () => archivedWorkspaceIdSet(state),
+    [state.archivedWorkspaceIds, state.missingWorkspaceIds],
+  )
+  const activeList = useMemo(() => activeWorkspaces(workspaces.items, archivedIds), [workspaces.items, archivedIds])
+  const archivedList = useMemo(
+    () => scopedWorkspaces(workspaces.items, archivedIds, 'archived'),
+    [workspaces.items, archivedIds],
+  )
+  const scopedList = markFilter === 'archived' ? archivedList : activeList
   // The optional fileTreeUi v2 service snapshot (undefined = missing /
   // incompatible / unloaded → every row renders the built-in fallback).
   // Subscribed at this top level so provide/unload flips the whole tree
   // between the two renderings without a remount.
   const fileTreeUi = useFileTreeUi(identity)
-  const terminalEntries = useWorkspaceTerminals(props.workspaceTerminals, workspaces.items, wide && workspaces.phase === 'ready')
+  const terminalEntries = useWorkspaceTerminals(props.workspaceTerminals, activeList, wide && workspaces.phase === 'ready')
 
   // ── Git probe (derived cache, never persisted) ──────────────────────────
   // The repo index lives in browser state, not the envelope: it is a
@@ -458,8 +475,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // Probe inputs depend on path membership, not row titles, status or ordering.
   // Preserve path spelling: browser normalization can change filesystem meaning.
   const gitPathsKey = useMemo(() => JSON.stringify(
-    collectRegisteredGitPaths(workspaces.items, sessions.byId).sort(),
-  ), [workspaces.items, sessions.byId])
+    collectRegisteredGitPaths(activeList, sessions.byId).sort(),
+  ), [activeList, sessions.byId])
   const gitPaths = useMemo<string[]>(() => JSON.parse(gitPathsKey), [gitPathsKey])
   const gitRequestRef = useRef<AbortController | null>(null)
   const remoteRetryTimerRef = useRef<number | null>(null)
@@ -511,6 +528,38 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       if (focusTimerRef.current !== null) window.clearTimeout(focusTimerRef.current)
     }
   }, [refreshGit])
+  // Workspace availability: a vanished directory auto-archives its row, and a
+  // restored one leaves the automatic account on the next probe. Every
+  // Workspace path is probed — including the already-archived ones, otherwise
+  // a restored directory could never heal. A failed probe (null) leaves the
+  // previous account untouched instead of un-archiving everything.
+  const availabilityKey = useMemo(
+    () => JSON.stringify(workspaces.items.map(workspace => workspace.path).sort()),
+    [workspaces.items],
+  )
+  const [availabilityTick, setAvailabilityTick] = useState(0)
+  useEffect(() => {
+    const onFocus = (): void => { setAvailabilityTick(value => value + 1) }
+    window.addEventListener('focus', onFocus)
+    return () => { window.removeEventListener('focus', onFocus) }
+  }, [])
+  useEffect(() => {
+    if (workspaces.phase !== 'ready' || probeWorkspaceAvailability === undefined) return
+    let cancelled = false
+    const paths = JSON.parse(availabilityKey) as string[]
+    if (paths.length === 0) return
+    void probeWorkspaceAvailability(paths).then((missing) => {
+      if (cancelled || missing === null) return
+      const gone = new Set(missing)
+      // Registry order keeps the stored account stable across probes.
+      actions.setMissingWorkspaces(
+        workspaces.items
+          .filter(workspace => gone.has(workspace.path))
+          .map(workspace => workspace.workspaceId),
+      )
+    })
+    return () => { cancelled = true }
+  }, [availabilityKey, availabilityTick, workspaces.phase, probeWorkspaceAvailability, actions])
   // The git seat every surface reads: the LOCAL probe + the remote markers
   // overlaid into ONE index (virtual remote trees under `role: 'remote'`),
   // plus the marker map itself for the hover detail. The
@@ -918,6 +967,19 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
     [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],
   )
+  // Archive scoping keeps the ungrouped bucket in the ordinary view: its
+  // sessions belong to no Workspace, so dropping them would hide real rows.
+  // The archive view itself is a Workspace list, so it hides that bucket.
+  const scopedIds = useMemo(
+    () => new Set<string>(scopedList.map(workspace => workspace.workspaceId)),
+    [scopedList],
+  )
+  const scopedForest = useMemo(
+    () => markFilter === 'archived'
+      ? filterForestByWorkspaceIds(forest, scopedIds)
+      : excludeArchivedWorkspaces(forest, archivedIds),
+    [forest, scopedIds, archivedIds, markFilter],
+  )
   // Observe every workspace, not only the five recent rows: status clearing
   // starts a grace deadline even for a workspace outside the base budget.
   // Keep this UI-only memory above the rail/search/mode branches so those
@@ -929,8 +991,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     [terminalEntries],
   )
   const retentionRows = useMemo(
-    () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, Infinity, view, workspaces.archivedSessionIds, statuses),
-    [workspaces.items, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses],
+    () => deriveRecentWorkspaces(activeList, sessions, state.recentTouchById, Infinity, view, workspaces.archivedSessionIds, statuses),
+    [activeList, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses],
   )
   useEffect(() => {
     setRecentRetention(previous => observeRecentRetention(previous, retentionRows, Date.now(), busyTerminalWorkspaceIds))
@@ -942,22 +1004,36 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     return () => clearTimeout(timer)
   }, [recentRetention])
   const recents = useMemo(
-    () => deriveRecentWorkspaces(workspaces.items, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, recentRetention, Date.now(), busyTerminalWorkspaceIds),
-    [workspaces.items, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, recentRetention, recentClock, busyTerminalWorkspaceIds],
+    () => deriveRecentWorkspaces(activeList, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, recentRetention, Date.now(), busyTerminalWorkspaceIds),
+    [activeList, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, recentRetention, recentClock, busyTerminalWorkspaceIds],
   )
   const flat = useMemo(
-    () => deriveFlat(sessions, workspaces.archivedSessionIds, statuses),
-    [sessions, workspaces.archivedSessionIds, statuses],
+    () => {
+      // Sessions accounted to archived Workspaces leave the ordinary flat
+      // list and are the only rows the archive view shows.
+      const archivedSessionIds = new Set<string>(
+        archivedList.flatMap(workspace => workspace.sessionIds),
+      )
+      return scopeFlatRows(
+        deriveFlat(sessions, workspaces.archivedSessionIds, statuses),
+        archivedSessionIds,
+        markFilter === 'archived',
+      )
+    },
+    [sessions, workspaces.archivedSessionIds, statuses, archivedList, markFilter],
   )
   // While searching, the SAME tree renders filtered down to the matching
   // dirs (workspace title / cwd basename / session title hits; folders keep
   // the match path) — no separate results surface. The recency module is
   // omitted in this state (`recents={[]}` below).
   const markedWorkspaceIds = useMemo(
-    () => deriveMarkedWorkspaceIds(markFilter, workspaces.items, sessions, workspaces.archivedSessionIds, state),
-    [markFilter, workspaces.items, sessions, workspaces.archivedSessionIds, state.todoSessionIds, state.favoriteSessionIds],
+    () => deriveMarkedWorkspaceIds(markFilter, scopedList, sessions, workspaces.archivedSessionIds, state),
+    [markFilter, scopedList, sessions, workspaces.archivedSessionIds, state.todoSessionIds, state.favoriteSessionIds],
   )
-  const markedForest = useMemo(() => filterForestByWorkspaceIds(forest, markedWorkspaceIds), [forest, markedWorkspaceIds])
+  const markedForest = useMemo(
+    () => filterForestByWorkspaceIds(scopedForest, markedWorkspaceIds),
+    [scopedForest, markedWorkspaceIds],
+  )
   const filteredForest = useMemo(
     () => searching
       ? filterForestByQuery(markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds)
@@ -966,9 +1042,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   )
   const markedFlat = useMemo(() => {
     if (markedWorkspaceIds === undefined) return flat
-    const sessionIds = new Set(workspaces.items.filter(workspace => markedWorkspaceIds.has(workspace.workspaceId)).flatMap(workspace => workspace.sessionIds))
+    const sessionIds = new Set(scopedList.filter(workspace => markedWorkspaceIds.has(workspace.workspaceId)).flatMap(workspace => workspace.sessionIds))
     return flat.filter(session => sessionIds.has(session.id))
-  }, [flat, markedWorkspaceIds, workspaces.items])
+  }, [flat, markedWorkspaceIds, scopedList])
   const filteredFlat = useMemo(
     () => searching ? filterFlatByQuery(markedFlat, query) : markedFlat,
     [searching, markedFlat, query],
@@ -978,6 +1054,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       ? filteredFlat.length === 0
       : filteredForest.topRows.length === 0
         && filteredForest.ungrouped === undefined)
+  // The archive view names its own filter; an active query takes precedence,
+  // otherwise a non-matching search would claim the archive is empty.
+  const archivedEmptyState = markFilter === 'archived' && !searching
 
   // --- Browser-owned dialog seats (outlive row unmounts during collapse) ---
 
@@ -1378,9 +1457,16 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         {wide && ((searching || markFilter !== 'all')
           ? searchEmpty
             ? (
-              // The filtered tree is fully empty — a quiet hint instead of a
-              // blank area (the query stays; clearing it restores the list).
-              <div className={css.searchStatus} role="status">{t('searchNoMatches')}</div>
+              // The filtered tree is fully empty — a centered glyph over one
+              // quiet line instead of a blank area (the query stays; clearing
+              // it restores the list). Mirrors the built-in browser's empty
+              // placeholder: 24px icon, 80px top offset, tertiary ink.
+              <div className={css.emptyState} role="status">
+                {archivedEmptyState
+                  ? <IconArchiveOutlineRegular size={24} />
+                  : <IconSearchOutlineRegular size={24} />}
+                <div>{archivedEmptyState ? t('archivedEmpty') : t('searchNoMatches')}</div>
+              </div>
             )
             : state.groupBy === 'flat'
               ? <FlatList props={props} rows={filteredFlat} onRename={openers.onRenameSession} fileTreeUi={fileTreeUi} />
@@ -1407,9 +1493,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
             ? <FlatList props={props} rows={flat} onRename={openers.onRenameSession} fileTreeUi={fileTreeUi} />
             : <GroupedView
               props={props}
-              topRows={forest.topRows}
+              topRows={scopedForest.topRows}
               recents={recents}
-              ungrouped={forest.ungrouped}
+              ungrouped={scopedForest.ungrouped}
               openers={openers}
               sessionsOverflow={sessionsOverflow}
               onToggleOverflow={toggleOverflow}
@@ -1495,9 +1581,10 @@ function ViewOptionsMenu({ groupBy, orderBy, markFilter, onMarkFilterPick, onGro
         { id: 'updated', label: t('orderByUpdated') },
         { type: 'separator' as const, id: 'mark-filter-separator' },
         { type: 'label' as const, id: 'mark-filter-label', text: t('markFilterLabel') },
-        { id: 'mark-all', label: t('markFilterAll') },
+        { id: 'mark-all', label: t('markFilterAll'), icon: <IconWorkspaceTreeOutlineRegular /> },
         { id: 'mark-todo', label: t('markFilterTodo'), icon: <SessionTodoMark label={t('sessionTodo')} /> },
         { id: 'mark-favorite', label: t('markFilterFavorite'), icon: <SessionFavoriteStar label={t('sessionFavorited')} /> },
+        { id: 'mark-archived', label: t('markFilterArchived'), icon: <IconArchiveOutlineRegular /> },
       ]}
       selectedIds={[groupBy, orderBy, `mark-${markFilter}`]}
       onSelect={(id) => {
@@ -1506,6 +1593,7 @@ function ViewOptionsMenu({ groupBy, orderBy, markFilter, onMarkFilterPick, onGro
         else if (id === 'mark-all') onMarkFilterPick('all')
         else if (id === 'mark-todo') onMarkFilterPick('todo')
         else if (id === 'mark-favorite') onMarkFilterPick('favorite')
+        else if (id === 'mark-archived') onMarkFilterPick('archived')
         setOpen(false)
       }}
       align="end"
@@ -1552,6 +1640,11 @@ interface RowCallbacks {
   hasWorkspaceTodo: (workspaceId: WorkspaceId | undefined) => boolean
   isWorkspacePinned: (workspaceId: WorkspaceId) => boolean
   onToggleWorkspacePinned: (workspaceId: WorkspaceId) => void
+  /** Whether this Workspace is archived (user archive or directory missing). */
+  isWorkspaceArchived: (workspaceId: WorkspaceId) => boolean
+  /** Whether the archive is automatic because the directory is gone. */
+  isWorkspaceMissing: (workspaceId: WorkspaceId) => boolean
+  onToggleWorkspaceArchived: (workspaceId: WorkspaceId) => void
   onSessionOpen: (sessionId: SessionId) => void
   onStartSession: (workspaceId: WorkspaceId, key: string) => void
   openers: RowOpeners
@@ -1566,6 +1659,27 @@ interface RowCallbacks {
    *  register the tree first when no workspace owns it yet. The source
    *  workspace names the title to carry over. */
   onContinueInTree?: (tree: GitTreeInfoJSON, sourceWorkspaceId: WorkspaceId | undefined) => void
+}
+
+/**
+ * The archive verb of one Workspace row. A directory-missing Workspace is
+ * archived automatically and would re-archive on the next probe, so its
+ * unarchive entry stays disabled instead of appearing to do nothing.
+ * @param workspaceId - the row's Workspace.
+ * @param callbacks - the row callbacks carrying the archive sets.
+ * @returns the menu entry for the row's ellipsis menu.
+ */
+function workspaceArchiveMenuEntry(workspaceId: WorkspaceId, callbacks: RowCallbacks): MenuEntry {
+  if (!callbacks.isWorkspaceArchived(workspaceId)) {
+    return { id: 'archive', label: callbacks.t('archiveWorkspace'), icon: <IconArchiveOutlineRegular /> }
+  }
+  const missing = callbacks.isWorkspaceMissing(workspaceId)
+  return {
+    id: 'archive',
+    label: callbacks.t(missing ? 'unarchiveWorkspaceMissing' : 'unarchiveWorkspace'),
+    icon: <IconUnarchiveOutlineRegular />,
+    disabled: missing,
+  }
 }
 
 /** Drag & drop seat shared by every workspace and folder row. */
@@ -1723,6 +1837,10 @@ function GroupedView(props: {
   // Pinning is a shortcut, not a move: preserve the folder account and derive
   // full leaves even for workspaces inside collapsed folders.
   const pinnedIds = state.pinnedWorkspaceIds ?? []
+  // Archive membership: pinned shortcuts and row menus read the same sets the
+  // browser derived, so an archived Workspace never surfaces as a shortcut.
+  const archivedWorkspaceIds = archivedWorkspaceIdSet(state)
+  const missingWorkspaceIds = new Set<string>(state.missingWorkspaceIds ?? [])
   const pinnedForest = deriveFolderForest(
     sessionList, workspaceList.items, state.folders, workspaceList.archivedSessionIds,
     { ...state, sessionOrderBy: state.sessionOrderByAccount,
@@ -1739,6 +1857,7 @@ function GroupedView(props: {
   }
   collectLeaves(pinnedForest.topRows)
   const pinnedRows = pinnedIds.flatMap(id => {
+    if (archivedWorkspaceIds.has(id)) return []
     const leaf = leavesById.get(id)
     if (leaf === undefined || (props.markedWorkspaceIds !== undefined && !props.markedWorkspaceIds.has(id))) return []
     return [{ ...leaf, key: pinnedGroupKey(id) }]
@@ -1762,6 +1881,9 @@ function GroupedView(props: {
       })),
     isWorkspacePinned: id => pinnedIds.includes(id),
     onToggleWorkspacePinned: id => actions.setWorkspacePinned(id, !pinnedIds.includes(id)),
+    isWorkspaceArchived: id => archivedWorkspaceIds.has(id),
+    isWorkspaceMissing: id => missingWorkspaceIds.has(id),
+    onToggleWorkspaceArchived: id => actions.setWorkspaceArchived(id, !archivedWorkspaceIds.has(id)),
     onToggleGroup: key => actions.setGroupExpanded(key, !state.groupExpansion[key]),
     onToggleFolder: folderId => {
       if (state.folderExpansion[folderId]) {
@@ -2559,6 +2681,9 @@ function LeafRow(props: {
   // (loading dot, at rest) and the action buttons (on hover) — either/or.
   const [rowHovered, setRowHovered] = useState(false)
   const hasAccount = leaf.workspaceId !== undefined
+  // Archived rows never activate per-Workspace work (terminal watch, git
+  // probe, a new session in a directory that is not there).
+  const archivedRow = hasAccount && callbacks.isWorkspaceArchived(leaf.workspaceId as WorkspaceId)
   const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
   const recent = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX)
@@ -2740,7 +2865,7 @@ function LeafRow(props: {
         <WorkspaceFolderIcon workspaceId={leaf.workspaceId} path={leaf.cwd} expanded={leaf.expanded} />
       </span>
       <span className={css.rowLabel}>{leaf.label}</span>
-      <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />
+      {!archivedRow && <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />}
       {gitAggregate.kind === 'multi' && (
         <span className={css.gitPillMulti} title={`${gitAggregate.trees.length} 棵树的会话`}>
           {gitAggregate.trees.length} 棵
@@ -2758,6 +2883,7 @@ function LeafRow(props: {
                 { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
                 { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
                 { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
+                workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
                 ...(continueTrees.length > 0
                   ? [
                     { type: 'label' as const, id: 'continue-label', text: callbacks.t('continueInTree') },
@@ -2778,6 +2904,7 @@ function LeafRow(props: {
                 else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
                 else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
+                else if (id === 'archive') callbacks.onToggleWorkspaceArchived(leaf.workspaceId as WorkspaceId)
                 else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id.startsWith('tree:')) {
                   const root = id.slice('tree:'.length)
@@ -2799,17 +2926,19 @@ function LeafRow(props: {
                 </button>
               )}
             />
-            <button
-              type="button"
-              className={css.iconButton}
-              aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
-              onClick={event => {
-                event.stopPropagation()
-                callbacks.onStartSession(leaf.workspaceId as WorkspaceId, leaf.key)
-              }}
-            >
-              <IconPlusOutlineRegular />
-            </button>
+            {!archivedRow && (
+              <button
+                type="button"
+                className={css.iconButton}
+                aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
+                onClick={event => {
+                  event.stopPropagation()
+                  callbacks.onStartSession(leaf.workspaceId as WorkspaceId, leaf.key)
+                }}
+              >
+                <IconPlusOutlineRegular />
+              </button>
+            )}
           </>
         )}
       </span>
@@ -3775,6 +3904,9 @@ function leafRowModel(props: {
 }): FileTreeRowModel {
   const { leaf, callbacks } = props
   const hasAccount = leaf.workspaceId !== undefined
+  // Archived rows never activate per-Workspace work (terminal watch, git
+  // probe, a new session in a directory that is not there).
+  const archivedRow = hasAccount && callbacks.isWorkspaceArchived(leaf.workspaceId as WorkspaceId)
   const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
   const recent = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX)
@@ -3838,6 +3970,7 @@ function leafRowModel(props: {
                 { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
     { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
+    workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
     ...(continueTrees.length > 0
       ? [
         { type: 'label' as const, id: 'continue-label', text: callbacks.t('continueInTree') },
@@ -3858,6 +3991,7 @@ function leafRowModel(props: {
     else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
     else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
+    else if (id === 'archive') callbacks.onToggleWorkspaceArchived(leaf.workspaceId as WorkspaceId)
     else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id.startsWith('tree:')) {
       const root = id.slice('tree:'.length)
@@ -4026,7 +4160,7 @@ function leafRowModel(props: {
       }
       : {}),
     trailing: <>
-      <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />{gitPillMulti}
+      {!archivedRow && <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />}{gitPillMulti}
     </>,
     ...(dropZone === undefined ? {} : { dropState: dropZone }),
     ...(!hasAccount
@@ -4041,17 +4175,19 @@ function leafRowModel(props: {
               onSelect: onWorkspaceMenuSelect,
               label: callbacks.t('rowMenuAria', { name: leaf.label }),
             })}
-            <button
-              type="button"
-              className={css.iconButton}
-              aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
-              onClick={event => {
-                event.stopPropagation()
-                callbacks.onStartSession(leaf.workspaceId as WorkspaceId, leaf.key)
-              }}
-            >
-              <IconPlusOutlineRegular />
-            </button>
+            {!archivedRow && (
+              <button
+                type="button"
+                className={css.iconButton}
+                aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
+                onClick={event => {
+                  event.stopPropagation()
+                  callbacks.onStartSession(leaf.workspaceId as WorkspaceId, leaf.key)
+                }}
+              >
+                <IconPlusOutlineRegular />
+              </button>
+            )}
           </>
         ),
       }),

@@ -383,6 +383,14 @@ export interface EnhancedWorkspaceInjected {
    */
   probeGit: (paths: readonly string[]) => Promise<GitProbeResultJSON | null>
   /**
+   * Which Workspace directories are currently missing (canonical paths).
+   * Resolves to null when the Connection is unavailable or the probe failed;
+   * callers keep the last known archive state instead of un-archiving on a
+   * failed probe. A returned set drives the automatic archive account.
+   * Optional: a composition without the Connection keeps archive manual.
+   */
+  probeWorkspaceAvailability?: (paths: readonly string[]) => Promise<readonly string[] | null>
+  /**
    * Remote-mirror git markers (dsh-remote `GET /dsh-remote/git-workspace`):
    * branch + dirty state of the REMOTE repo behind a mirror workspace —
    * the mirror's local `.git` does not exist, so the local probe alone can

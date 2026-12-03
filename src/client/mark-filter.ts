@@ -4,7 +4,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { FolderRowNode, ForestResult } from './model.ts'
 
 /** Global workspace membership filter; independent from search and ordering. */
-export type MarkFilter = 'all' | 'todo' | 'favorite'
+export type MarkFilter = 'all' | 'todo' | 'favorite' | 'archived'
 
 /** Only the workspace membership account is needed, not its presentation. */
 export type WorkspaceSummary = Pick<WorkspaceView, 'workspaceId' | 'sessionIds'>
@@ -28,7 +28,7 @@ export function deriveMarkedWorkspaceIds(
   archived: readonly SessionId[],
   state: SessionMarkState,
 ): ReadonlySet<string> | undefined {
-  if (filter === 'all') return undefined
+  if (filter === 'all' || filter === 'archived') return undefined
   const marked = new Set(filter === 'todo' ? state.todoSessionIds : state.favoriteSessionIds)
   const archivedIds = new Set(archived)
   const matches = new Set<string>()

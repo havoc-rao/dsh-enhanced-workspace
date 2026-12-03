@@ -10,6 +10,7 @@ import {
   PERSISTENCE_LOCAL_FALLBACK_KEY,
   PERSISTENCE_SAVE_ENDPOINT,
 } from '../shared/persistence.ts'
+import { AVAILABILITY_ENDPOINT, isAvailabilityResult } from '../shared/availability.ts'
 
 /**
  * Git-probe face over the plugin Connection channel: route `git/probe` to
@@ -30,6 +31,31 @@ export function createGitProbe(getConnection: () => ConnectionHandle | undefined
       return candidate
     } catch (error) {
       console.warn('dsh-enhanced-workspace: git probe failed (git layer disabled)', error)
+      return null
+    }
+  }
+}
+
+/**
+ * Availability face over the plugin Connection channel: ask the host which
+ * Workspace directories are gone. Null means "unknown" (no connection, failed
+ * RPC, malformed value) — the caller must keep its last archive state instead
+ * of un-archiving everything on a failed probe.
+ * @param getConnection - resolves the live Connection handle at call time.
+ * @returns the probe over canonical Workspace paths.
+ */
+export function createAvailabilityProbe(
+  getConnection: () => ConnectionHandle | undefined,
+): (paths: readonly string[]) => Promise<readonly string[] | null> {
+  return async (paths) => {
+    try {
+      const connection = getConnection()
+      if (connection === undefined) return null
+      const result = await connection.rpc.call(PERSISTENCE_CHANNEL, AVAILABILITY_ENDPOINT, { paths: [...paths] })
+      if (!result.ok) return null
+      return isAvailabilityResult(result.value) ? result.value.missing : null
+    } catch (error) {
+      console.warn('dsh-enhanced-workspace: workspace availability probe failed (archive stays manual)', error)
       return null
     }
   }
@@ -76,10 +102,14 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       if (!isPersistedViewState(parsed)) throw new TypeError('Invalid fallback workspace envelope')
       return decodeMembership(parsed)
     },
-    save: async state => {
+    save: async rawState => {
       // Do not let compatibility encoding turn malformed arrays into valid maps.
-      if (!isPersistedViewState(state)) throw new TypeError('Invalid workspace envelope save')
-      state = decodeMembership(state)
+      if (!isPersistedViewState(rawState)) throw new TypeError('Invalid workspace envelope save')
+      // The directory-missing archive is a cache of a live filesystem fact, not
+      // durable state: persisting it would hide a restored directory after a
+      // restart that never probes. It stays in the store only.
+      const { missingWorkspaceIds: _ephemeral, ...durable } = rawState
+      let state = decodeMembership(durable as EnhancedWorkspaceState)
       const connection = getConnection()
       if (connection === undefined) throw new Error('Connection unavailable during envelope save')
       let result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, { state })

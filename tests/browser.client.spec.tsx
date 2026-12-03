@@ -702,6 +702,14 @@ describe('global mark filter', () => {
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
   })
   afterEach(() => { vi.unstubAllGlobals() })
+  it('gives every mark-filter row a leading icon', async () => {
+    await renderBrowser()
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    for (const label of [zh.markFilterAll, zh.markFilterTodo, zh.markFilterFavorite, zh.markFilterArchived]) {
+      expect(menuItemByText(label)?.querySelector('svg'), `${label} has a leading glyph`).not.toBeNull()
+    }
+  })
+
   it('filters workspaces from view options, composes search, and updates when marks clear', async () => {
     const props = await renderBrowser()
     act(() => { instance.actions.setSessionTodo('s1', true); instance.actions.setSessionFavorite('s7', true) })
@@ -2297,7 +2305,9 @@ describe('search: in-place filter of the original dirs list', () => {
   it('a query matching nothing shows the no-match hint instead of a blank area', async () => {
     await renderBrowser()
     typeText(searchInput(), '不存在的关键词')
-    expect(container.querySelector('[class*="searchStatus"]')?.textContent).toContain(zh.searchNoMatches)
+    const emptyState = container.querySelector('[class*="emptyState"]')
+    expect(emptyState?.textContent).toContain(zh.searchNoMatches)
+    expect(emptyState?.querySelector('svg'), 'the hint carries its glyph').not.toBeNull()
     expect(container.querySelectorAll('[role="treeitem"]')).toHaveLength(0)
   })
 
@@ -2389,7 +2399,7 @@ describe('rail fold (shell collapse parity)', () => {
     await rerenderWith({ wide: true })
     expect(treeRowByText('绘画收集'), 'the in-progress filter survives the fold').toBeDefined()
     expect(treeRowByText('文档')).toBeUndefined()
-    expect(container.querySelector('[class*="searchStatus"]'), 'a blank query is not forced').toBeNull()
+    expect(container.querySelector('[class*="emptyState"]'), 'a blank query is not forced').toBeNull()
 
     // Clearing the restored input restores the whole tree.
     typeText(container.querySelector<HTMLInputElement>('input[type="search"]')!, '')
@@ -3203,5 +3213,95 @@ describe('hover cards (built-in ui-workspace parity)', () => {
     } finally {
       vi.useRealTimers()
     }
+  })
+})
+
+describe('workspace archive', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  const rowMenu = (name: string) =>
+    treeRowByText(name)!.querySelector<HTMLButtonElement>(`button[aria-label="${zh.rowMenuAria.replace('{name}', name)}"]`)!
+
+  it('auto-archives a Workspace whose directory is missing and restores it when the directory returns', async () => {
+    await renderBrowser()
+    expect(treeRowByText('文档')).toBeDefined()
+    let missing: readonly string[] = ['/projects/w-docs']
+    await rerenderWith({ probeWorkspaceAvailability: vi.fn(async () => missing) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual(['w-docs'])
+    expect(treeRowByText('文档')).toBeUndefined()
+    expect(treeRowByText('绘画收集')).toBeDefined()
+    // The probe is the only writer of the automatic account: a restored
+    // directory lifts the archive without touching the explicit one.
+    missing = []
+    await rerenderWith({ probeWorkspaceAvailability: vi.fn(async () => missing) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual([])
+    expect(treeRowByText('文档')).toBeDefined()
+  })
+
+  it('archives from the row menu, lists archived rows under the view-options filter, and unarchives', async () => {
+    await renderBrowser()
+    click(rowMenu('文档'))
+    click(menuItemByText(zh.archiveWorkspace)!)
+    expect(instance.store.getSnapshot().archivedWorkspaceIds).toEqual(['w-docs'])
+    expect(treeRowByText('文档')).toBeUndefined()
+
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.markFilterArchived)!)
+    expect(buttonByAria(zh.viewOptionsLabel)?.getAttribute('data-mark-filter')).toBe('archived')
+    expect(treeRowByText('文档')).toBeDefined()
+    expect(treeRowByText('绘画收集')).toBeUndefined()
+
+    click(rowMenu('文档'))
+    click(menuItemByText(zh.unarchiveWorkspace)!)
+    expect(instance.store.getSnapshot().archivedWorkspaceIds).toEqual([])
+    const archivedEmpty = container.querySelector('[role="status"]')
+    expect(archivedEmpty?.textContent).toBe(zh.archivedEmpty)
+    expect(archivedEmpty?.querySelector('svg'), 'the archive empty state carries its glyph').not.toBeNull()
+
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.markFilterAll)!)
+    expect(treeRowByText('文档')).toBeDefined()
+  })
+
+  it('names the search, not the archive, when a query empties the archived view', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.setWorkspaceArchived(W('w-docs'), true) })
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.markFilterArchived)!)
+    typeText(container.querySelector<HTMLInputElement>('input[type="search"]')!, '不存在的关键词')
+    expect(container.querySelector('[role="status"]')?.textContent).toBe(zh.searchNoMatches)
+  })
+
+  it('never watches terminals or probes git for an archived Workspace', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.setWorkspaceArchived(W('w-docs'), true) })
+    const getWorkspaceTerminalSummary = vi.fn(async (_scope: { sessionId: string; cwd?: string }) => ({ total: 0, busy: 0, idle: 0, unknown: 0, exited: 0 }))
+    await rerenderWith({ workspaceTerminals: {
+      getService: () => ({ features: ['workspaceTerminalSummary'], getWorkspaceTerminalSummary, openTab: vi.fn() }),
+      subscribe: () => () => {},
+    } })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    const scopes = getWorkspaceTerminalSummary.mock.calls
+      .map(call => (call[0] as { sessionId: string }).sessionId)
+    expect(scopes).toContain('s1')
+    expect(scopes).not.toContain('s7')
+    const probed = (latestProps.probeGit as unknown as { mock: { calls: [readonly string[]][] } }).mock.calls
+    expect(probed.at(-1)?.[0] ?? []).not.toContain('/projects/w-docs')
+  })
+
+  it('disables unarchive while the directory is missing (the next probe would re-archive)', async () => {
+    await renderBrowser()
+    await rerenderWith({ probeWorkspaceAvailability: vi.fn(async () => ['/projects/w-docs']) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.markFilterArchived)!)
+    click(rowMenu('文档'))
+    const entry = menuItemByText(zh.unarchiveWorkspaceMissing) as HTMLButtonElement | undefined
+    expect(entry?.disabled).toBe(true)
   })
 })

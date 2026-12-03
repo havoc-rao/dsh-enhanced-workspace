@@ -622,6 +622,9 @@ export function adoptWorkspaceIn(folders: FolderTree, workspaceId: WorkspaceId, 
 export interface LiveKeysSlice {
   /** Optional only for legacy callers; pruning preserves the stored pin order. */
   pinnedWorkspaceIds?: WorkspaceId[]
+  /** Optional only for legacy callers; the archive accounts are pruned like pins. */
+  archivedWorkspaceIds?: WorkspaceId[]
+  missingWorkspaceIds?: WorkspaceId[]
   folders: FolderTree
   folderExpansion: Record<string, boolean>
   recentTouchById: Record<string, number>
@@ -649,6 +652,8 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
   const deadWorkspaceChild = (record: FolderRecord): boolean =>
     record.children.some(child => child.kind === 'workspace' && !live.has(child.id as string))
   if (!(state.pinnedWorkspaceIds ?? []).some(id => !live.has(id))
+    && !(state.archivedWorkspaceIds ?? []).some(id => !live.has(id))
+    && !(state.missingWorkspaceIds ?? []).some(id => !live.has(id))
     && !pruneWorkspaceKeys(state.recentTouchById)
     && !pruneWorkspaceKeys(state.groupExpansion)
     && !pruneWorkspaceKeys(state.sessionOrderByAccount)
@@ -671,6 +676,8 @@ export function retainLiveKeys(state: LiveKeysSlice, liveWorkspaceIds: readonly 
     Object.fromEntries(Object.entries(map).filter(([key]) => isLiveKey(key)))
   return {
     pinnedWorkspaceIds: (state.pinnedWorkspaceIds ?? []).filter(id => live.has(id)),
+    archivedWorkspaceIds: (state.archivedWorkspaceIds ?? []).filter(id => live.has(id)),
+    missingWorkspaceIds: (state.missingWorkspaceIds ?? []).filter(id => live.has(id)),
     folders,
     folderExpansion: state.folderExpansion,
     recentTouchById: keep(state.recentTouchById) as Record<string, number>,
@@ -698,6 +705,10 @@ export interface PersistedViewState {
   completionReadAtById?: Record<string, number>
   /** Workspace pins in first-pinned order; omitted in legacy envelopes (restored as []). */
   pinnedWorkspaceIds?: WorkspaceId[]
+  /** Workspaces the user archived explicitly; omitted in legacy envelopes (restored as []). */
+  archivedWorkspaceIds?: WorkspaceId[]
+  /** Workspaces archived because their directory is gone; the next probe that finds it clears the id. */
+  missingWorkspaceIds?: WorkspaceId[]
   /** The folder tree (root record included); display order = the records' unified
    *  child accounts (subfolders and workspaces interleaved). */
   folders: FolderTree
@@ -757,6 +768,14 @@ export function isPersistedViewState(value: unknown): value is PersistedViewStat
     && (!Array.isArray(value.pinnedWorkspaceIds)
       || !value.pinnedWorkspaceIds.every(id => typeof id === 'string')
       || new Set(value.pinnedWorkspaceIds).size !== value.pinnedWorkspaceIds.length)) return false
+  if ('archivedWorkspaceIds' in value
+    && (!Array.isArray(value.archivedWorkspaceIds)
+      || !value.archivedWorkspaceIds.every(id => typeof id === 'string')
+      || new Set(value.archivedWorkspaceIds).size !== value.archivedWorkspaceIds.length)) return false
+  if ('missingWorkspaceIds' in value
+    && (!Array.isArray(value.missingWorkspaceIds)
+      || !value.missingWorkspaceIds.every(id => typeof id === 'string')
+      || new Set(value.missingWorkspaceIds).size !== value.missingWorkspaceIds.length)) return false
   if (value.groupBy !== 'workspace' && value.groupBy !== 'repo' && value.groupBy !== 'flat') return false
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
   if (!isBooleanMap(value.folderExpansion) || !isBooleanMap(value.groupExpansion)) return false
@@ -934,6 +953,8 @@ export function restoredState(
   const retained = retainLiveKeys(
     {
       pinnedWorkspaceIds: envelope.pinnedWorkspaceIds ?? [],
+      archivedWorkspaceIds: envelope.archivedWorkspaceIds ?? [],
+      missingWorkspaceIds: envelope.missingWorkspaceIds ?? [],
       folders,
       folderExpansion: keptExpansion,
       recentTouchById: envelope.recentTouchById,
@@ -949,6 +970,7 @@ export function restoredState(
     todoSessionIds: [...(envelope.todoSessionIds ?? [])],
     completionReadAtById: { ...(envelope.completionReadAtById ?? {}) },
     pinnedWorkspaceIds: retained.pinnedWorkspaceIds ?? [],
+    archivedWorkspaceIds: retained.archivedWorkspaceIds ?? [],
     folders: retained.folders,
     folderExpansion: retained.folderExpansion,
     recentTouchById: retained.recentTouchById,
