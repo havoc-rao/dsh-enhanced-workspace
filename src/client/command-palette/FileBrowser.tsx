@@ -124,8 +124,8 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
   }
   return <div className={css.browser} data-stage={stage} data-preview={!!showPreview}>
       {!workspace && <p role="alert">{text.unavailable}</p>}
-      {!shell && <input aria-label={text.filter} placeholder={text.filter} value={search} onChange={event => setSearch(event.target.value)} />}
       {workspace && <section className={css.files} aria-label={workspace.displayTitle}>
+        {!shell && <input aria-label={text.filter} placeholder={text.filter} value={search} onChange={event => setSearch(event.target.value)} />}
         <header className={css.treeHeader}>
           <span className={css.workspaceBadge} aria-hidden="true"><IconWorkspaceTreeOutlineRegular size={18} /></span>
           <div className={css.workspaceInfo}>

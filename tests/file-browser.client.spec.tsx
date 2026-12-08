@@ -265,6 +265,8 @@ describe('workspace file browser public explorer consumer', () => {
     try {
       await act(async () => select(explorer, file, false))
       expect(view.container.querySelector('section[data-file-preview]')).not.toBeNull()
+      // The split layout hook: tree and preview become sibling columns when wide.
+      expect(view.container.querySelector('[data-stage=tree]')?.getAttribute('data-preview')).toBe('true')
       expect(adapter.browse).not.toHaveBeenCalled()
       await previewDelay()
       expect(adapter.browse).toHaveBeenCalledWith({ workspaceId: 'other', path: 'src/a.ts', preview: true }, expect.any(AbortSignal))
@@ -292,7 +294,9 @@ describe('workspace file browser public explorer consumer', () => {
       expect(view.container.querySelector('section[data-file-preview]')).toBeNull()
       await view.click(browserZh.togglePreview); await previewDelay()
       expect(adapter.browse).toHaveBeenCalledTimes(1)
+      expect(view.container.querySelector('[data-stage=tree]')?.getAttribute('data-preview')).toBe('true')
       await view.click(browserZh.togglePreview)
+      expect(view.container.querySelector('[data-stage=tree]')?.getAttribute('data-preview')).toBe('false')
       await act(async () => explorer.props().picker!.onSelect(directory, true))
       await previewDelay()
       expect(adapter.browse).toHaveBeenCalledTimes(1)

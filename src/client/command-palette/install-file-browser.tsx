@@ -38,7 +38,9 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
       placeholder: text().filter, query,
       actionsTargetLabel: state?.target?.path ?? '',
       scrollMode: 'contained',
-      width: 'compact',
+      // File browsing pairs the tree with a side-by-side preview; the palette's
+      // widest card keeps both columns usable (the browser stacks when narrow).
+      width: 'expanded',
       canGoBack: false, canAccept: !!state?.target?.selected,
       acceptLabel: state?.target?.directory ? text().openDirectory : text().insert,
       footerText: state ? `${state.count}` : '', status: 'ready' }

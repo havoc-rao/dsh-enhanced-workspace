@@ -204,7 +204,7 @@ describe('file browser palette panel', () => {
       expect(panel.getSnapshot().footerText).toBe('2')
       expect(call).not.toHaveBeenCalled()
       expect(container.querySelector('[data-stage=tree]')).not.toBeNull()
-      expect(panel.getSnapshot()).toMatchObject({ scrollMode: 'contained', width: 'compact', canAccept: false })
+      expect(panel.getSnapshot()).toMatchObject({ scrollMode: 'contained', width: 'expanded', canAccept: false })
       expect(container.querySelector('[data-mode=picker]')).toBeNull()
       expect(container.querySelector('[data-reference-footer]')).toBeNull()
       // Root Actions follow the shared convention: inserts first, copy last, view toggles last.
@@ -237,7 +237,7 @@ describe('file browser palette panel', () => {
       expect(container.querySelector('[data-stage=tree]')).not.toBeNull()
       expect(container.querySelector('[data-stage=preview]')).toBeNull()
       expect(container.querySelector('section[data-file-preview]')).not.toBeNull()
-      expect(panel.getSnapshot()).toMatchObject({ width: 'compact', acceptLabel: browserZh.insert, canAccept: true })
+      expect(panel.getSnapshot()).toMatchObject({ width: 'expanded', acceptLabel: browserZh.insert, canAccept: true })
       const actions = panel.getActions!()
       expect(actions.map(action => action.id)).toEqual(['create-new-session', 'open-recent-session', 'insert-reference', 'copy-absolute-path', 'toggle-hidden-files', 'toggle-content-preview'])
       expect(container.querySelector(`header button[aria-label="${browserZh.togglePreview}"]`)).toBeNull()
