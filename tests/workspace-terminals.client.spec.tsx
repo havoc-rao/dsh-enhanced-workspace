@@ -8,6 +8,7 @@ import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/cl
 import {
   WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals,
   resolveWorkspaceTerminalService, isWorkspaceTerminalSummary, createWorkspaceTerminalSource,
+  isWorkspaceTerminalDisconnected,
   type WorkspaceTerminalSource, type WorkspaceTerminalSummary,
 } from '../src/client/workspace-terminals.tsx'
 import type { EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
@@ -79,19 +80,19 @@ describe('workspace terminal controls', () => {
     const empty = { total: 0, busy: 0, idle: 0, unknown: 0, exited: 4 }
     await render({ source, items: [workspace('a'), workspace('b'), workspace('c')] })
     expect(buttons()).toHaveLength(0)
-    act(() => { for (const listener of listeners) listener.fail({ code: 'DISCONNECTED' }) })
+    act(() => { for (const listener of listeners) listener.fail({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1006 }) })
     expect(buttons()).toHaveLength(0)
     act(() => { for (const listener of listeners) listener.emit(empty) })
     act(() => { for (const listener of listeners) listener.fail({ code: 'RETRIES_EXHAUSTED' }) })
     expect(buttons()).toHaveLength(0)
     act(() => listeners[1]!.emit(summary(2)))
     expect(buttons()).toHaveLength(1)
-    act(() => listeners[1]!.fail({ code: 'DISCONNECTED' }))
+    act(() => listeners[1]!.fail({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1006 }))
     expect(buttons()).toHaveLength(1)
     expect(buttons()[0]!.querySelector('span')).toBeNull()
     act(() => listeners[1]!.emit(empty))
     expect(buttons()).toHaveLength(0)
-    act(() => listeners[1]!.fail({ code: 'DISCONNECTED' }))
+    act(() => listeners[1]!.fail({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1006 }))
     expect(buttons()).toHaveLength(0)
   })
   it.each(['management', 'provider'])('silences unavailable %s without hiding real failures or blocking recovery', async kind => {
@@ -242,7 +243,7 @@ describe('workspace terminal controls', () => {
     await render({ source })
     act(() => listeners[0]!.emit(summary(7)))
     act(() => listeners[0]!.fail(Object.assign(new Error('Remote terminal unavailable'), {
-      code: 'DISCONNECTED', status: 503, retryable: true,
+      code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1006,
     })))
     expect(warn).not.toHaveBeenCalled()
     expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')).toBeNull()
@@ -261,7 +262,7 @@ describe('workspace terminal controls', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { api, listeners } = streamingService()
     await render({ source: { getService: () => api, subscribe: () => () => {} } })
-    act(() => listeners[0]!.fail({ code: 'DISCONNECTED', status: 503, retryable: true }))
+    act(() => listeners[0]!.fail({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1006 }))
     const error = Object.assign(new Error('Remote terminal unavailable'), { code: 'UNAVAILABLE', status: 503, retryable: true })
     act(() => { listeners[0]!.fail(error); listeners[0]!.fail(error) })
     expect(warn).toHaveBeenCalledTimes(1)
@@ -273,7 +274,7 @@ describe('workspace terminal controls', () => {
   it('retries legacy disconnected reads and recovers without fabricating zero terminals', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const api = service()
-    api.getWorkspaceTerminalSummary.mockRejectedValueOnce({ code: 'DISCONNECTED', status: 503, retryable: true })
+    api.getWorkspaceTerminalSummary.mockRejectedValueOnce({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1006 })
     await render({ source: { getService: () => api, subscribe: () => () => {} } })
     expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "])')).toBeNull()
     expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')).toBeNull()
@@ -285,6 +286,8 @@ describe('workspace terminal controls', () => {
   it.each([
     { code: 'DISCONNECTED', status: 403, retryable: true },
     { code: 'DISCONNECTED', retryable: false },
+    { code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', status: 403 },
+    { code: 'TERMINAL_SUBSCRIPTION_ERROR', retryable: false },
     { code: 'CLOSED', status: 503 },
     { code: 'RETRIES_EXHAUSTED', status: 403, retryable: false },
     new Error('Remote terminal unavailable'),
@@ -451,6 +454,20 @@ describe('workspace terminal controls', () => {
     expect(isWorkspaceTerminalSummary(summary(0, 8))).toBe(true)
     expect(isWorkspaceTerminalSummary({ ...summary(), total: 99 })).toBe(false)
     expect(isWorkspaceTerminalSummary({ ...summary(), busy: -1 })).toBe(false)
+  })
+  it('classifies only producer-typed transport disconnects as the expected offline state', () => {
+    expect(isWorkspaceTerminalDisconnected({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1006 })).toBe(true)
+    expect(isWorkspaceTerminalDisconnected({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', retryable: true, closeCode: 1013 })).toBe(true)
+    expect(isWorkspaceTerminalDisconnected({ code: 'DISCONNECTED' })).toBe(true)
+    // Policy refusals and real source failures stay diagnostic.
+    expect(isWorkspaceTerminalDisconnected({ code: 'TERMINAL_SUBSCRIPTION_DISCONNECTED', status: 403 })).toBe(false)
+    expect(isWorkspaceTerminalDisconnected({ code: 'FORBIDDEN', status: 403, retryable: false })).toBe(false)
+    expect(isWorkspaceTerminalDisconnected({ code: 'TERMINAL_SUBSCRIPTION_ERROR', retryable: false })).toBe(false)
+    expect(isWorkspaceTerminalDisconnected({ code: 'CLOSED', status: 503 })).toBe(false)
+    expect(isWorkspaceTerminalDisconnected({ code: 'UNAVAILABLE', status: 503, retryable: true })).toBe(false)
+    // Wording alone never proves a transport state.
+    expect(isWorkspaceTerminalDisconnected(new Error('Workspace terminal subscription disconnected (1006); reconnecting'))).toBe(false)
+    expect(isWorkspaceTerminalDisconnected(undefined)).toBe(false)
   })
   it('renders upper-corner busy count and opens only scoped panel without row click/drag', async () => {
     const api = service()

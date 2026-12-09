@@ -86,10 +86,16 @@ export function isWorkspaceTerminalPolicyError(error: unknown): boolean {
     || (typeof item.code === 'string' && /^(?:FORBIDDEN|UNAUTHORIZED|PERMISSION_DENIED|ACCESS_DENIED|AUTH_REQUIRED)$/i.test(item.code))
 }
 
-/** Only the typed disconnected state is expected; generic UNAVAILABLE stays diagnostic. */
+/** Transport-disconnect codes a producer may report. betterSidebar's workspace
+ * catalog WebSocket watch emits `TERMINAL_SUBSCRIPTION_DISCONNECTED` for every
+ * close it will retry (sleep/wake 1006, host restart, backpressure 1013);
+ * `DISCONNECTED` stays accepted as the legacy provider alias. A message-only
+ * error, `CLOSED` or generic UNAVAILABLE/503 is never read as this state. */
+const DISCONNECT_CODE = /^(?:TERMINAL_SUBSCRIPTION_)?DISCONNECTED$/i
 export function isWorkspaceTerminalDisconnected(error: unknown): boolean {
   if (error === null || typeof error !== 'object' || isWorkspaceTerminalPolicyError(error)) return false
-  return (error as { code?: unknown }).code === 'DISCONNECTED'
+  const code = (error as { code?: unknown }).code
+  return typeof code === 'string' && DISCONNECT_CODE.test(code)
 }
 
 /** retryable=false also describes an exhausted budget, not necessarily permission denial. */
