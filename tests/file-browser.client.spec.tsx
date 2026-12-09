@@ -271,6 +271,8 @@ describe('workspace file browser public explorer consumer', () => {
       await previewDelay()
       expect(adapter.browse).toHaveBeenCalledWith({ workspaceId: 'other', path: 'src/a.ts', preview: true }, expect.any(AbortSignal))
       expect(view.container.textContent).toContain('export const answer = 42')
+      // .ts maps to the shared TypeScript grammar: tokens carry the app's shiki colors.
+      expect(view.container.querySelector('section[data-file-preview] pre span[style*="--shiki-token"]')).not.toBeNull()
       await act(async () => explorer.props().picker!.onAccept(file, false))
       expect(adapter.insert).toHaveBeenCalledWith(file, false, 'a.ts')
       expect(view.container.textContent).toContain(browserZh.stale)

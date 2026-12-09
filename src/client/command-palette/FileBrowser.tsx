@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { IconWorkspaceTreeOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
+import { IconWorkspaceTreeOutlineRegular, languageForPath, useCodeHighlighter } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { BrowserEntry, BrowserRequest, BrowserResult } from '../../shared/file-browser.ts'
 import type { WorkspaceRecord } from './provider.ts'
 import css from './FileBrowser.module.css'
@@ -99,6 +99,24 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
     else setError(text.stale)
   }
   const showPreview = previewEnabled && workspace && selected && !selected.directory
+  // The platform's shared shiki highlighter: the same grammar table, lazy
+  // loading and `--shiki-*` theme variables as every DSH code surface, so the
+  // preview matches the app's code colors instead of inventing its own.
+  const language = selected && !selected.directory ? languageForPath(selected.path) : undefined
+  const highlight = useCodeHighlighter(language)
+  // Tokenize once per preview text/language; a lazily loaded grammar re-renders
+  // through the hook's subscription and re-runs this memo with the grammar in place.
+  const highlighted = useMemo(() => (preview ? highlight(preview.text) : undefined), [preview, highlight])
+  // Keep the token elements identical across unrelated re-renders (search,
+  // counts, toggles) so a large preview never re-creates thousands of spans.
+  const codeBody = useMemo(() => {
+    if (!preview) return null
+    if (!highlighted) return preview.text
+    return highlighted.map((line, lineIndex) => <Fragment key={lineIndex}>
+      {lineIndex > 0 && '\n'}
+      {line.map((span, spanIndex) => <span key={spanIndex} style={span.style}>{span.text}</span>)}
+    </Fragment>)
+  }, [preview, highlighted])
   const target = workspace ? absoluteBrowserPath(workspace.path, selected?.path ?? '') : ''
   const stage = 'tree' as const
   useEffect(() => shell?.bind({
@@ -149,7 +167,7 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
         <small className={css.path} title={target}>{selected.path}</small>
         {previewError && <div role="alert">{previewError} <button onClick={() => setRevision(value => value + 1)}>{text.retry}</button></div>}
         {loading ? <p role="status">{text.loading}</p> : preview && <>
-          <pre>{preview.text}</pre>{preview.truncated && <p>{text.truncated}</p>}
+          <pre>{codeBody}</pre>{preview.truncated && <p>{text.truncated}</p>}
         </>}
       </section>}
     </div>
