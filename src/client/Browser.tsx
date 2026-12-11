@@ -730,6 +730,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const lastFavorites = useRef(state.favoriteSessionIds)
   const lastTodos = useRef(state.todoSessionIds)
   const lastCompletionReads = useRef(state.completionReadAtById)
+  const lastPins = useRef(state.pinnedWorkspaceIds)
   // Failed reads never authorize a write, including a later edit or reconnect.
   useEffect(() => {
     if (!persistedReady || workspaces.phase !== 'ready') return
@@ -739,7 +740,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         console.warn('dsh-enhanced-workspace: envelope save failed', error)
       })
     }
-    // Session tags and read acknowledgements are deliberate user actions:
+    // Session tags, read acknowledgements and pin edits are deliberate actions:
     // send now rather than losing a pending debounce on immediate refresh.
     const favoritesChanged = lastFavorites.current !== state.favoriteSessionIds
     lastFavorites.current = state.favoriteSessionIds
@@ -747,7 +748,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     lastCompletionReads.current = state.completionReadAtById
     const todosChanged = lastTodos.current !== state.todoSessionIds
     lastTodos.current = state.todoSessionIds
-    if (favoritesChanged || completionReadsChanged || todosChanged) {
+    const pinsChanged = lastPins.current !== state.pinnedWorkspaceIds
+    lastPins.current = state.pinnedWorkspaceIds
+    if (favoritesChanged || completionReadsChanged || todosChanged || pinsChanged) {
       save()
       return
     }
@@ -1690,6 +1693,8 @@ interface DragSeat {
   dragSources: readonly DragSource[]
   appendWorkspaceFolderId: FolderId | null
   onDragStart: (source: DragSource) => void
+  /** Optional row-level drop guard, used before claiming a native dragover. */
+  canDropAt?: (target: DropTarget) => boolean
   onDragOver: (target: DropTarget) => void
   onDragLeave: (kind: DropTarget['kind'], id: string) => void
   onDragEnd: () => void
@@ -2031,6 +2036,10 @@ function GroupedView(props: {
       clearDrag()
     }
   }
+  const dropZoneOf: DragSeat['dropZoneOf'] = (kind, id) => {
+    if (dragSource === null || dropTarget === null || dropTarget.kind !== kind || dropTarget.id !== id) return undefined
+    return dropTarget.zone
+  }
   const drag: DragSeat = {
     dragSource,
     dragSources,
@@ -2063,10 +2072,30 @@ function GroupedView(props: {
       clearDrag()
     },
     onDrop: handleRowDrop,
-    dropZoneOf: (kind, id) => {
-      if (dragSource === null || dropTarget === null || dropTarget.kind !== kind || dropTarget.id !== id) return undefined
-      return dropTarget.zone
+    dropZoneOf: (kind, id) => dragSection.current === 'all' ? dropZoneOf(kind, id) : undefined,
+  }
+  const canReorderAt = (sources: readonly DragSource[], target: DropTarget): boolean =>
+    target.kind === 'workspace' && target.zone !== 'on'
+    && !sources.some(source => source.kind === 'workspace' && source.id === target.id)
+  const pinnedDrag: DragSeat = {
+    ...drag,
+    onDragStart: source => {
+      const key = selectionKeyOf(source.kind, source.id)
+      if (!selected.has(key)) setSelected(new Set([key]))
+      // Selection keys are shared across sections, but a drag grabbed here
+      // only carries the selected shortcuts visible in Pinned.
+      setDragSources(selected.has(key) ? orderedDragSources(visiblePinnedRows, [], selected) : [source])
+      setDragSource(source)
     },
+    canDropAt: target => canReorderAt(dragSources, target),
+    onDrop: (source, target) => {
+      const sources = dragSources.length > 0 ? dragSources : [source]
+      if (canReorderAt(sources, target) && target.zone !== 'on') {
+        actions.moveWorkspacePins(sources.map(item => item.id as WorkspaceId), target.id as WorkspaceId, target.zone)
+      }
+      clearDrag()
+    },
+    dropZoneOf: (kind, id) => dragSection.current === 'pinned' ? dropZoneOf(kind, id) : undefined,
   }
   /** The indent-guide band under the pointer (null = none): while set, the
    *  whole vertical line of the hovered ancestor lights up across its
@@ -2090,7 +2119,7 @@ function GroupedView(props: {
         const section = sectionOf(event.target)
         const operation = section === undefined ? 'noop' : resolveSectionDrop(dragSection.current, section)
         setSectionHover(operation === 'pin' || operation === 'unpin' ? section ?? null : null)
-        if (operation === 'tree') return
+        if (operation === 'tree' || operation === 'reorder-pins') return
         event.stopPropagation()
         setDropTarget(null)
         if (dragSource.kind === 'workspace' && (operation === 'pin' || operation === 'unpin')) {
@@ -2102,7 +2131,7 @@ function GroupedView(props: {
         if (dragSource === null) return
         const section = sectionOf(event.target)
         const operation = section === undefined ? 'noop' : resolveSectionDrop(dragSection.current, section)
-        if (operation === 'tree') return
+        if (operation === 'tree' || operation === 'reorder-pins') return
         event.preventDefault()
         event.stopPropagation()
         if (dragSource.kind === 'workspace' && (operation === 'pin' || operation === 'unpin')) {
@@ -2113,10 +2142,23 @@ function GroupedView(props: {
         clearDrag()
       }}
       onDragLeave={event => {
-        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setSectionHover(null)
+        if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) {
+          setSectionHover(null)
+          setDropTarget(null)
+        }
       }}
       onDragEndCapture={() => clearDrag()}
-      onDragOver={event => { if (dragSource !== null) event.preventDefault() }}
+      onDragOver={event => {
+        if (dragSource === null) return
+        if (dragSection.current === 'pinned' && sectionOf(event.target) === 'pinned') {
+          // Only workspace rows claim a drop. Headers, session rows and gaps
+          // clear the insertion line and must not reorder shortcuts.
+          if (!event.defaultPrevented) setDropTarget(null)
+          if (event.dataTransfer !== null) event.dataTransfer.dropEffect = event.defaultPrevented ? 'move' : 'none'
+          return
+        }
+        event.preventDefault()
+      }}
       onDrop={event => {
         if (dragSource === null) return
         event.preventDefault()
@@ -2139,7 +2181,7 @@ function GroupedView(props: {
         <section data-workspace-section="pinned" aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
             <div className={css.sectionHeading}>
-              <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
+              <h3 className={css.sectionTitle} title={t('reorderPinnedWorkspaces')}>{t('pinnedWorkspaces')}</h3>
               <span className={css.sectionCount}>{visiblePinnedRows.length}</span>
             </div>
             <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
@@ -2151,7 +2193,7 @@ function GroupedView(props: {
           {visiblePinnedRows.map(leaf => (
             <LeafRow key={leaf.key} leaf={leaf} normalCurrentWash ancestors={[]} callbacks={callbacks}
               sessionSeat={sessionSeat} sessionsOverflow={props.sessionsOverflow}
-              onToggleOverflow={props.onToggleOverflow} drag={drag} select={select}
+              onToggleOverflow={props.onToggleOverflow} drag={pinnedDrag} select={select}
               guide={guide} now={now} git={props.git.probe} gitMarkers={props.git.markers}
               sessionsForGit={sessionCwdsByWorkspace(leaf.workspaceId)} expandedKeys={expandedKeys} />
           ))}
@@ -2358,6 +2400,7 @@ function GroupedView(props: {
             callbacks={callbacks}
             sessionSeat={sessionSeat}
             drag={drag}
+            pinnedDrag={pinnedDrag}
             select={select}
             sessionsForGit={sessionCwdsByWorkspace}
             expandedKeys={expandedKeys}
@@ -2799,12 +2842,14 @@ function LeafRow(props: {
   }
   const workspaceDragOver = (event: DragEvent<HTMLDivElement>): void => {
     if (props.drag.dragSource === null) return
-    event.preventDefault()
-    props.drag.onDragOver({
+    const target: DropTarget = {
       kind: 'workspace',
       id: leaf.workspaceId as string,
       zone: rowDropZone(event.currentTarget.getBoundingClientRect(), event.clientY),
-    })
+    }
+    if (props.drag.canDropAt?.(target) === false) return
+    event.preventDefault()
+    props.drag.onDragOver(target)
   }
   const workspaceDragLeave = (event: DragEvent<HTMLDivElement>): void => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -4014,12 +4059,14 @@ function leafRowModel(props: {
   }
   const workspaceDragOver = (event: DragEvent<HTMLDivElement>): void => {
     if (props.drag.dragSource === null) return
-    event.preventDefault()
-    props.drag.onDragOver({
+    const target: DropTarget = {
       kind: 'workspace',
       id: leaf.workspaceId as string,
       zone: rowDropZone(event.currentTarget.getBoundingClientRect(), event.clientY),
-    })
+    }
+    if (props.drag.canDropAt?.(target) === false) return
+    event.preventDefault()
+    props.drag.onDragOver(target)
   }
   const workspaceDragLeave = (event: DragEvent<HTMLDivElement>): void => {
     if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
@@ -4626,6 +4673,7 @@ function ServiceGroupedView(props: {
   callbacks: RowCallbacks
   sessionSeat: SessionRowSeat
   drag: DragSeat
+  pinnedDrag: DragSeat
   /** Multi-selection seat (⌘/Ctrl+click toggle; plain click clears). */
   select: SelectSeat
   sessionsForGit: (workspaceId: WorkspaceId | undefined) => readonly { id: SessionId; cwd?: string }[]
@@ -4818,7 +4866,7 @@ function ServiceGroupedView(props: {
         <section data-workspace-section="pinned" aria-label={t('pinnedWorkspaces')} className={`${css.section} ${css.sectionDivider}`}>
           <div className={css.sectionHeader}>
             <div className={css.sectionHeading}>
-              <h3 className={css.sectionTitle}>{t('pinnedWorkspaces')}</h3>
+              <h3 className={css.sectionTitle} title={t('reorderPinnedWorkspaces')}>{t('pinnedWorkspaces')}</h3>
               <span className={css.sectionCount}>{props.pinnedRows.length}</span>
             </div>
             <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
@@ -4830,7 +4878,7 @@ function ServiceGroupedView(props: {
           {props.fileTreeUi.renderFileTree({ treeKey: 'pinned', rows: props.pinnedRows.map(leaf => leafRowModel({
             leaf, normalCurrentWash: true, ancestors: [], callbacks: props.callbacks, sessionSeat: props.sessionSeat,
             sessionsOverflow: props.sessionsOverflow, onToggleOverflow: props.onToggleOverflow,
-            drag: props.drag, select: props.select, now: props.now, git: props.git.probe,
+            drag: props.pinnedDrag, select: props.select, now: props.now, git: props.git.probe,
             gitMarkers: props.git.markers, sessionsForGit: props.sessionsForGit(leaf.workspaceId),
             expandedKeys: props.expandedKeys, menu, fileTreeUi: props.fileTreeUi,
           })) })}

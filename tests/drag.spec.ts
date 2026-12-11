@@ -47,7 +47,7 @@ describe('section shortcut drops', () => {
     ['recents', 'all', 'noop'], ['recents', 'recents', 'noop'],
     ['recents', 'pinned', 'pin'], ['all', 'pinned', 'pin'],
     ['pinned', 'all', 'unpin'], ['pinned', 'recents', 'unpin'],
-    ['pinned', 'pinned', 'noop'], ['all', 'recents', 'noop'],
+    ['pinned', 'pinned', 'reorder-pins'], ['all', 'recents', 'noop'],
     ['all', 'all', 'tree'],
   ] as const)('%s → %s resolves to %s', (source, target, operation) => {
     expect(resolveSectionDrop(source, target)).toBe(operation)

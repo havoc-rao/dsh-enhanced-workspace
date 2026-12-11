@@ -135,6 +135,29 @@ describe('enhanced workspace store', () => {
     expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
   })
 
+  it('moves existing pins as a block without changing membership, folders or recency', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    for (const id of ['a', 'b', 'c', 'd', 'e']) {
+      instance.actions.adoptWorkspace(W(id))
+      instance.actions.setWorkspacePinned(W(id), true)
+    }
+    const before = instance.getSnapshot()
+    instance.actions.moveWorkspacePins([W('d'), W('b'), W('unpinned')], W('a'), 'before')
+    const after = instance.getSnapshot()
+    expect(after.pinnedWorkspaceIds).toEqual(['b', 'd', 'a', 'c', 'e'])
+    expect(after.folders).toBe(before.folders)
+    expect(after.recentTouchById).toBe(before.recentTouchById)
+
+    instance.actions.moveWorkspacePins([W('b'), W('d')], W('a'), 'before')
+    instance.actions.moveWorkspacePins([W('b'), W('d')], W('b'), 'after')
+    instance.actions.moveWorkspacePins([W('b')], W('missing'), 'after')
+    expect(instance.getSnapshot()).toBe(after)
+
+    const restored = createEnhancedWorkspaceStore().create()
+    restored.actions.restoreEnvelope(after, ['a', 'b', 'c', 'd', 'e'].map(W))
+    expect(restored.getSnapshot().pinnedWorkspaceIds).toEqual(['b', 'd', 'a', 'c', 'e'])
+  })
+
   it('restores pins and defaults old envelopes to an empty pin account', () => {
     const instance = createEnhancedWorkspaceStore().create()
     const envelope = structuredClone(instance.getSnapshot())

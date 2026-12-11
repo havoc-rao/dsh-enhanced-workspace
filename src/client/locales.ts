@@ -13,6 +13,7 @@ export const NS = 'enhancedWorkspace'
 export const zh = {
   workspaces: '工作区',
   pinnedWorkspaces: '顶置',
+  reorderPinnedWorkspaces: '在顶置区内拖动工作区可调整顺序',
   pinWorkspace: '顶置',
   unpinWorkspace: '取消顶置',
   markWorkspaceRead: '本工作区全部已阅',
@@ -164,6 +165,7 @@ export const zh = {
 export const en: Record<EnhancedWorkspaceKey, string> = {
   workspaces: 'Workspaces',
   pinnedWorkspaces: 'Pinned Spaces',
+  reorderPinnedWorkspaces: 'Drag Spaces within this section to reorder them',
   pinWorkspace: 'Pin Space',
   unpinWorkspace: 'Unpin Space',
   markWorkspaceRead: 'Mark this workspace as read',

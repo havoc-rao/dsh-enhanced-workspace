@@ -52,6 +52,8 @@ type EnhancedWorkspaceActions = {
   setSessionTodo: (draft: EnhancedWorkspaceState, sessionId: string, todo: boolean) => void
   /** Append a new pin without moving existing pins; unpin removes it without touching tree order. */
   setWorkspacePinned: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId, pinned: boolean) => void
+  /** Move existing pins as a block, preserving their relative order. */
+  moveWorkspacePins: (draft: EnhancedWorkspaceState, workspaceIds: readonly WorkspaceId[], anchor: WorkspaceId, zone: 'before' | 'after') => void
   /**
    * Set explicit archive membership. Unarchiving also drops the automatic
    * directory-missing mark, so a restored row returns the moment the user asks.
@@ -199,6 +201,16 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
         } else {
           draft.pinnedWorkspaceIds = ids.filter(id => id !== workspaceId)
         }
+      },
+      moveWorkspacePins: (draft, workspaceIds, anchor, zone) => {
+        const ids = draft.pinnedWorkspaceIds ?? []
+        const moving = new Set(workspaceIds)
+        if (moving.has(anchor) || !ids.includes(anchor)) return
+        const block = ids.filter(id => moving.has(id))
+        if (block.length === 0) return
+        const next = ids.filter(id => !moving.has(id))
+        next.splice(next.indexOf(anchor) + (zone === 'after' ? 1 : 0), 0, ...block)
+        if (next.some((id, index) => id !== ids[index])) draft.pinnedWorkspaceIds = next
       },
       setWorkspaceArchived: (draft, workspaceId, archived) => {
         const ids = draft.archivedWorkspaceIds ?? []

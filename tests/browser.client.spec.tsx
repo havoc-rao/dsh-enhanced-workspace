@@ -471,6 +471,41 @@ describe('Space cross-section drag (built-in rows)', () => {
     [...section(name)!.querySelectorAll<HTMLElement>('[role="treeitem"]')]
       .find(item => item.textContent?.includes(text))!
 
+  it('reorders pins before or after a row and only previews in the pinned section', async () => {
+    await renderBrowser()
+    act(() => {
+      instance.actions.setWorkspacePinned(W('w-art'), true)
+      instance.actions.setWorkspacePinned(W('w-docs'), true)
+    })
+    const before = instance.getSnapshot().folders
+    const art = row('pinned', '绘画收集')
+    const docs = row('pinned', '文档')
+    stubRect(art, 0, 48)
+    dragStart(docs)
+    dragOver(art, 8)
+    expect(art.matches('[class*="dropBefore"]')).toBe(true)
+    expect(row('recents', '绘画收集').matches('[class*="dropBefore"]')).toBe(false)
+    expect(row('all', '绘画收集').matches('[class*="dropBefore"]')).toBe(false)
+
+    const heading = section('pinned')!.querySelector('h3')!
+    dragOver(heading, 8)
+    expect(art.matches('[class*="dropBefore"]')).toBe(false)
+    dropOn(heading, 8)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-art'), W('w-docs')])
+
+    dragStart(docs)
+    dropOn(art, 8)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-docs'), W('w-art')])
+    expect(section('pinned')!.querySelector('[role="treeitem"]')).toBe(docs)
+
+    dragStart(docs)
+    dragOver(art, 40)
+    expect(art.matches('[class*="dropAfter"]')).toBe(true)
+    dropOn(art, 40)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-art'), W('w-docs')])
+    expect(instance.getSnapshot().folders).toBe(before)
+  })
+
   it.each(['recents', 'all'] as const)('keeps the %s native source mounted and layout stable with empty and populated pins', async (sourceSection) => {
     await renderBrowser()
     for (const populated of [false, true]) {

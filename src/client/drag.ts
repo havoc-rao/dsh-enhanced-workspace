@@ -43,8 +43,8 @@ import {
 export type WorkspaceSection = 'pinned' | 'recents' | 'all'
 
 /** Only drops entirely inside All may resolve directory moves. */
-export function resolveSectionDrop(source: WorkspaceSection, target: WorkspaceSection): 'pin' | 'unpin' | 'tree' | 'noop' {
-  if (target === 'pinned') return source === 'pinned' ? 'noop' : 'pin'
+export function resolveSectionDrop(source: WorkspaceSection, target: WorkspaceSection): 'pin' | 'unpin' | 'reorder-pins' | 'tree' | 'noop' {
+  if (target === 'pinned') return source === 'pinned' ? 'reorder-pins' : 'pin'
   if (source === 'pinned') return 'unpin'
   return source === 'all' && target === 'all' ? 'tree' : 'noop'
 }

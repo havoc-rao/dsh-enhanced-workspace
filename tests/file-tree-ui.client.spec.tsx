@@ -323,6 +323,45 @@ describe('Space cross-section drag (framework rows)', () => {
     [...section(name)!.querySelectorAll<HTMLElement>('[role="treeitem"]')]
       .find(item => item.textContent?.includes(text))!
 
+  it('reorders selected visible pins as a block and saves the order immediately', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    workspacesState = { ...WORKSPACES_STATE, items: [...WORKSPACES,
+      workspace('w-notes', '便签', []), workspace('w-tmp', '临时', []), workspace('w-hidden', '隐藏', []),
+    ] }
+    const props = await renderBrowser()
+    act(() => {
+      for (const id of ['w-art', 'w-notes', 'w-docs', 'w-hidden']) instance.actions.setWorkspacePinned(W(id), true)
+      instance.actions.setWorkspaceArchived(W('w-hidden'), true)
+    })
+    const before = instance.getSnapshot().folders
+    const art = row('pinned', '绘画收集')
+    const docs = row('pinned', '文档')
+    const notes = row('pinned', '便签')
+    for (const item of [art, docs, row('all', '临时')]) {
+      act(() => { item.dispatchEvent(new MouseEvent('click', { bubbles: true, metaKey: true })) })
+    }
+    stubRect(notes, 0, 48)
+    dragStart(art)
+    dragOver(notes, 40)
+    expect(notes.matches('[class*="rowDropAfter"]')).toBe(true)
+    expect(row('all', '便签').matches('[class*="rowDropAfter"]')).toBe(false)
+    dragOver(docs, 40)
+    expect(notes.matches('[class*="rowDropAfter"]')).toBe(false)
+    expect(docs.matches('[class*="rowDropAfter"]')).toBe(false)
+    dropOn(docs, 40)
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual(['w-art', 'w-notes', 'w-docs', 'w-hidden'])
+
+    vi.mocked(props.persistence.save).mockClear()
+    dragStart(art)
+    dragOver(notes, 40)
+    dropOn(notes, 40)
+    const order = ['w-notes', 'w-art', 'w-docs', 'w-hidden']
+    expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual(order)
+    expect(section('pinned')!.querySelector('[role="treeitem"]')).toBe(notes)
+    expect(instance.getSnapshot().folders).toBe(before)
+    expect(props.persistence.save).toHaveBeenCalledWith(expect.objectContaining({ pinnedWorkspaceIds: order }))
+  })
+
   it.each(['recents', 'all'] as const)('keeps the %s native source mounted and layout stable with empty and populated pins', async (sourceSection) => {
     fileTreeUiSeat = makeFileTreeUiService()
     await renderBrowser()
