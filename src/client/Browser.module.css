@@ -54,7 +54,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 12px 4px 0;
+  padding-block: 8px 4px;
   flex: none;
 }
 
@@ -137,7 +137,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 12px 8px;
+  padding-block: 4px 8px;
   flex: none;
 }
 
@@ -283,31 +283,27 @@
 }
 
 .scroll {
-  /* Slimmer bar than the global 8px: rebinds the width variable so the
-     padding-right formula below stays exact, and restates the WebKit bar's
-     layout width like ui-theme's scrollbar.css does. */
-  --dsh-scrollbar-width: 6px;
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  /* Scrollbar seats at the sidebar edge: 2px from the shell's right edge
-     (the region seat cancels the shell inset), content keeps the shell's
-     12px inset with or without the bar — the stable gutter reserves the
-     bar's width, so showing/hiding the thumb never moves a row. Same
-     geometry split as ui-workspace's WorkspaceBrowser .list. */
-  margin-right: 2px;
-  padding-right: calc(
-    var(--dsh-sidebar-inline-padding, 12px)
-    - var(--dsh-scrollbar-width, 8px)
-    - 2px
-  );
   padding-bottom: 12px;
-  scrollbar-gutter: stable;
+  /* Keep the list centered even if the UA chooses the scrollbar width. */
+  scrollbar-gutter: stable both-edges;
 }
 
-.scroll::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@supports selector(::-webkit-scrollbar) {
+  .wide .scroll {
+    /* The slot already has equal insets. Put the fixed-width classic bar
+       in the shell's trailing inset instead of taking width from the rows. */
+    --dsh-scrollbar-width: 6px;
+    margin-inline-end: calc(-1 * var(--dsh-scrollbar-width));
+    scrollbar-gutter: stable;
+  }
+
+  .wide .scroll::-webkit-scrollbar {
+    width: var(--dsh-scrollbar-width);
+    height: var(--dsh-scrollbar-width);
+  }
 }
 
 /* Rail variant (own .rail class from the shell's `wide` owner share — the
@@ -348,10 +344,9 @@
 }
 
 .rail .scroll {
-  margin-right: 0;
-  padding-right: 0;
   padding-bottom: 0;
   overflow: hidden;
+  scrollbar-gutter: auto;
 }
 
 /* Wide-only content fades back in on expand remount (mirrors the shell). */
@@ -468,8 +463,7 @@
 
 .workspaceRow,
 .folderRow {
-  /* The right inset comes from the scroll container (padding-right), not
-     per row; the left inset is inline (rowIndent). */
+  /* The sidebar supplies the outer inset; rowIndent handles tree nesting. */
   padding: 3px 0 3px 12px;
   /* The row's regular height is set by its tallest content — the 24px
      row-action icon button (.iconButton) plus this row's 3px × 2 padding —
