@@ -136,6 +136,26 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   会话的标记筛 workspace，排除归档、blank、subagent；保留目录祖先和原顺序，
   不改变展开状态，命中工作区仍展示其全部会话。与搜索叠加，置顶、仓库分组、
   平铺及 fileTreeUi 同步过滤；筛选是本次视图状态，不写持久化信封。
+- 视图选项的「筛选会话」对齐原生 `ArchivedFilter` 三项：隐藏已归档（默认）/
+  全部对话（显示已归档）/ 仅显示已归档。会话级归档筛选是**持久化视图状态**
+  （信封可选 `archivedFilter`，旧信封缺省 `'default'`；旧宿主经
+  `groupExpansion` 的保留前缀编码，读取后解码清理）；「仅显示已归档」下无归档
+  会话的工作区（含目录）不渲染，空态提供「查看其他会话」回到默认；搜索与
+  标记筛选跟随该筛选。归档行灰显、不可拖拽、点击不打开（`aria-description` +
+  title 说明），行菜单改为「取消归档」并走 `ctx.workspaces.unarchiveSession`；
+  归档会话不参与组状态聚合的完成提醒。仓库分组视图（内置与 fileTreeUi）同样
+  按该筛选裁成员与工作区行。不要把它和「已归档工作区」的工作区归档视图混用：
+  两者是不同账户，可叠加。
+- DSH 0.3 起 Client 包的包根只留宿主空 `apply`：React 原子与槽引擎在
+  `/client` 子路径（模块表把 `<pkg>/client` 解析到 `<pkg>`）。插件内一律值
+  import `@deepseek-ai/dsh-client-ui-primitives/client` 与
+  `@deepseek-ai/dsh-client-ui-slots/client`，`declare module` 的合并目标也必须
+  带 `/client`；`tsdown.config.ts` 的 `CLIENT_EXTERNALS` 同时登记两种拼写。
+  单测用 vitest alias 把两者指向包内 `src/client/index.ts`（与
+  dsh-file-tree-ui 的姿势一致）。会话状态表随 0.3 迁到
+  `@deepseek-ai/dsh-client-ui-session-status`（`useSessionStatus` 是全局标准
+  道具，`SessionStatus`/`SessionStatusSnapshot` 从该包导入），React 19 的
+  无参 `useRef<T>()` 不再合法。
 - 恢复时序：Host load 成功且 `baselinesReady` 后才用最新工作区基线恢复；
   此前禁止 adopt / prune、Host 顺序同步和 save。load 失败（含损坏信封）
   禁止本次挂载写盘；只有明确无文件才视为空存储。localStorage 仅在 Host

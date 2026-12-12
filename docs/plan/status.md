@@ -292,6 +292,38 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   翻转全绿计数）、服务路径 restingIndicator 聚合点）；`pnpm build`
   双通道 + 纯度门通过。README 状态复刻条目同步。
 
+### 视图选项「筛选会话」对齐原生 ArchivedFilter（2026-12-12）
+
+- **问题**：用户对照原生工作区视图选项指出，本插件的过滤区只有「已归档工作区」
+  一项，缺少原生「筛选会话」的三态归档筛选（隐藏已归档 / 全部对话（显示已归
+  档）/ 仅显示已归档）。插件此前始终隐藏归档会话，归档后既看不到也无法取消
+  归档。
+- **实装**：
+  - `model.ts`：导出 `ArchivedFilter`（`'default' | 'show' | 'only'`）与
+    `sessionVisible(session, current, archived, filter)`（原生 switch 语义，
+    默认隐藏）；`ForestView.archivedFilter` 贯通 `deriveFolderForest` /
+    `buildLeaf` / `deriveRecentWorkspaces`；`deriveFlat` 与
+    `filterForestByQuery` 增加尾参；`SessionNode.archived` 标记归档行，归档行
+    不产生完成提醒；`workspaceSessionStatus` 同样不计归档成员的完成提醒；
+    「仅显示已归档」在森林派生里剪掉无归档会话的工作区与空目录。
+  - 持久化：信封可选 `archivedFilter`（旧信封缺省 `'default'`），宿主
+    `validateEnvelope` 与客户端 `isPersistedViewState` 同步；旧宿主精确键校验
+    拒绝时沿用 `groupExpansion` 保留前缀（`__enhanced_workspace_archived_filter__:`
+    + 模式）兼容写盘，读取解码并清理；store 新增 `setArchivedFilter`。
+  - `Browser.tsx`：视图选项在「排序」后新增「筛选会话」三项（原生图标
+    ArchiveOff / Queue / ArchiveCheck），`data-archived-filter` 供测试与定位；
+    `filtering` 状态纳入 archived-only，空态区分工作区归档（没有已归档的
+    工作区）与会话归档（暂无已归档会话 + 查看其他会话）；归档行灰显、
+    `aria-description` / title 说明、禁止拖拽、点击不打开，行菜单切换
+    「取消归档」→ `ctx.workspaces.unarchiveSession`（新增注入动作）；置顶快捷
+    与仓库分组（内置 + fileTreeUi 两条路径）同步裁剪成员与工作区行；搜索跟随
+    该筛选。
+  - hover 卡片：归档行隐藏「空闲」行并追加「已归档」状态行（内置 parity）。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **753/753**（新增：模型三态
+  可见性 / only 剪枝 / 搜索跟随 / 归档完成提醒抑制；组件菜单图标、显示归档
+  行灰显与取消归档、仅归档空态与返回；store 恢复；宿主校验；旧宿主兼容编码
+  往返）；`pnpm build:dev` 双通道通过。
+
 ## 关键约束备忘
 
 - 不修改 DSH 本体（fork 零写入）；client bundle 不 value-import
