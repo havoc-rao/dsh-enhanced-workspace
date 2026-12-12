@@ -17,7 +17,7 @@
  * `browser.client.spec.tsx`'s "external search trigger surface" suite.
  */
 import { describe, expect, it, vi } from 'vitest'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import {
   DIRECTORY_FLOW_SLOT,
   SEARCH_ATTR,

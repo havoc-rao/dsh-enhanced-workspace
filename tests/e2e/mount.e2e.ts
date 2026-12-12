@@ -109,16 +109,28 @@ test('the enhanced workspace region shadows the sidebar and renders rows without
   // takeover, which holds `#root` inert and blocks pointer/keyboard input
   // app-wide. The lane only probes the plugin region, so it strips the
   // overlay and the inert flag after the mount assertions below.
-  const stripOnboarding = (): Promise<void> => page.evaluate(() => {
-    document.querySelector<HTMLElement>('[class*="onboardingOverlay"]')?.remove()
-    // The first-run welcome may also ride a shared Modal (full-viewport mask
-    // + dialog, role="presentation"): remove the whole modal layer too, or
-    // its mask keeps intercepting pointer events for every later hover.
-    const mask = document.querySelector<HTMLElement>('[class*="_mask_"]')
-    mask?.parentElement?.remove()
-    const appRoot = document.getElementById('root')
-    if (appRoot !== null) appRoot.inert = false
-  })
+  // The first-run takeover can mount AFTER the sidebar's first paint (it waits
+  // for settings), so sweep repeatedly until two consecutive passes find no
+  // modal layer left.
+  const stripOnboarding = async (): Promise<void> => {
+    let clean = 0
+    for (let attempt = 0; attempt < 40 && clean < 3; attempt++) {
+      const remaining = await page.evaluate(() => {
+        // DSH 0.3 mounts first-run takeovers as portal modals (role="presentation"
+        // root + mask). Remove EVERY modal layer, not just the first: the preview
+        // notice can sit beside the onboarding overlay, and any surviving mask
+        // keeps intercepting pointer events for every later hover.
+        for (const root of document.querySelectorAll<HTMLElement>('[role="presentation"]')) root.remove()
+        document.querySelector<HTMLElement>('[class*="onboardingOverlay"]')?.remove()
+        for (const mask of document.querySelectorAll<HTMLElement>('[class*="_mask_"]')) mask.parentElement?.remove()
+        const appRoot = document.getElementById('root')
+        if (appRoot !== null) appRoot.inert = false
+        return document.querySelectorAll('[role="presentation"]').length
+      })
+      clean = remaining === 0 ? clean + 1 : 0
+      await page.waitForTimeout(200)
+    }
+  }
 
   // The plugin's shadow mount is visible and occupies the sidebar region.
   const region = page.locator(BROWSER_SELECTOR)
@@ -142,6 +154,9 @@ test('the enhanced workspace region shadows the sidebar and renders rows without
   // the dir row and hides the recency module, a no-match query empties the
   // tree with a hint line, and clearing the query restores everything.
   const searchInput = region.locator('input[type="search"]')
+  // The search field lives behind the header icon (collapsed by default):
+  // open it before typing, locale-free via the stable marker.
+  await region.locator('[data-dsh-enhanced-workspace="search-button"]').click()
   await expect(searchInput).toBeVisible()
   const basename = join(WORKSPACE_PATH).split(/[\\/]/).pop() ?? 'e2e-mount'
   await searchInput.fill(basename)
@@ -149,7 +164,7 @@ test('the enhanced workspace region shadows the sidebar and renders rows without
   await expect(region.locator('[role="treeitem"]').filter({ hasText: basename })).toBeVisible({ timeout: 15_000 })
   await searchInput.fill('zzz-no-such-session')
   await expect(region.locator('[role="treeitem"]')).toHaveCount(0, { timeout: 15_000 })
-  await expect(region.locator('[class*="searchStatus"]').first()).toBeVisible({ timeout: 15_000 })
+  await expect(region.getByRole('status').first()).toBeVisible({ timeout: 15_000 })
   await searchInput.fill('')
   await expect(region.locator('section')).toHaveCount(2, { timeout: 15_000 }) // recents back
 
@@ -183,13 +198,20 @@ test('the enhanced workspace region shadows the sidebar and renders rows without
   await expect(region.locator('input[type="search"]')).toBeFocused({ timeout: 15_000 })
   await expect(region.locator('section')).toHaveCount(2, { timeout: 15_000 }) // recents back
 
-  // Fold again from the shell toggle, then expand from the rail, to prove
-  // the fold is repeatable and stays in sync with the shell either way.
+  // Fold again from the shell toggle, then expand from it, to prove the fold
+  // is repeatable and stays in sync with the shell either way. A QUERY-backed
+  // search is deterministic here: an empty box may close on the focus move to
+  // the shell toggle, while a typed filter must survive the fold.
+  await searchInput.fill(basename)
+  await expect(region.locator('section')).toHaveCount(1, { timeout: 15_000 })
+
   await shellToggle.click()
   await expect(region.locator('input[type="search"]')).toHaveCount(0, { timeout: 15_000 })
   await expect(region.locator('button[class*="railButton"]')).toHaveCount(2)
   await shellToggle.click()
   await expect(region.locator('input[type="search"]')).toBeVisible({ timeout: 15_000 })
+  await expect(region.locator('input[type="search"]')).toHaveValue(basename)
+  await region.locator('input[type="search"]').fill('')
   await expect(region.locator('section')).toHaveCount(2, { timeout: 15_000 })
 
   // No crash markers anywhere on the page.

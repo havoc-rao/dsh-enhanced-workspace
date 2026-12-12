@@ -79,13 +79,26 @@ test.afterAll(async () => {
 
 /** Strip the first-run onboarding takeover that holds `#root` inert. */
 async function stripOnboarding(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  // The first-run takeover can mount AFTER the sidebar's first paint (it waits
+  // for settings), so sweep repeatedly until two consecutive passes find no
+  // modal layer left.
+  let clean = 0
+  for (let attempt = 0; attempt < 40 && clean < 3; attempt++) {
+    const remaining = await page.evaluate(() => {
+    // DSH 0.3 mounts first-run takeovers as portal modals (role="presentation"
+    // root + mask). Remove EVERY modal layer, not just the first: the preview
+    // notice can sit beside the onboarding overlay, and any surviving mask
+    // keeps intercepting pointer events for every later hover.
+    for (const root of document.querySelectorAll<HTMLElement>('[role="presentation"]')) root.remove()
     document.querySelector<HTMLElement>('[class*="onboardingOverlay"]')?.remove()
-    const mask = document.querySelector<HTMLElement>('[class*="_mask_"]')
-    mask?.parentElement?.remove()
+    for (const mask of document.querySelectorAll<HTMLElement>('[class*="_mask_"]')) mask.parentElement?.remove()
     const appRoot = document.getElementById('root')
     if (appRoot !== null) appRoot.inert = false
-  })
+    return document.querySelectorAll('[role="presentation"]').length
+    })
+    clean = remaining === 0 ? clean + 1 : 0
+    await page.waitForTimeout(200)
+  }
 }
 
 test('row menu 删除工作区 removes the empty workspace row and closes the dialog', async ({ page }) => {
@@ -116,6 +129,9 @@ test('row menu 删除工作区 removes the empty workspace row and closes the di
   // recency module folds away while searching).
   const basename = join(WORKSPACE_PATH).split(/[\\/]/).pop() ?? 'delete-e2e-workspace'
   const searchInput = region.locator('input[type="search"]')
+  // The search field lives behind the header icon (collapsed by default):
+  // open it before typing, locale-free via the stable marker.
+  await region.locator('[data-dsh-enhanced-workspace="search-button"]').click()
   await expect(searchInput).toBeVisible({ timeout: 30_000 })
   await searchInput.fill(basename)
   const row = region.locator('[role="treeitem"]').filter({ hasText: basename }).first()
@@ -123,6 +139,9 @@ test('row menu 删除工作区 removes the empty workspace row and closes the di
 
   // Open the row's 更多 menu: the first button in the hover-actions span
   // (ellipsis anchor; the second is the per-row New Session plus).
+  // Reveal the row's hover actions first: the label covers their seat until
+  // the row itself is hovered, and the click must land on the button.
+  await row.hover()
   await row.getByRole('button').first().click()
 
   // 删除工作区 is the LAST menuitem (rename, move, separator, delete) —

@@ -2,11 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type {
-  SessionPendingInteractionBase,
-  SessionStatus,
-  SessionStatusSnapshot,
-} from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 // The browser (model.ts) declares the approval roster member it consumes;
 // this spec's snapshots also carry question entries, standing in for the
 // kind ui-user-questions augments into the assembled roster.
@@ -656,9 +653,9 @@ describe('pendingInteractionOf / sessionPendingInteractionsOf', () => {
     // The plugin's local compile knows the approval roster member; base
     // entries stand in for the kinds other packages augment (question…).
     const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
-      [S('s1'), { running: false, pendingInteraction: { key: 'approval:1', kind: 'approval', sessionId: S('s1'), reason: 'escalate sandbox to workspace-write: fixture' }, completionUnread: false }],
-      [S('s2'), { running: false, pendingInteraction: { key: 'approval:2', kind: 'approval', sessionId: S('s2') }, completionUnread: false }],
-      [S('s3'), { running: false, pendingInteraction: { key: 'question:1', kind: 'question', sessionId: S('s3') }, completionUnread: true }],
+      [S('s1'), { running: false, pendingInteraction: { key: 'approval:1', kind: 'approval', sessionId: S('s1'), reason: 'escalate sandbox to workspace-write: fixture' }, completionUnread: false, completionFailed: false }],
+      [S('s2'), { running: false, pendingInteraction: { key: 'approval:2', kind: 'approval', sessionId: S('s2') }, completionUnread: false, completionFailed: false }],
+      [S('s3'), { running: false, pendingInteraction: { key: 'question:1', kind: 'question', sessionId: S('s3') }, completionUnread: true, completionFailed: false }],
     ])
     const viewed = sessionPendingInteractionsOf(snapshot)
     expect(pendingInteractionOf(viewed.get(S('s1')))).toBe('escalation')
@@ -697,7 +694,7 @@ describe('sessionStatusTableOf', () => {
       key: 'q:revision', kind: 'question', sessionId: id,
     }
     const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
-      [id, { running: false, pendingInteraction, completionUnread: true }],
+      [id, { running: false, pendingInteraction, completionUnread: true, completionFailed: false }],
     ])
     const sessions: SessionListState = {
       ids: [id], phase: 'ready', projectionsBySession: {},
@@ -722,7 +719,7 @@ describe('sessionStatusTableOf', () => {
   it('never invents an unread completion for an idle or absent status', () => {
     const id = S('idle-revision')
     const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
-      [id, { running: false, pendingInteraction: undefined, completionUnread: false }],
+      [id, { running: false, pendingInteraction: undefined, completionUnread: false, completionFailed: false }],
     ])
     expect(sessionStatusTableOf(snapshot, { [id]: 1 }).get(id)?.completionUnread).toBe(false)
     expect(sessionStatusTableOf(snapshot, { missing: 1 }).get(S('missing'))).toBeUndefined()
@@ -730,8 +727,8 @@ describe('sessionStatusTableOf', () => {
 
   it('projects pending interactions and the completion reminder 1:1 from the snapshot', () => {
     const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
-      [S('s1'), { running: false, pendingInteraction: undefined, completionUnread: true }],
-      [S('s2'), { running: true, pendingInteraction: { key: 'q:2', kind: 'question', sessionId: S('s2') }, completionUnread: false }],
+      [S('s1'), { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+      [S('s2'), { running: true, pendingInteraction: { key: 'q:2', kind: 'question', sessionId: S('s2') }, completionUnread: false, completionFailed: false }],
     ])
     const table = sessionStatusTableOf(snapshot)
     expect(table.get(S('s1'))).toEqual({ pendingInteraction: undefined, completionUnread: true })
@@ -1169,6 +1166,56 @@ describe('deriveFolderForest', () => {
     expect(w0?.sessions.map(session => session.id)).toEqual([S('ok')])
   })
 
+  it('follows the native archived filter: hide by default, show beside, or archived only', () => {
+    const sessions = sessionState([summary('arch'), summary('ok')])
+    const workspaces = [workspace('w0', ['arch', 'ok'])]
+    const forestFor = (archivedFilter: NonNullable<ForestView['archivedFilter']>): ForestResult =>
+      deriveFolderForest(
+        sessions, workspaces, rootTree(['w0']), [S('arch')],
+        { folderExpansion: {}, groupExpansion: { w0: true }, archivedFilter },
+      )
+    expect(topWorkspacesOf(forestFor('default'))[0]?.sessions.map(node => node.id)).toEqual([S('ok')])
+
+    const shown = forestFor('show')
+    expect(topWorkspacesOf(shown)[0]?.sessionCount).toBe(2)
+    expect(topWorkspacesOf(shown)[0]?.sessions).toMatchObject([
+      { id: S('arch'), archived: true },
+      { id: S('ok'), archived: false },
+    ])
+
+    const only = forestFor('only')
+    expect(topWorkspacesOf(only)[0]?.sessionCount).toBe(1)
+    expect(topWorkspacesOf(only)[0]?.sessions).toMatchObject([{ id: S('arch'), archived: true }])
+  })
+
+  it('drops workspaces and folders without an archived session from the archived-only view', () => {
+    let tree = rootTree(['w-arch', 'w-live', 'w-empty'])
+    tree = createFolderIn(tree, ROOT_FOLDER_ID, 'a', F('a'), NOW).folders
+    tree = moveWorkspaceIn(tree, W('w-arch'), F('a'), undefined, NOW)
+    tree = moveWorkspaceIn(tree, W('w-live'), F('a'), undefined, NOW)
+    const result = deriveFolderForest(
+      sessionState([summary('a1'), summary('l1'), summary('e1')]),
+      [workspace('w-arch', ['a1']), workspace('w-live', ['l1']), workspace('w-empty', ['e1'])],
+      tree,
+      [S('a1')],
+      { folderExpansion: { a: true }, groupExpansion: {}, archivedFilter: 'only' },
+    )
+    // The empty root workspace and the archive-less folder member disappear;
+    // the folder stays because its archived descendant keeps it reachable.
+    expect(topWorkspacesOf(result)).toEqual([])
+    expect(topFoldersOf(result).map(node => node.folderId)).toEqual([F('a')])
+    expect(topFoldersOf(result)[0]?.rows.map(row =>
+      row.kind === 'folder' ? row.node.folderId : row.leaf.workspaceId)).toEqual([W('w-arch')])
+  })
+
+  it('never counts an archived member\'s unread completion in the group status', () => {
+    const statuses = sessionStatusTableOf(new Map<SessionId, SessionStatus>([
+      [S('arch'), { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+    ]))
+    expect(workspaceSessionStatus([summary('arch')], undefined, statuses)).toEqual({ done: 1 })
+    expect(workspaceSessionStatus([summary('arch')], undefined, statuses, new Set([S('arch')]))).toEqual({})
+  })
+
   it('aggregates every descendant workspace\'s status counts into each folder level (the father-dir chain)', () => {
     // w0's s1 runs (ongoing); w1's s2 carries the unread completion reminder
     // (done). The folder rows must carry the SUMS subtree-wide — level by
@@ -1181,7 +1228,7 @@ describe('deriveFolderForest', () => {
     tree = createFolderIn(tree, F('a'), 'b', F('b'), NOW).folders
     tree = moveWorkspaceIn(tree, W('w1'), F('b'), undefined, NOW)
     const statuses = sessionStatusTableOf(new Map<SessionId, SessionStatus>([
-      [S('s2'), { running: false, pendingInteraction: undefined, completionUnread: true }],
+      [S('s2'), { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     ]))
     const sessions = sessionState([
       summary('s1', 100, { running: true }),
@@ -1241,6 +1288,17 @@ describe('deriveFlat', () => {
     const rows = deriveFlat(flatState(true), [])
     expect(rows.find(row => row.id === S('a'))?.current, 'the open session row is current').toBe(true)
     expect(rows.find(row => row.id === S('b'))?.current, 'every other row is not').toBe(false)
+  })
+
+  it('follows the archived filter and flags the archived rows it surfaces', () => {
+    expect(deriveFlat(flatState(false), [S('b')]).map(row => row.id)).toEqual([S('a')])
+    expect(deriveFlat(flatState(false), [S('b')], new Map(), 'show')).toMatchObject([
+      { id: S('b'), archived: true },
+      { id: S('a'), archived: false },
+    ])
+    expect(deriveFlat(flatState(false), [S('b')], new Map(), 'only')).toMatchObject([
+      { id: S('b'), archived: true },
+    ])
   })
 })
 
@@ -1334,6 +1392,21 @@ describe('filterForestByQuery (in-place dirs-list filter)', () => {
     const archived = filterForestByQuery(f, sessions, workspaces, '画布草图', [S('s1')])
     expect(topWorkspacesOf(archived)).toEqual([])
     expect(topFoldersOf(archived)).toEqual([])
+  })
+
+  it('search follows the archived filter: show surfaces archived titles, only hides live ones', () => {
+    // w-art sits inside the 产品组 folder: the match keeps the folder path.
+    const searchable = (archivedFilter: NonNullable<ForestView['archivedFilter']>): readonly WorkspaceId[] => {
+      const filtered = filterForestByQuery(forest(), sessions, workspaces, '画布草图', [S('s1')], archivedFilter)
+      return topFoldersOf(filtered).flatMap(folder =>
+        folder.rows.flatMap(row => row.kind === 'workspace' ? [row.leaf.workspaceId!] : []))
+    }
+    expect(searchable('default')).toEqual([])
+    expect(searchable('show')).toEqual([W('w-art')])
+    expect(searchable('only')).toEqual([W('w-art')])
+    // Under the archived-only filter a live-only title no longer matches.
+    expect(topWorkspacesOf(filterForestByQuery(forest(), sessions, workspaces, 'README 整理', [S('s1')], 'only')))
+      .toEqual([])
   })
 })
 

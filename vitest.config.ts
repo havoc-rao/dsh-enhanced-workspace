@@ -20,6 +20,21 @@
 import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 
+// DSH 0.3 publishes Client packages with the package root answering only the
+// empty host `apply`; the React atoms and the slot engine live in the browser
+// bundle behind the `/client` export, which expects `window.__ModuleLoader__`.
+// Specs alias both spellings to the package's shipped `src/client/index.ts`
+// and let Vite transform TSX + CSS modules (the same posture as
+// dsh-file-tree-ui's suite).
+const PRIMITIVES_SOURCE = fileURLToPath(new URL(
+  './node_modules/@deepseek-ai/dsh-client-ui-primitives/src/client/index.ts',
+  import.meta.url,
+))
+const SLOTS_SOURCE = fileURLToPath(new URL(
+  './node_modules/@deepseek-ai/dsh-client-ui-slots/src/client/index.ts',
+  import.meta.url,
+))
+
 export default defineConfig({
   resolve: {
     alias: [
@@ -27,6 +42,10 @@ export default defineConfig({
         find: '@deepseek-ai/dsh-client-runtime/client',
         replacement: fileURLToPath(new URL('./tests/harness/runtime-client.ts', import.meta.url)),
       },
+      { find: /^@deepseek-ai\/dsh-client-ui-primitives$/, replacement: PRIMITIVES_SOURCE },
+      { find: /^@deepseek-ai\/dsh-client-ui-primitives\/client$/, replacement: PRIMITIVES_SOURCE },
+      { find: /^@deepseek-ai\/dsh-client-ui-slots$/, replacement: SLOTS_SOURCE },
+      { find: /^@deepseek-ai\/dsh-client-ui-slots\/client$/, replacement: SLOTS_SOURCE },
       // The P2 specs value-import dsh-file-tree-ui's REAL src components to
       // build the fileTreeUi v1 service fixture. The linked package resolves
       // its OWN node_modules (a separate pnpm virtual store), so its react /
@@ -47,6 +66,7 @@ export default defineConfig({
       deps: {
         inline: [
           /@deepseek-ai\/dsh-client-ui-primitives/,
+          /@deepseek-ai\/dsh-client-ui-slots/,
           // The linked dsh-file-tree-ui provider: P2 specs value-import its
           // REAL src components (TreeRow / TreeGuideLayer / RowMenu) to build
           // the fileTreeUi v1 service fixture — inside node_modules they must

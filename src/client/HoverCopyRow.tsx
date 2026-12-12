@@ -12,7 +12,7 @@ export function HoverCopyRow({ value, label, className = css.hoverGitRow, t, chi
 }): ReactNode {
   const [feedback, setFeedback] = useState<'copied' | 'copyFailed' | null>(null)
   const generation = useRef(0)
-  const timer = useRef<ReturnType<typeof setTimeout>>()
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   useEffect(() => () => { generation.current++; clearTimeout(timer.current) }, [])
   useEffect(() => {
     generation.current++

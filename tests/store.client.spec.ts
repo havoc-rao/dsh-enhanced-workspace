@@ -27,6 +27,23 @@ beforeEach(() => {
 })
 
 describe('enhanced workspace store', () => {
+  it('persists the archived-session filter and restores the default for legacy envelopes', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    expect(instance.getSnapshot().archivedFilter).toBe('default')
+    instance.actions.setArchivedFilter('show')
+    expect(instance.getSnapshot().archivedFilter).toBe('show')
+    const envelope = structuredClone(instance.getSnapshot())
+    instance.actions.setArchivedFilter('only')
+    instance.actions.restoreEnvelope(envelope, [])
+    expect(instance.getSnapshot().archivedFilter).toBe('show')
+    const legacy = structuredClone(envelope) as unknown as Record<string, unknown>
+    delete legacy.archivedFilter
+    instance.actions.restoreEnvelope(legacy, [])
+    expect(instance.getSnapshot().archivedFilter).toBe('default')
+    // The mode is durable view state: restoring it keeps the rest untouched.
+    expect(instance.getSnapshot().groupBy).toBe('workspace')
+  })
+
   it('sets TODO idempotently in insertion order independently from favorites and workspace pruning', () => {
     const instance = createEnhancedWorkspaceStore().create()
     const before = instance.getSnapshot()

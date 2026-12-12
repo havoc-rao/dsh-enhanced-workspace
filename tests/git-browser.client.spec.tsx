@@ -168,6 +168,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = PROBE, markers: 
     renameSession: vi.fn(async () => undefined),
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
+    unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),

@@ -34,6 +34,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {
+  IconArchiveCheckOutlineRegular,
+  IconArchiveOffOutlineRegular,
   IconArchiveOutlineRegular,
   IconBranchOutlineRegular,
   IconChevronUpOutlineRegular,
@@ -46,6 +48,7 @@ import {
   IconPersonalizationOutlineRegular,
   IconPlusOutlineRegular,
   IconProjectAddOutlineRegular,
+  IconQueueOutlineRegular,
   IconSearchOutlineRegular,
   IconTrashOutlineRegular,
   IconTriangleRightFillRegular,
@@ -54,8 +57,8 @@ import {
   Menu,
   StateDot,
   Tooltip,
-} from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MenuEntry, StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+} from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { MenuEntry, StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
@@ -134,6 +137,7 @@ import {
   pinnedGroupKey,
   currentSessionIdOf,
   sessionStatusDot,
+  sessionVisible,
   sessionStatusTableOf,
   treeOrder,
   workspaceSessionStatus,
@@ -141,6 +145,7 @@ import {
   UNGROUPED_KEY,
   type FolderNode,
   type FolderRowNode,
+  type ArchivedFilter,
   type SessionGroupBy,
   type SessionNode,
   type SessionStatusTable,
@@ -415,6 +420,15 @@ const SUBWS_GROUP_KEY_PREFIX = 'tw:'
 // action identity, not its React mount; weak keys do not retain disposed stores.
 const hydratedStores = new WeakSet<EnhancedWorkspaceBrowserProps['actions']>()
 
+/**
+ * Open-search intent that must survive the shell's fold. DSH unmounts the
+ * wide region when the sidebar collapse settles and remounts it on expand, so
+ * the rail's "search" click (open + expand) runs in an instance that is gone
+ * before the wide input mounts. The intent therefore lives at module scope and
+ * is consumed by the next wide mount.
+ */
+let pendingSearchIntent = false
+
 /** The enhanced browsing region. Folds with the shell: `wide` renders the
  *  full browser (header, search, tree); the collapsed 56px rail renders only
  *  the search (expands the shell and lands focus in the input) and add
@@ -429,7 +443,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     useStore, actions, t,
     useDirectoryFlow, useFileTreeUi, renderSlot,
     startSession, open,
-    renameSession, forkSession, archiveSession,
+    renameSession, forkSession, archiveSession, unarchiveSession,
     renameWorkspace, deleteWorkspace,
     insertWorkspaceBefore, createWorkspace, pickDirectory, probeGit, remoteGit, persistence,
     probeWorkspaceAvailability,
@@ -440,6 +454,10 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const statuses = sessionStatusTableOf(props.useSessionStatus(identity), state.completionReadAtById, sessions)
   const [query, setQuery] = useState('')
   const [markFilter, setMarkFilter] = useState<MarkFilter>('all')
+  // Archived-Session visibility is durable view state (native "筛选会话"):
+  // legacy envelopes carry no field and read as the default hide-archived view.
+  const archivedFilter: ArchivedFilter = state.archivedFilter ?? 'default'
+  const archivedOnly = archivedFilter === 'only'
   // Archived Workspaces are hidden from every active surface (recents, pinned,
   // tree, flat list, terminal watch, git probe). Two accounts feed the set:
   // the explicit user archive and the automatic directory-missing archive.
@@ -587,10 +605,15 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // focus after the slide (the built-in browser's gesture).
   const searchInputRef = useRef<HTMLInputElement | null>(null)
   const searchButtonRef = useRef<HTMLButtonElement | null>(null)
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [searchOnExpand, setSearchOnExpand] = useState(false)
+  // Consume the rail's open-search intent exactly once: the ref keeps the
+  // first-render value even if StrictMode replays the render.
+  const searchIntent = useRef(pendingSearchIntent)
+  useEffect(() => { pendingSearchIntent = false }, [])
+  const [searchOpen, setSearchOpen] = useState(searchIntent.current)
+  const [searchOnExpand, setSearchOnExpand] = useState(searchIntent.current)
   const searchVisible = searchOpen || query !== ''
   const closeSearch = (): void => {
+    pendingSearchIntent = false
     setQuery('')
     setSearchOpen(false)
     setSearchOnExpand(false)
@@ -621,6 +644,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   //    are safe to call through a stable wrapper), and the value survives a
   //    collapsed→wide fold.
   const focusSearch = useCallback((): void => {
+    // The wide region may be a fresh mount after this expand: hand the intent
+    // across the fold, then open in THIS instance too (already wide).
+    pendingSearchIntent = true
     setSearchOpen(true)
     setSearchOnExpand(true)
     expandSidebar()
@@ -960,11 +986,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => ({
       folderExpansion: state.folderExpansion,
       groupExpansion: state.groupExpansion,
+      archivedFilter,
       orderBy: state.orderBy,
       sessionOrderBy: state.sessionOrderByAccount,
       ungroupedOrder: state.sessionOrderByAccount[FLAT_SESSION_ORDER_KEY],
     }),
-    [state.folderExpansion, state.groupExpansion, state.orderBy, state.sessionOrderByAccount],
+    [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount],
   )
   const forest = useMemo(
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
@@ -1018,12 +1045,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         archivedList.flatMap(workspace => workspace.sessionIds),
       )
       return scopeFlatRows(
-        deriveFlat(sessions, workspaces.archivedSessionIds, statuses),
+        deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter),
         archivedSessionIds,
         markFilter === 'archived',
       )
     },
-    [sessions, workspaces.archivedSessionIds, statuses, archivedList, markFilter],
+    [sessions, workspaces.archivedSessionIds, statuses, archivedList, markFilter, archivedFilter],
   )
   // While searching, the SAME tree renders filtered down to the matching
   // dirs (workspace title / cwd basename / session title hits; folders keep
@@ -1039,9 +1066,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   )
   const filteredForest = useMemo(
     () => searching
-      ? filterForestByQuery(markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds)
+      ? filterForestByQuery(markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds, archivedFilter)
       : markedForest,
-    [searching, markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds],
+    [searching, markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds, archivedFilter],
   )
   const markedFlat = useMemo(() => {
     if (markedWorkspaceIds === undefined) return flat
@@ -1052,14 +1079,21 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => searching ? filterFlatByQuery(markedFlat, query) : markedFlat,
     [searching, markedFlat, query],
   )
-  const searchEmpty = (searching || markFilter !== 'all')
+  // The archived-only view is a filter state too: it names its filter and
+  // presents the recovered rows without the recency module above them.
+  const filtering = searching || markFilter !== 'all' || archivedOnly
+  const searchEmpty = filtering
     && (state.groupBy === 'flat'
       ? filteredFlat.length === 0
       : filteredForest.topRows.length === 0
         && filteredForest.ungrouped === undefined)
-  // The archive view names its own filter; an active query takes precedence,
-  // otherwise a non-matching search would claim the archive is empty.
-  const archivedEmptyState = markFilter === 'archived' && !searching
+  // The archive views name their own filter; an active query takes precedence,
+  // otherwise a non-matching search would claim the archive is empty. The
+  // workspace archive wins when it has nothing at all to show.
+  const archivedEmptyState: 'workspace' | 'session' | undefined = !searching && markFilter === 'archived'
+    && (!archivedOnly || archivedList.length === 0)
+    ? 'workspace'
+    : !searching && archivedOnly ? 'session' : undefined
 
   // --- Browser-owned dialog seats (outlive row unmounts during collapse) ---
 
@@ -1331,7 +1365,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
             <ViewOptionsMenu
               groupBy={state.groupBy}
               markFilter={markFilter}
+              archivedFilter={archivedFilter}
               onMarkFilterPick={setMarkFilter}
+              onArchivedFilterPick={filter => actions.setArchivedFilter(filter)}
               orderBy={state.orderBy}
               onGroupPick={mode => actions.setGroupBy(mode)}
               onOrderPick={mode => actions.setOrderBy(mode)}
@@ -1457,7 +1493,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       <div className={css.scroll}>
         <WorkspaceIconBadgeContext.Provider value={owner => renderSlot(WORKSPACE_ICON_BADGE_SLOT, owner)}>
         <WorkspaceTerminalsContext.Provider value={terminalEntries}>
-        {wide && ((searching || markFilter !== 'all')
+        {wide && (filtering
           ? searchEmpty
             ? (
               // The filtered tree is fully empty — a centered glyph over one
@@ -1465,10 +1501,23 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               // it restores the list). Mirrors the built-in browser's empty
               // placeholder: 24px icon, 80px top offset, tertiary ink.
               <div className={css.emptyState} role="status">
-                {archivedEmptyState
+                {archivedEmptyState !== undefined
                   ? <IconArchiveOutlineRegular size={24} />
                   : <IconSearchOutlineRegular size={24} />}
-                <div>{archivedEmptyState ? t('archivedEmpty') : t('searchNoMatches')}</div>
+                <div>
+                  {archivedEmptyState === 'workspace' ? t('archivedEmpty')
+                    : archivedEmptyState === 'session' ? t('archivedSessionsEmpty')
+                      : t('searchNoMatches')}
+                </div>
+                {archivedEmptyState === 'session' && (
+                  <button
+                    type="button"
+                    className={css.emptyAction}
+                    onClick={() => actions.setArchivedFilter('default')}
+                  >
+                    {t('archivedSessionsViewOthers')}
+                  </button>
+                )}
               </div>
             )
             : state.groupBy === 'flat'
@@ -1559,9 +1608,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
 }
 
 /** Grouping and ordering menu; own open state (built-in parity). */
-function ViewOptionsMenu({ groupBy, orderBy, markFilter, onMarkFilterPick, onGroupPick, onOrderPick, t }: {
+function ViewOptionsMenu({ groupBy, orderBy, markFilter, archivedFilter, onMarkFilterPick, onArchivedFilterPick, onGroupPick, onOrderPick, t }: {
   markFilter: MarkFilter
+  /** Native-compatible archived-session visibility (three-way filter). */
+  archivedFilter: ArchivedFilter
   onMarkFilterPick: (filter: MarkFilter) => void
+  onArchivedFilterPick: (filter: ArchivedFilter) => void
   groupBy: SessionGroupBy
   orderBy: 'manual' | 'updated'
   onGroupPick: (mode: SessionGroupBy) => void
@@ -1582,6 +1634,13 @@ function ViewOptionsMenu({ groupBy, orderBy, markFilter, onMarkFilterPick, onGro
         { type: 'label' as const, id: 'order-by', text: t('orderByLabel') },
         { id: 'manual', label: t('orderByManual') },
         { id: 'updated', label: t('orderByUpdated') },
+        // Native parity: the built-in browser's "筛选会话" section sits right
+        // after the ordering section and persists with the view state.
+        { type: 'separator' as const, id: 'archived-filter-separator' },
+        { type: 'label' as const, id: 'archived-filter-label', text: t('archivedFilterLabel') },
+        { id: 'archived-default', label: t('archivedFilterHide'), icon: <IconArchiveOffOutlineRegular /> },
+        { id: 'archived-show', label: t('archivedFilterShow'), icon: <IconQueueOutlineRegular /> },
+        { id: 'archived-only', label: t('archivedFilterOnly'), icon: <IconArchiveCheckOutlineRegular /> },
         { type: 'separator' as const, id: 'mark-filter-separator' },
         { type: 'label' as const, id: 'mark-filter-label', text: t('markFilterLabel') },
         { id: 'mark-all', label: t('markFilterAll'), icon: <IconWorkspaceTreeOutlineRegular /> },
@@ -1589,10 +1648,13 @@ function ViewOptionsMenu({ groupBy, orderBy, markFilter, onMarkFilterPick, onGro
         { id: 'mark-favorite', label: t('markFilterFavorite'), icon: <SessionFavoriteStar label={t('sessionFavorited')} /> },
         { id: 'mark-archived', label: t('markFilterArchived'), icon: <IconArchiveOutlineRegular /> },
       ]}
-      selectedIds={[groupBy, orderBy, `mark-${markFilter}`]}
+      selectedIds={[groupBy, orderBy, `archived-${archivedFilter}`, `mark-${markFilter}`]}
       onSelect={(id) => {
         if (id === 'workspace' || id === 'repo' || id === 'flat') onGroupPick(id)
         else if (id === 'manual' || id === 'updated') onOrderPick(id)
+        else if (id === 'archived-default') onArchivedFilterPick('default')
+        else if (id === 'archived-show') onArchivedFilterPick('show')
+        else if (id === 'archived-only') onArchivedFilterPick('only')
         else if (id === 'mark-all') onMarkFilterPick('all')
         else if (id === 'mark-todo') onMarkFilterPick('todo')
         else if (id === 'mark-favorite') onMarkFilterPick('favorite')
@@ -1609,6 +1671,7 @@ function ViewOptionsMenu({ groupBy, orderBy, markFilter, onMarkFilterPick, onGro
             className={css.iconButton}
             aria-label={t('viewOptionsLabel')}
             data-mark-filter={markFilter}
+            data-archived-filter={archivedFilter}
             onClick={() => { setOpen(value => !value) }}
           >
             <IconPersonalizationOutlineRegular />
@@ -1724,6 +1787,7 @@ interface SessionRowSeat {
   onRename: (sessionId: SessionId, title: string) => void
   onFork: (sessionId: SessionId) => void
   onArchive: (sessionId: SessionId) => void
+  onUnarchive: (sessionId: SessionId) => void
   isFavorite: (sessionId: SessionId) => boolean
   onToggleFavorite: (sessionId: SessionId) => void
   isTodo: (sessionId: SessionId) => boolean
@@ -1861,10 +1925,14 @@ function GroupedView(props: {
     }
   }
   collectLeaves(pinnedForest.topRows)
+  const archivedOnly = (state.archivedFilter ?? 'default') === 'only'
   const pinnedRows = pinnedIds.flatMap(id => {
     if (archivedWorkspaceIds.has(id)) return []
     const leaf = leavesById.get(id)
     if (leaf === undefined || (props.markedWorkspaceIds !== undefined && !props.markedWorkspaceIds.has(id))) return []
+    // The archived-only view lists archives: a shortcut without an archived
+    // session would be a live workspace with nothing to show.
+    if (archivedOnly && leaf.sessionCount === 0) return []
     return [{ ...leaf, key: pinnedGroupKey(id) }]
   })
   const visiblePinnedRows = props.query.trim() === '' ? pinnedRows : pinnedRows.filter(leaf => {
@@ -1948,6 +2016,11 @@ function GroupedView(props: {
     onArchive: sessionId => {
       props.props.archiveSession(sessionId).catch((error: unknown) => {
         console.warn('dsh-enhanced-workspace: session archive rejected', error)
+      })
+    },
+    onUnarchive: sessionId => {
+      props.props.unarchiveSession(sessionId).catch((error: unknown) => {
+        console.warn('dsh-enhanced-workspace: session unarchive rejected', error)
       })
     },
     t,
@@ -3260,7 +3333,9 @@ function SessionRow(props: {
     { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
     { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
-    { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
+    session.archived
+      ? { id: 'unarchive', label: seat.t('sessionUnarchive'), icon: <IconUnarchiveOutlineRegular size={16} /> }
+      : { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
   ] satisfies readonly MenuEntry[]
   // Item selection: RowMenu already closes the menu before the callback;
   // the built-in Menu path closes in the same handler — both end at the
@@ -3272,6 +3347,7 @@ function SessionRow(props: {
     else if (id === 'todo') seat.onToggleTodo(session.id)
     else if (id === 'fork') seat.onFork(session.id)
     else if (id === 'archive') seat.onArchive(session.id)
+    else if (id === 'unarchive') seat.onUnarchive(session.id)
   }
   // Session drags copy a reference (`application/x-dsh-reference+json`)
   // plus the canonical session-reference mention as `text/plain` and do not
@@ -3300,15 +3376,17 @@ function SessionRow(props: {
   )
   const ownRow = (
       <div
-        className={`${css.sessionRow}${session.current ? ` ${css.sessionRowCurrent}` : ''}`}
+        className={`${css.sessionRow}${session.current ? ` ${css.sessionRowCurrent}` : ''}${session.archived ? ` ${css.sessionRowArchived}` : ''}`}
         role="treeitem"
+        aria-description={session.archived ? seat.t('archivedSessionNotOpenable') : undefined}
+        title={session.archived ? seat.t('archivedSessionNotOpenable') : undefined}
         style={{
           ...(props.indent === undefined ? undefined : { paddingLeft: `${props.indent + SESSION_INDENT_OFFSET_PX}px` }),
           ...(props.columns === undefined ? undefined : guideBackground(props.columns.length, false, highlightCol)),
         }}
-        draggable={!session.blank}
+        draggable={!session.blank && !session.archived}
         onDragStart={sessionDragStart}
-        onClick={() => props.onOpen(session.id)}
+        onClick={() => { if (!session.archived) props.onOpen(session.id) }}
       >
         {props.columns !== undefined && props.guide !== undefined && props.columns.length > 0
           ? guideHitBands(session.id, props.columns, props.guide.onHover)
@@ -3385,6 +3463,11 @@ function FlatList(props: {
     onArchive: sessionId => {
       props.props.archiveSession(sessionId).catch((error: unknown) => {
         console.warn('dsh-enhanced-workspace: session archive rejected', error)
+      })
+    },
+    onUnarchive: sessionId => {
+      props.props.unarchiveSession(sessionId).catch((error: unknown) => {
+        console.warn('dsh-enhanced-workspace: session unarchive rejected', error)
       })
     },
     t: props.props.t,
@@ -3482,15 +3565,28 @@ function RepoForestView(props: {
   if (probe === null) {
     return <div className={css.searchStatus} role="status">{t('searchNoMatches')}</div>
   }
-  const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace => props.markedWorkspaceIds === undefined || props.markedWorkspaceIds.has(workspace.workspaceId)))
+  const archivedFilter: ArchivedFilter = state.archivedFilter ?? 'default'
+  // The archived-only view lists archives, not every registered repo: a
+  // workspace without an archived session contributes no row below.
+  const archivedOnlyIds = archivedFilter === 'only'
+    ? new Set(workspaces.items
+      .filter(workspace => sessionLeafOf(workspace, sessions, state, workspaces.archivedSessionIds) !== undefined)
+      .map(workspace => workspace.workspaceId))
+    : undefined
+  const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace =>
+    (props.markedWorkspaceIds === undefined || props.markedWorkspaceIds.has(workspace.workspaceId))
+    && (archivedOnlyIds === undefined || archivedOnlyIds.has(workspace.workspaceId))))
   const workspaceById = new Map(workspaces.items.map(workspace => [workspace.workspaceId, workspace]))
+  const currentSession = currentSessionIdOf(sessions)
+  const archivedSessions = new Set(workspaces.archivedSessionIds)
   const sessionTitlesOf = (workspaceId: WorkspaceId): { id: SessionId; title?: string; cwd?: string }[] =>
-    (workspaceById.get(workspaceId)?.sessionIds as SessionId[] | undefined)?.map(id => {
+    (workspaceById.get(workspaceId)?.sessionIds as SessionId[] | undefined)?.flatMap(id => {
       const summary = sessions.byId[id]
-      if (summary === undefined) return { id } as { id: SessionId; title?: string; cwd?: string }
-      return summary.cwd === undefined
-        ? { id, title: summary.displayTitle } as { id: SessionId; title?: string; cwd?: string }
-        : { id, title: summary.displayTitle, cwd: summary.cwd } as { id: SessionId; title?: string; cwd?: string }
+      if (summary === undefined) return [{ id } as { id: SessionId; title?: string; cwd?: string }]
+      if (!sessionVisible(summary, currentSession, archivedSessions, archivedFilter)) return []
+      return [summary.cwd === undefined
+        ? { id, title: summary.displayTitle }
+        : { id, title: summary.displayTitle, cwd: summary.cwd }]
     }) ?? []
   const visibleRepos = repos
     .map(repo => ({
@@ -3511,6 +3607,7 @@ function RepoForestView(props: {
           gitMarkers={props.git.markers}
           workspaceById={workspaceById}
           sessions={sessions}
+          archivedSessionIds={workspaces.archivedSessionIds}
           state={state}
           callbacks={callbacks}
           sessionSeat={sessionSeat}
@@ -3531,7 +3628,7 @@ function RepoForestView(props: {
         <>
           <div className={css.gitNote}>{t('noGitWorkspaces')}</div>
           {nogit.map(workspaceId => {
-            const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, state, statuses)
+            const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, state, workspaces.archivedSessionIds, statuses)
             if (leaf === undefined) return null
             return (
               <LeafRow
@@ -3567,7 +3664,9 @@ function RepoGroupRow(props: {
   gitMarkers: WorkspaceMachineMarkers
   workspaceById: Map<WorkspaceId, WorkspaceView>
   sessions: SessionListState
-  state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean> }
+  /** Registry-global archive set: the member rows follow the archived filter. */
+  archivedSessionIds: readonly SessionId[]
+  state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean>; archivedFilter?: ArchivedFilter }
   callbacks: RowCallbacks
   sessionSeat: SessionRowSeat
   sessionsOverflow: readonly string[]
@@ -3637,7 +3736,7 @@ function RepoGroupRow(props: {
       {open && (
         <div className={css.repoChildren}>
           {props.repo.workspaceIds.map((workspaceId: WorkspaceId) => {
-            const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state)
+            const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds)
             if (leaf === undefined) return null
             return (
               <LeafRow
@@ -3669,30 +3768,35 @@ function RepoGroupRow(props: {
 function sessionLeafOf(
   workspace: WorkspaceView | undefined,
   sessions: SessionListState,
-  state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean> },
+  state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean>; archivedFilter?: ArchivedFilter },
+  archivedSessionIds: readonly SessionId[] = [],
   statuses: SessionStatusTable = new Map(),
 ): WorkspaceLeaf | undefined {
   if (workspace === undefined) return undefined
   const current = currentSessionIdOf(sessions)
+  const archived = new Set(archivedSessionIds)
+  const archivedFilter = state.archivedFilter ?? 'default'
   const expanded = state.groupExpansion[workspace.workspaceId] === true
-  // The row's visible members (blank / subagent rows off the rows and off
-  // the working count — the same filter the session rows below apply).
+  // The row's visible members (blank / subagent / archived rows off the rows
+  // and off the working count — the same filter the session rows below apply).
   const members = workspace.sessionIds
     .map(id => sessions.byId[id as SessionId])
     .filter((summary): summary is SessionSummary => summary !== undefined)
-    .filter(summary => !summary.blank && summary.origin !== 'subagent')
+    .filter(summary => !summary.blank && sessionVisible(summary, current, archived, archivedFilter))
+  // The archived-only view lists archives, not the Workspace inventory.
+  if (archivedFilter === 'only' && members.length === 0) return undefined
   return {
     key: workspace.workspaceId,
     workspaceId: workspace.workspaceId,
     cwd: workspace.path,
     createdAt: Date.parse(workspace.createdAt),
     label: workspace.title,
-    sessionCount: workspace.sessionIds.length,
+    sessionCount: members.length,
     expanded,
     containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
     // Repo-group leaves carry no subagent descendant index (their session
     // rows render runningSubagentCount: 0 too) — own activity only.
-    status: workspaceSessionStatus(members, undefined, statuses),
+    status: workspaceSessionStatus(members, undefined, statuses, archived),
     sessions: expanded
       ? members.map((summary): SessionNode => {
         const status = statuses.get(summary.id)
@@ -3702,10 +3806,11 @@ function sessionLeafOf(
           current: summary.id === current,
           title: summary.blank ? '' : summary.displayTitle,
           blank: summary.blank,
+          archived: archived.has(summary.id),
           running: summary.running,
           runningSubagentCount: 0,
           // Built-in parity: only the completion reminder renders green.
-          completed: status?.completionUnread === true,
+          completed: !archived.has(summary.id) && status?.completionUnread === true,
           failed: status?.completionFailed === true,
           updatedAt: summary.updatedAt,
           recentInputs: [],
@@ -3828,7 +3933,9 @@ function sessionRowModel(props: {
     { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
     { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
-    { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
+    session.archived
+      ? { id: 'unarchive', label: seat.t('sessionUnarchive'), icon: <IconUnarchiveOutlineRegular size={16} /> }
+      : { id: 'archive', label: seat.t('sessionArchive'), icon: <IconArchiveOutlineRegular size={16} /> },
   ] satisfies readonly MenuEntry[]
   const onMenuSelect = (id: string): void => {
     props.menu.onOpenChange(menuKey, false)
@@ -3837,6 +3944,7 @@ function sessionRowModel(props: {
     else if (id === 'todo') seat.onToggleTodo(session.id)
     else if (id === 'fork') seat.onFork(session.id)
     else if (id === 'archive') seat.onArchive(session.id)
+    else if (id === 'unarchive') seat.onUnarchive(session.id)
   }
   // Session drags copy a reference (`application/x-dsh-reference+json`)
   // plus the canonical session-reference mention as `text/plain` and do not
@@ -3871,7 +3979,14 @@ function sessionRowModel(props: {
     label: (
       <BrowserHoverCard
         anchor={(
-          <HoverRowAnchorSync>{session.blank ? seat.t('newSession') : session.title}</HoverRowAnchorSync>
+          <HoverRowAnchorSync>
+            <span
+              className={session.archived ? css.sessionRowArchivedLabel : undefined}
+              title={session.archived ? seat.t('archivedSessionNotOpenable') : undefined}
+            >
+              {session.blank ? seat.t('newSession') : session.title}
+            </span>
+          </HoverRowAnchorSync>
         )}
         content={(
           <HoverCardSurfaceSync>
@@ -3912,8 +4027,9 @@ function sessionRowModel(props: {
       }
       : {}),
     role: 'treeitem',
-    draggable: !session.blank,
-    onClick: () => props.onOpen(session.id),
+    draggable: !session.blank && !session.archived,
+    onClick: () => { if (!session.archived) props.onOpen(session.id) },
+    ...(session.archived ? { className: css.sessionRowArchived } : {}),
     onDragStart: sessionDragStart,
   }
 }
@@ -4564,7 +4680,9 @@ function repoGroupRowModel(props: {
   gitMarkers: WorkspaceMachineMarkers
   workspaceById: Map<WorkspaceId, WorkspaceView>
   sessions: SessionListState
-  state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean> }
+  /** Registry-global archive set: the member rows follow the archived filter. */
+  archivedSessionIds: readonly SessionId[]
+  state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean>; archivedFilter?: ArchivedFilter }
   callbacks: RowCallbacks
   sessionSeat: SessionRowSeat
   sessionsOverflow: readonly string[]
@@ -4590,7 +4708,7 @@ function repoGroupRowModel(props: {
   )
   const children: FileTreeNode[] = []
   for (const workspaceId of props.repo.workspaceIds) {
-    const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state)
+    const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds)
     if (leaf === undefined) continue
     children.push(leafRowModel({
       leaf,
@@ -4722,15 +4840,27 @@ function ServiceGroupedView(props: {
     } else {
       const probe = props.git.probe
       const q = props.query.trim().toLowerCase()
-      const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace => props.markedWorkspaceIds === undefined || props.markedWorkspaceIds.has(workspace.workspaceId)))
+      const archivedFilter: ArchivedFilter = props.state.archivedFilter ?? 'default'
+      // The archived-only view lists archives, not every registered repo.
+      const archivedOnlyIds = archivedFilter === 'only'
+        ? new Set(workspaces.items
+          .filter(workspace => sessionLeafOf(workspace, sessions, props.state, workspaces.archivedSessionIds) !== undefined)
+          .map(workspace => workspace.workspaceId))
+        : undefined
+      const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace =>
+        (props.markedWorkspaceIds === undefined || props.markedWorkspaceIds.has(workspace.workspaceId))
+        && (archivedOnlyIds === undefined || archivedOnlyIds.has(workspace.workspaceId))))
       const workspaceById = new Map(workspaces.items.map(workspace => [workspace.workspaceId, workspace]))
+      const currentSession = currentSessionIdOf(sessions)
+      const archivedSessions = new Set(workspaces.archivedSessionIds)
       const sessionTitlesOf = (workspaceId: WorkspaceId): { id: SessionId; title?: string; cwd?: string }[] =>
-        (workspaceById.get(workspaceId)?.sessionIds as SessionId[] | undefined)?.map(id => {
+        (workspaceById.get(workspaceId)?.sessionIds as SessionId[] | undefined)?.flatMap(id => {
           const summary = sessions.byId[id]
-          if (summary === undefined) return { id } as { id: SessionId; title?: string; cwd?: string }
-          return summary.cwd === undefined
-            ? { id, title: summary.displayTitle } as { id: SessionId; title?: string; cwd?: string }
-            : { id, title: summary.displayTitle, cwd: summary.cwd } as { id: SessionId; title?: string; cwd?: string }
+          if (summary === undefined) return [{ id } as { id: SessionId; title?: string; cwd?: string }]
+          if (!sessionVisible(summary, currentSession, archivedSessions, archivedFilter)) return []
+          return [summary.cwd === undefined
+            ? { id, title: summary.displayTitle }
+            : { id, title: summary.displayTitle, cwd: summary.cwd }]
         }) ?? []
       const visibleRepos = repos
         .map(repo => ({
@@ -4750,6 +4880,7 @@ function ServiceGroupedView(props: {
           gitMarkers: props.git.markers,
           workspaceById,
           sessions,
+          archivedSessionIds: workspaces.archivedSessionIds,
           state: props.state,
           callbacks: props.callbacks,
           sessionSeat: props.sessionSeat,
@@ -4770,7 +4901,7 @@ function ServiceGroupedView(props: {
       if (nogit.length > 0) {
         allRows.push(<div key="git-note" className={css.gitNote}>{t('noGitWorkspaces')}</div>)
         for (const workspaceId of nogit) {
-          const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, props.state, statuses)
+          const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, props.state, workspaces.archivedSessionIds, statuses)
           if (leaf === undefined) continue
           allRows.push(leafRowModel({
             leaf,

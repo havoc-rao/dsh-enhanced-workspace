@@ -10,7 +10,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Button, IconCheckOutlineRegular, IconFolderCloseRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconCheckOutlineRegular, IconFolderCloseRegular, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import {
   ChildAnchorMissingError,
   FolderDepthExceededError,

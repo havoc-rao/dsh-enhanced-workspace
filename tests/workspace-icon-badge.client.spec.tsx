@@ -2,7 +2,7 @@
 import { createRoot, type Root } from 'react-dom/client'
 import { act } from 'react-dom/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import { WORKSPACE_ICON_BADGE_SLOT } from '../src/client/contract.ts'
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from '../src/client/WorkspaceFolderIcon.tsx'

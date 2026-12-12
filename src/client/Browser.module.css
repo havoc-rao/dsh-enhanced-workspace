@@ -659,6 +659,14 @@
   white-space: nowrap;
 }
 
+/* Archived session rows stay in place but read as inactive (built-in
+   parity): the title drops to the caption ink, however the row is rendered
+   (the built-in label span or the fileTreeUi label slot). */
+.sessionRowArchived .rowLabel,
+.sessionRowArchivedLabel {
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9)));
+}
+
 /* HoverCard's block anchor needs its own ellipsis: the framework label's
    text-overflow does not apply to text inside a block descendant. */
 .hoverRowLabel {
@@ -867,6 +875,22 @@
   flex: none;
   margin-bottom: 4px;
   color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9)));
+}
+
+/* The archived-only empty state's way back to the live conversations
+   (built-in parity: a quiet text action under the placeholder line). */
+.emptyAction {
+  padding: 2px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, inherit);
+  font: inherit;
+  cursor: pointer;
+}
+
+.emptyAction:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.15));
 }
 
 .overflowButton {

@@ -27,6 +27,7 @@ import {
   type FolderTree,
   type LiveKeysSlice,
   type PersistedViewState,
+  type ArchivedFilter,
   type SessionGroupBy,
   type SessionOrderBy,
 } from './model.ts'
@@ -63,6 +64,8 @@ type EnhancedWorkspaceActions = {
   setMissingWorkspaces: (draft: EnhancedWorkspaceState, workspaceIds: readonly WorkspaceId[]) => void
   setGroupBy: (draft: EnhancedWorkspaceState, mode: SessionGroupBy) => void
   setOrderBy: (draft: EnhancedWorkspaceState, mode: SessionOrderBy) => void
+  /** Archived-Session visibility (native three-way filter); persisted with the view state. */
+  setArchivedFilter: (draft: EnhancedWorkspaceState, filter: ArchivedFilter) => void
   setGroupExpanded: (draft: EnhancedWorkspaceState, key: string, expanded: boolean) => void
   setFolderExpanded: (draft: EnhancedWorkspaceState, folderId: FolderId, expanded: boolean) => void
   /**
@@ -167,6 +170,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       recentTouchById: {},
       groupBy: 'workspace',
       orderBy: 'updated',
+      archivedFilter: 'default',
       groupExpansion: {},
       sessionOrderByAccount: {},
       sessionUpdatedAtByAccount: {},
@@ -229,6 +233,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       },
       setGroupBy: (draft, mode) => { draft.groupBy = mode },
       setOrderBy: (draft, mode) => { draft.orderBy = mode },
+      setArchivedFilter: (draft, filter) => { draft.archivedFilter = filter },
       setGroupExpanded: (draft, key, expanded) => { draft.groupExpansion[key] = expanded },
       setFolderExpanded: (draft, folderId, expanded) => { draft.folderExpansion[folderId] = expanded },
       collapseAll: draft => {
@@ -318,6 +323,7 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
         draft.recentTouchById = next.recentTouchById
         draft.groupBy = next.groupBy
         draft.orderBy = next.orderBy
+        draft.archivedFilter = next.archivedFilter ?? 'default'
         draft.groupExpansion = next.groupExpansion
         draft.sessionOrderByAccount = next.sessionOrderByAccount
         draft.sessionUpdatedAtByAccount = next.sessionUpdatedAtByAccount

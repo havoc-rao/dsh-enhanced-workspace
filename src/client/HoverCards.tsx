@@ -13,8 +13,8 @@
 
 import { useLayoutEffect, useRef, useState } from 'react'
 import type { ComponentProps, ReactNode, SyntheticEvent } from 'react'
-import { HoverCard, IconCodeOutlineRegular, IconFolderCloseRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives'
+import { HoverCard, IconArchiveOutlineRegular, IconCodeOutlineRegular, IconFolderCloseRegular, StateDot } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { EnhancedWorkspaceBrowserProps } from './contract.ts'
 import {
   recentFileList,
@@ -568,7 +568,10 @@ function RecentFilesListSection({ label, paths, root, selected, onSelect }: {
  * @returns the card body element.
  */
 export function SessionHoverContent({ node, now, t }: { node: SessionNode; now: number; t: HoverTranslate }) {
+  // Archived rows show live activity but read as read: no idle line, and the
+  // archived membership gets its own trailing line (built-in parity).
   const statuses = hoverStatuses(node, t)
+    .filter(status => !(node.archived && status.label === t('sessionStatusIdle')))
   // List mode (name | path, laid out flat) is the default; the toolbar
   // toggle switches the file box to the merged directory tree.
   const [flat, setFlat] = useState(true)
@@ -600,6 +603,12 @@ export function SessionHoverContent({ node, now, t }: { node: SessionNode; now: 
           <span>{status.label}</span>
         </div>
       ))}
+      {node.archived && (
+        <div className={css.hoverStatus}>
+          <IconArchiveOutlineRegular size={14} />
+          <span>{t('sessionArchived')}</span>
+        </div>
+      )}
       {hasFiles && (
         <div className={css.hoverFilesToolbar}>
           <button

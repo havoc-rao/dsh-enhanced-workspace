@@ -11,7 +11,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 
 /**
  * Pending interaction kinds a session row surfaces. The framework removed its
@@ -720,6 +720,9 @@ export interface PersistedViewState {
   groupBy: SessionGroupBy
   /** Session-order strategy: newest activity or the stored per-account order. */
   orderBy: SessionOrderBy
+  /** Archived-session visibility (native view-state parity); omitted in legacy
+   *  envelopes and read as `'default'` (hide archived). */
+  archivedFilter?: ArchivedFilter
   /** Explicit zero-or-five-session state keyed by Workspace group identity. */
   groupExpansion: Record<string, boolean>
   /** Shared editable order per Workspace group plus the browser-local flat-list account. */
@@ -778,6 +781,8 @@ export function isPersistedViewState(value: unknown): value is PersistedViewStat
       || new Set(value.missingWorkspaceIds).size !== value.missingWorkspaceIds.length)) return false
   if (value.groupBy !== 'workspace' && value.groupBy !== 'repo' && value.groupBy !== 'flat') return false
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
+  if ('archivedFilter' in value
+    && value.archivedFilter !== 'default' && value.archivedFilter !== 'show' && value.archivedFilter !== 'only') return false
   if (!isBooleanMap(value.folderExpansion) || !isBooleanMap(value.groupExpansion)) return false
   if (!isFiniteNumberMap(value.recentTouchById)) return false
   if (!isPlainRecord(value.sessionOrderByAccount)
@@ -976,6 +981,7 @@ export function restoredState(
     recentTouchById: retained.recentTouchById,
     groupBy: envelope.groupBy,
     orderBy: envelope.orderBy,
+    archivedFilter: envelope.archivedFilter ?? 'default',
     groupExpansion: retained.groupExpansion,
     sessionOrderByAccount: retained.sessionOrderByAccount,
     sessionUpdatedAtByAccount: retained.sessionUpdatedAtByAccount,
@@ -1072,15 +1078,35 @@ export function orderDeltas(
   return moves
 }
 
-/** Whether a session row is visible: not a subagent child, not archived, and blank only when current. */
-function sessionVisible(
+/**
+ * Archived-Session visibility, mirroring the built-in browser's view option:
+ * `'default'` hides archived rows, `'show'` keeps them beside the live ones,
+ * and `'only'` lists the archived ones alone.
+ */
+export type ArchivedFilter = 'default' | 'show' | 'only'
+
+/**
+ * Whether a session row is visible: not a subagent child, blank only when
+ * current, and matching the archived filter (native `ArchivedFilter`).
+ * @param session - candidate summary.
+ * @param current - the session the main view retains.
+ * @param archived - registry-global archive set.
+ * @param archivedFilter - archived-row visibility choice (default: hide).
+ * @returns whether the row belongs on the visible surfaces.
+ */
+export function sessionVisible(
   session: SessionSummary,
   current: SessionId | undefined,
   archived: ReadonlySet<SessionId>,
+  archivedFilter: ArchivedFilter = 'default',
 ): boolean {
-  return session.origin !== 'subagent'
-    && !archived.has(session.id)
-    && (!session.blank || session.id === current)
+  if (session.origin === 'subagent') return false
+  if (session.blank && session.id !== current) return false
+  switch (archivedFilter) {
+    case 'default': return !archived.has(session.id)
+    case 'show': return true
+    case 'only': return archived.has(session.id)
+  }
 }
 
 /** A blank session's canonical title never enters search or labels; the renderer localizes it. */
@@ -1187,6 +1213,8 @@ export interface SessionNode {
   current: boolean
   title: string
   blank: boolean
+  /** Archived membership: the row renders muted and is not openable (native parity). */
+  archived: boolean
   pendingInteraction?: PendingInteractionStatus
   running: boolean
   runningSubagentCount: number
@@ -1287,6 +1315,8 @@ export type SessionOrderBy = 'manual' | 'updated'
 export interface ForestView {
   folderExpansion: Readonly<Record<string, boolean>>
   groupExpansion: Readonly<Record<string, boolean>>
+  /** Archived-Session visibility (native view-state parity); omitted reads as `'default'`. */
+  archivedFilter?: ArchivedFilter
   /**
    * Session-order strategy: `'updated'` (default) sorts a group's sessions by
    * newest activity; `'manual'` prefers the stored per-account order with
@@ -1351,6 +1381,7 @@ function sessionNode(
   descendants: ReadonlyMap<SessionId, { runningCount: number }>,
   current: SessionId | undefined,
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  archived = false,
 ): SessionNode {
   const stats = projectionSessionStats(session.projectionValues)
   const status = statuses.get(session.id)
@@ -1360,12 +1391,14 @@ function sessionNode(
     current: session.id === current,
     title: sessionTitle(session),
     blank: session.blank,
+    archived,
     running: session.running,
     runningSubagentCount: descendants.get(session.id)?.runningCount ?? 0,
     // Built-in parity: ONLY the completion reminder (an observed stop outside
     // the main view that still needs acknowledgement) renders green — never
-    // every non-running session, which would mark idle rows as done.
-    completed: status?.completionUnread === true,
+    // every non-running session, which would mark idle rows as done. Archived
+    // rows never carry the reminder: the built-in browser reads them as read.
+    completed: !archived && status?.completionUnread === true,
     failed: status?.completionFailed === true,
     updatedAt: session.updatedAt,
     recentInputs: stats?.recentInputs ?? [],
@@ -1412,11 +1445,14 @@ export function mergeWorkspaceStatus(
  *   ({@link indexSubagentDescendants}); absent keeps own activity only.
  * @param statuses - per-session UI-status facts (pending interaction +
  *   completion reminder; defaults to none — every row idle).
+ * @param archived - registry-global archive set: archived members never
+ *   contribute the completion reminder (the built-in browser reads them as read).
  */
 export function workspaceSessionStatus(
   members: readonly SessionSummary[],
   descendants: ReadonlyMap<SessionId, SubagentDescendantSummary> = new Map(),
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  archived: ReadonlySet<SessionId> = new Set(),
 ): WorkspaceSessionStatus {
   const counts: WorkspaceSessionStatus = {}
   for (const member of members) {
@@ -1425,8 +1461,9 @@ export function workspaceSessionStatus(
       pendingInteraction: pendingInteractionOf(status?.pendingInteraction),
       running: member.running,
       runningSubagentCount: descendants.get(member.id)?.runningCount ?? 0,
-      // Built-in parity: only the completion reminder counts as done.
-      completed: status?.completionUnread === true,
+      // Built-in parity: only the completion reminder counts as done, and
+      // archived rows never carry it.
+      completed: !archived.has(member.id) && status?.completionUnread === true,
       failed: status?.completionFailed === true,
       blank: member.blank,
     })
@@ -1465,11 +1502,12 @@ function buildLeaf(
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
   rowKey: string = workspace.workspaceId,
 ): WorkspaceLeaf {
+  const archivedFilter = view.archivedFilter ?? 'default'
   const members: SessionSummary[] = []
   for (const id of workspace.sessionIds) {
     const summary = list.byId[id]
     if (summary === undefined) continue // account may lead the list pull; the row appears when the summary lands
-    if (!sessionVisible(summary, current, archived)) continue
+    if (!sessionVisible(summary, current, archived, archivedFilter)) continue
     members.push(summary)
   }
   const key = rowKey
@@ -1486,8 +1524,10 @@ function buildLeaf(
     sessionCount: members.length,
     expanded,
     containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
-    status: workspaceSessionStatus(members, descendants, statuses),
-    sessions: expanded ? ordered.map(member => sessionNode(member, descendants, current, statuses)) : [],
+    status: workspaceSessionStatus(members, descendants, statuses, archived),
+    sessions: expanded
+      ? ordered.map(member => sessionNode(member, descendants, current, statuses, archived.has(member.id)))
+      : [],
   }
 }
 
@@ -1541,6 +1581,7 @@ export function deriveFolderForest(
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
 ): ForestResult {
   const archived = new Set(archivedSessionIds)
+  const archivedFilter = view.archivedFilter ?? 'default'
   const expandedGroups = expandedGroupKeys(view)
   const ungroupedOrder = view.ungroupedOrder
   const descendants = indexSubagentDescendants(list.byId)
@@ -1564,6 +1605,9 @@ export function deriveFolderForest(
           const childRecord = folders[child.id]
           if (childRecord === undefined) continue
           const node = buildFolder(childRecord, depth + 1, nextVisited)
+          // The archived-only view lists archives, not the Workspace
+          // inventory: a folder holding no archived session contributes no row.
+          if (archivedFilter === 'only' && node.rows.length === 0) continue
           rows.push({ kind: 'folder', node })
           sessionCount += node.sessionCount
           containsCurrent ||= node.containsCurrent
@@ -1572,6 +1616,7 @@ export function deriveFolderForest(
           const workspace = workspaceById.get(child.id)
           if (workspace === undefined) continue
           const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses)
+          if (archivedFilter === 'only' && leaf.sessionCount === 0) continue
           rows.push({ kind: 'workspace', leaf })
           sessionCount += leaf.sessionCount
           containsCurrent ||= leaf.containsCurrent
@@ -1604,7 +1649,7 @@ export function deriveFolderForest(
   const stray = list.ids
     .map(id => list.byId[id])
     .filter((session): session is SessionSummary =>
-      session !== undefined && !accounted.has(session.id) && sessionVisible(session, current, archived))
+      session !== undefined && !accounted.has(session.id) && sessionVisible(session, current, archived, archivedFilter))
   let ungrouped: WorkspaceLeaf | undefined
   if (stray.length > 0) {
     const ordered = ungroupedOrder === undefined
@@ -1648,12 +1693,15 @@ export function deriveFolderForest(
  * children included — as a top-level row, strictly newest-first.
  * @param list - sessions list snapshot.
  * @param archivedSessionIds - registry-global archive set.
+ * @param statuses - per-session UI-status facts (defaults to none).
+ * @param archivedFilter - archived-row visibility choice (default: hide).
  * @returns flat rows in render order.
  */
 export function deriveFlat(
   list: SessionListState,
   archivedSessionIds: readonly SessionId[],
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  archivedFilter: ArchivedFilter = 'default',
 ): SessionNode[] {
   const archived = new Set(archivedSessionIds)
   const descendants = indexSubagentDescendants(list.byId)
@@ -1661,11 +1709,11 @@ export function deriveFlat(
   const rows: SessionSummary[] = []
   for (const id of list.ids) {
     const session = list.byId[id]
-    if (session === undefined || !sessionVisible(session, current, archived)) continue
+    if (session === undefined || !sessionVisible(session, current, archived, archivedFilter)) continue
     rows.push(session)
   }
   rows.sort(byRecency)
-  return rows.map(session => sessionNode(session, descendants, current, statuses))
+  return rows.map(session => sessionNode(session, descendants, current, statuses, archived.has(session.id)))
 }
 
 /**
@@ -1691,12 +1739,15 @@ export function filterFlatByQuery(rows: readonly SessionNode[], query: string): 
  * hits keep the same row); a folder stays when its own name matches or any
  * descendant stays; folders holding a descendant match render expanded so
  * the kept rows are reachable without extra clicks. Blank / archived /
- * subagent-origin sessions never match.
+ * subagent-origin sessions never match under the default filter; the
+ * show/only archived filters move archived titles into (or out of) the
+ * searchable set exactly like the visible rows.
  * @param forest - the browser's derived folder forest.
  * @param sessions - sessions list snapshot (session-title authority).
  * @param workspaces - Workspace membership and display titles.
  * @param query - caller text; surrounding whitespace is ignored.
  * @param archivedSessionIds - registry-global archive set.
+ * @param archivedFilter - archived-row visibility choice (default: hide).
  * @returns the filtered forest, preserving the original row shapes; all
  *   sections are empty when nothing matches (the caller shows the hint).
  */
@@ -1706,6 +1757,7 @@ export function filterForestByQuery(
   workspaces: readonly WorkspaceView[],
   query: string,
   archivedSessionIds: readonly SessionId[],
+  archivedFilter: ArchivedFilter = 'default',
 ): ForestResult {
   const q = query.trim().toLowerCase()
   if (q === '') return forest
@@ -1726,7 +1778,8 @@ export function filterForestByQuery(
     const titles: string[] = []
     for (const id of sessionIds) {
       const summary = sessions.byId[id]
-      if (summary === undefined || summary.blank || !sessionVisible(summary, current, archived)) continue
+      if (summary === undefined || summary.blank
+        || !sessionVisible(summary, current, archived, archivedFilter)) continue
       titles.push(sessionTitle(summary))
     }
     return titles

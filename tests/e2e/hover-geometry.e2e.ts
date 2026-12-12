@@ -48,13 +48,26 @@ test.afterAll(async () => {
 })
 
 async function stripOnboarding(page: Page): Promise<void> {
-  await page.evaluate(() => {
+  // The first-run takeover can mount AFTER the sidebar's first paint (it waits
+  // for settings), so sweep repeatedly until two consecutive passes find no
+  // modal layer left.
+  let clean = 0
+  for (let attempt = 0; attempt < 40 && clean < 3; attempt++) {
+    const remaining = await page.evaluate(() => {
+    // DSH 0.3 mounts first-run takeovers as portal modals (role="presentation"
+    // root + mask). Remove EVERY modal layer, not just the first: the preview
+    // notice can sit beside the onboarding overlay, and any surviving mask
+    // keeps intercepting pointer events for every later hover.
+    for (const root of document.querySelectorAll<HTMLElement>('[role="presentation"]')) root.remove()
     document.querySelector<HTMLElement>('[class*="onboardingOverlay"]')?.remove()
-    const mask = document.querySelector<HTMLElement>('[class*="_mask_"]')
-    mask?.parentElement?.remove()
+    for (const mask of document.querySelectorAll<HTMLElement>('[class*="_mask_"]')) mask.parentElement?.remove()
     const appRoot = document.getElementById('root')
     if (appRoot !== null) appRoot.inert = false
-  })
+    return document.querySelectorAll('[role="presentation"]').length
+    })
+    clean = remaining === 0 ? clean + 1 : 0
+    await page.waitForTimeout(200)
+  }
 }
 
 /** Log the card-vs-anchor geometry for one hover target. */

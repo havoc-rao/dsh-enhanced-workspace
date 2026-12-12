@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
-import { IconWorkspaceTreeOutlineRegular, languageForPath, useCodeHighlighter } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconWorkspaceTreeOutlineRegular, languageForPath, useCodeHighlighter } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { BrowserEntry, BrowserRequest, BrowserResult } from '../../shared/file-browser.ts'
 import type { WorkspaceRecord } from './provider.ts'
 import css from './FileBrowser.module.css'
@@ -53,7 +53,7 @@ export function WorkspaceFileBrowser({ adapter, workspaceId, text, close, shell 
   const search = shell?.query ?? localSearch
   const [, refreshService] = useState(0)
   const service = resolveExplorer(adapter.explorer?.())
-  const treeInteraction = useRef<ExplorerInteraction>()
+  const treeInteraction = useRef<ExplorerInteraction | undefined>(undefined)
   const visibleRows = useRef<readonly ExplorerRow[]>([])
   const [count, setCount] = useState(0)
   const [hidden, setHidden] = useState(false)

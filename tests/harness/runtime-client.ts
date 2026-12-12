@@ -25,7 +25,7 @@ import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join } from 'node:path'
 import * as cordis from '@deepseek-ai/cordis'
-import * as slots from '@deepseek-ai/dsh-client-ui-slots'
+import * as slots from '@deepseek-ai/dsh-client-ui-slots/client'
 
 /** The loader record shape the DSH wire layer publishes bundles as. */
 interface LoaderRecord {
@@ -39,7 +39,7 @@ let captured: Record<string, unknown> = {}
 /** Loader-side dependency table: the two specifiers the runtime bundle requires. */
 function requireFromLoader(specifier: string): unknown {
   if (specifier === '@deepseek-ai/cordis') return cordis
-  if (specifier === '@deepseek-ai/dsh-client-ui-slots') return slots
+  if (specifier === '@deepseek-ai/dsh-client-ui-slots/client') return slots
   throw new Error(`dsh-enhanced-workspace test loader: unmapped dependency '${specifier}'`)
 }
 

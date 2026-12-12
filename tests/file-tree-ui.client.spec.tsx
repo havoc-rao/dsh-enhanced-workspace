@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import { FileTree } from 'dsh-file-tree-ui/src/client/FileTree.tsx'
 import { RowMenu } from 'dsh-file-tree-ui/src/client/RowMenu.tsx'
 import type {
@@ -210,6 +210,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
     renameSession: vi.fn(async () => undefined),
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
+    unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),
@@ -841,7 +842,7 @@ describe('fileTreeUi service path (tree session rows)', () => {
   it('replaces the row skeleton: status-dot slot (16px), title, menu button, active wash; click opens, drag source unchanged', async () => {
     // s1 carries the unread completion reminder: the green done dot's caption.
     statusState = new Map<SessionId, SessionStatus>([
-      ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     ])
     const props = await renderBrowser()
     fileTreeUiSeat = makeFileTreeUiService()
@@ -1256,8 +1257,8 @@ describe('fileTreeUi service path (LeafRow)', () => {
     // '绘画收集' is collapsed with two unread completions → the top-priority
     // done dot sits in the actions slot at rest.
     statusState = new Map<SessionId, SessionStatus>([
-      ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-      ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+      ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     ])
     await renderBrowser()
     fileTreeUiSeat = makeFileTreeUiService()
@@ -1292,7 +1293,7 @@ describe('fileTreeUi service path (LeafRow)', () => {
       },
     } as typeof SESSIONS_STATE
     statusState = new Map<SessionId, SessionStatus>([
-      ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     ])
     await renderBrowser()
     fileTreeUiSeat = makeFileTreeUiService()
@@ -1452,8 +1453,8 @@ describe('fileTreeUi service path (container continuity + subws headers)', () =>
     const names = () => [...recentSection.querySelectorAll('[class*="rowLabel"]')].map(row => row.textContent)
     expect(recentSection.querySelector('[class*="overflowButton"]')?.textContent).toBe(zh.sessionsExpand.replace('{n}', '3'))
     statusState = new Map([
-      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false }],
+      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false, completionFailed: false }],
     ])
     await rerender()
     expect(names()).toContain('参考图收集')

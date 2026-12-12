@@ -170,6 +170,15 @@ describe('validateEnvelope', () => {
     expect(validateEnvelope({ ...envelope(), groupBy: 'flat' })).toBe(true)
   })
 
+  it('accepts the optional archived-session filter and nothing outside its union', () => {
+    expect(validateEnvelope(envelope()), 'legacy envelopes omit the field').toBe(true)
+    expect(validateEnvelope({ ...envelope(), archivedFilter: 'default' })).toBe(true)
+    expect(validateEnvelope({ ...envelope(), archivedFilter: 'show' })).toBe(true)
+    expect(validateEnvelope({ ...envelope(), archivedFilter: 'only' })).toBe(true)
+    expect(validateEnvelope({ ...envelope(), archivedFilter: 'hidden' })).toBe(false)
+    expect(validateEnvelope({ ...envelope(), archivedFilter: true })).toBe(false)
+  })
+
   it('rejects a missing or mislinked root', () => {
     const orphan = envelope()
     delete orphan.folders.root

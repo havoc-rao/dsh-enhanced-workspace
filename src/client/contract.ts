@@ -29,7 +29,7 @@ import type {
   PropsRuntime,
   PropsStore,
   HostObservable,
-} from '@deepseek-ai/dsh-client-ui-slots'
+} from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { createEnhancedWorkspaceStore, EnhancedWorkspaceState } from './store.ts'
 import type { NS } from './locales.ts'
 
@@ -290,7 +290,7 @@ export interface EnhancedSearchOwnerProps {
   }
 }
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Directory-flow hole under the enhanced sidebar browser (declared by the shadowing entry). */
     [DIRECTORY_FLOW_SLOT]: {
@@ -366,6 +366,8 @@ export interface EnhancedWorkspaceInjected {
   insertWorkspaceBefore: (workspaceId: WorkspaceId, beforeWorkspaceId?: WorkspaceId) => Promise<void>
   /** Archive a Session into the registry-global set: hidden from grouping surfaces. */
   archiveSession: (sessionId: SessionId) => Promise<void>
+  /** Restore an archived Session to the live grouping surfaces (native unarchive). */
+  unarchiveSession: (sessionId: SessionId) => Promise<void>
   /** Reorder a session inside its Workspace account (DOM-insertBefore semantics). */
   insertSessionBefore: (
     workspaceId: WorkspaceId,

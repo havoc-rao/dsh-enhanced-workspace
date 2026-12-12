@@ -113,8 +113,8 @@ export function SidebarFileTree({ adapter, service, sessionId, workspaceId, root
   const [expanded, setExpanded] = useState<string[]>([])
   const callbacks = useRef({ onSelect, onAccept, onRows, bind })
   callbacks.current = { onSelect, onAccept, onRows, bind }
-  const activeLifetime = useRef<AbortController>()
-  const activeBinding = useRef<object>()
+  const activeLifetime = useRef<AbortController | undefined>(undefined)
+  const activeBinding = useRef<object | undefined>(undefined)
   const lifetime = useMemo(() => {
     // Retire synchronously: old callbacks cannot run between render and effects.
     activeLifetime.current?.abort()

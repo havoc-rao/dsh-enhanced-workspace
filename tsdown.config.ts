@@ -74,6 +74,11 @@ const CLIENT_EXTERNALS = [
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',
+  // DSH 0.3 splits each Client package's root (host half) from its client
+  // half; the module table resolves `<pkg>/client` to the same entry as
+  // `<pkg>`, so both spellings must stay external.
+  '@deepseek-ai/dsh-client-ui-slots/client',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
 ]
 
 /**

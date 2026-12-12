@@ -23,7 +23,7 @@ import { act } from 'react-dom/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import * as cordis from '@deepseek-ai/cordis'
 import * as storeNs from '@deepseek-ai/dsh-client-store'
-import * as slotsNs from '@deepseek-ai/dsh-client-ui-slots'
+import * as slotsNs from '@deepseek-ai/dsh-client-ui-slots/client'
 import * as ReactNs from 'react'
 import * as jsxRuntime from 'react/jsx-runtime'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -31,7 +31,8 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/cli
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { PendingInteractionPublisher, SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
-import type { SessionPendingInteraction, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import { EnhancedWorkspaceBrowser } from '../src/client/Browser.tsx'
 import type { EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
 import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, type EnhancedDirectoryFlowOwnerProps } from '../src/client/contract.ts'
@@ -50,7 +51,7 @@ let captured: Record<string, unknown> = {}
 function requireFromLoader(specifier: string): unknown {
   if (specifier === '@deepseek-ai/cordis') return cordis
   if (specifier === '@deepseek-ai/dsh-client-store') return storeNs
-  if (specifier === '@deepseek-ai/dsh-client-ui-slots') return slotsNs
+  if (specifier === '@deepseek-ai/dsh-client-ui-slots/client') return slotsNs
   if (specifier === 'react/jsx-runtime') return jsxRuntime
   if (specifier === 'react') return ReactNs
   throw new Error(`ui-session test loader: unmapped dependency '${specifier}'`)
@@ -70,8 +71,9 @@ const sessionBundleSource = readFileSync(join(dirname(sessionPkgJsonPath), 'lib'
 new Function('window', sessionBundleSource)(loaderWindow)
 
 interface RealUiSession {
-  sessionStatus: {
-    getSnapshot: () => SessionStatusSnapshot
+  /** Published pending-interaction roster; the status table follows it. */
+  pendingInteractions: {
+    getSnapshot: () => ReadonlyMap<SessionId, SessionPendingInteraction>
     subscribe: (listener: () => void) => () => void
   }
   registerPendingInteraction<T extends SessionPendingInteractionBase>(
@@ -135,7 +137,6 @@ const t = ((key: string, params?: Record<string, string | number>): string => {
 }) as unknown as EnhancedWorkspaceBrowserProps['t']
 
 function makeProps(
-  uiSession: RealUiSession,
   useSessionStatus: NonNullable<EnhancedWorkspaceBrowserProps['useSessionStatus']>,
   instance: ReturnType<ReturnType<typeof createEnhancedWorkspaceStore>['create']>,
 ): EnhancedWorkspaceBrowserProps {
@@ -168,6 +169,7 @@ function makeProps(
     renameSession: vi.fn(async () => undefined),
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
+    unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),
@@ -183,6 +185,35 @@ function makeProps(
   } as unknown as EnhancedWorkspaceBrowserProps
 }
 
+/**
+ * The status table DSH 0.3's ui-session-status service derives from this
+ * roster: one entry per pending interaction, with no reading reminders in the
+ * fixture. Cached by the roster snapshot so the external-store getSnapshot
+ * stays referentially stable.
+ */
+const statusCache = new WeakMap<object, SessionStatusSnapshot>()
+function statusSnapshotOf(pending: ReadonlyMap<SessionId, SessionPendingInteraction>): SessionStatusSnapshot {
+  const cached = statusCache.get(pending)
+  if (cached !== undefined) return cached
+  const snapshot: SessionStatusSnapshot = new Map([...pending].map(([id, interaction]) => [
+    id,
+    { running: undefined, pendingInteraction: interaction, completionUnread: false, completionFailed: false },
+  ]))
+  statusCache.set(pending, snapshot)
+  return snapshot
+}
+
+/** Bind the browser's status hook to the REAL UiSession pending roster. */
+function useLiveStatusOf(uiSession: RealUiSession): NonNullable<EnhancedWorkspaceBrowserProps['useSessionStatus']> {
+  return <S,>(selector: (snapshot: SessionStatusSnapshot) => S) => selector(
+    useSyncExternalStore(
+      listener => uiSession.pendingInteractions.subscribe(listener),
+      () => statusSnapshotOf(uiSession.pendingInteractions.getSnapshot()),
+      () => statusSnapshotOf(uiSession.pendingInteractions.getSnapshot()),
+    ) as SessionStatusSnapshot,
+  )
+}
+
 /** Mount one browser over a fresh store + the REAL UiSession seat. */
 async function mount(uiSession: RealUiSession): Promise<{
   container: HTMLDivElement
@@ -193,17 +224,9 @@ async function mount(uiSession: RealUiSession): Promise<{
   document.body.appendChild(container)
   const root = createRoot(container)
   const instance = createEnhancedWorkspaceStore().create()
-  const useLiveStatus: NonNullable<EnhancedWorkspaceBrowserProps['useSessionStatus']> = <S,>(
-    selector: (snapshot: SessionStatusSnapshot) => S,
-  ) => selector(
-    useSyncExternalStore(
-      (listener) => uiSession.sessionStatus.subscribe(listener),
-      () => uiSession.sessionStatus.getSnapshot(),
-      () => uiSession.sessionStatus.getSnapshot(),
-    ) as SessionStatusSnapshot,
-  )
+  const useLiveStatus = useLiveStatusOf(uiSession)
   await act(async () => {
-    root.render(<EnhancedWorkspaceBrowser {...makeProps(uiSession, useLiveStatus, instance)} />)
+    root.render(<EnhancedWorkspaceBrowser {...makeProps(useLiveStatus, instance)} />)
   })
   return { container, root, instance }
 }

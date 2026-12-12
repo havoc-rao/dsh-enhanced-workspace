@@ -158,6 +158,55 @@ describe('durable TODO and favorite compatibility', () => {
   })
 })
 
+describe('durable archived-session filter across a running host upgrade', () => {
+  const filterPrefix = '__enhanced_workspace_archived_filter__:'
+  const rejected = { ok: false, error: { message: 'dsh-enhanced-workspace: envelope validation rejected the save' } }
+
+  it('round-trips through an old exact-key host and upgrades to the standard field', async () => {
+    let disk = envelope()
+    let upgraded = false
+    const call = vi.fn(async (_channel: string, endpoint: string, payload: { state?: ReturnType<typeof envelope> }) => {
+      if (endpoint === 'load') return { ok: true, value: structuredClone(disk) }
+      if (!upgraded && 'archivedFilter' in payload.state!) return rejected
+      disk = structuredClone(payload.state!)
+      return { ok: true, value: null }
+    })
+    const persistence = createPersistence(() => handle(call))
+    const state = envelope()
+    state.archivedFilter = 'show'
+    state.groupExpansion = { w1: true }
+    await persistence.save(state)
+    expect(disk).not.toHaveProperty('archivedFilter')
+    expect(disk.groupExpansion).toEqual({ w1: true, [filterPrefix + 'show']: true })
+    const loaded = (await persistence.load())!
+    expect(loaded.archivedFilter).toBe('show')
+    expect(loaded.groupExpansion).toEqual({ w1: true })
+    upgraded = true
+    await persistence.save(loaded)
+    expect(disk.archivedFilter).toBe('show')
+    expect(disk.groupExpansion).toEqual({ w1: true })
+  })
+
+  it('strips the always-present default field for an old host without encoding a key', async () => {
+    let disk = envelope()
+    const call = vi.fn(async (_channel: string, endpoint: string, payload: { state?: ReturnType<typeof envelope> }) => {
+      if (endpoint === 'load') return { ok: true, value: structuredClone(disk) }
+      if ('archivedFilter' in payload.state!) return rejected
+      disk = structuredClone(payload.state!)
+      return { ok: true, value: null }
+    })
+    const persistence = createPersistence(() => handle(call))
+    const state = envelope()
+    expect(state.archivedFilter).toBe('default')
+    await persistence.save(state)
+    expect(call).toHaveBeenCalledTimes(2)
+    expect(disk).not.toHaveProperty('archivedFilter')
+    expect(Object.keys(disk.groupExpansion)).toEqual([])
+    // The field stays absent on disk (the legacy read fallback is the default).
+    expect((await persistence.load())?.archivedFilter ?? 'default').toBe('default')
+  })
+})
+
 describe('authoritative persistence reads', () => {
   it.each([
     ['transport failure', () => Promise.reject(new Error('offline'))],

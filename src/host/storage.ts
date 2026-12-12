@@ -75,12 +75,14 @@ export interface PersistedEnvelope {
   recentTouchById: Record<string, number>
   groupBy: 'workspace' | 'repo' | 'flat'
   orderBy: 'updated' | 'manual'
+  /** Archived-session visibility; absent in legacy envelopes (reads as hide). */
+  archivedFilter?: 'default' | 'show' | 'only'
   groupExpansion: Record<string, boolean>
   sessionOrderByAccount: Record<string, string[]>
   sessionUpdatedAtByAccount: Record<string, Record<string, number>>
 }
 
-/** Required legacy keys; workspace pins and session memberships are optional additions. */
+/** Required legacy keys; workspace pins, session memberships and the archived filter are optional additions. */
 const ENVELOPE_KEYS = [
   'folderExpansion',
   'folders',
@@ -137,7 +139,8 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   if (ENVELOPE_KEYS.some(key => !(key in value))
     || Object.keys(value).some(key => !requiredKeys.has(key)
       && key !== 'pinnedWorkspaceIds' && key !== 'archivedWorkspaceIds'
-      && key !== 'favoriteSessionIds' && key !== 'todoSessionIds' && key !== 'completionReadAtById')) return false
+      && key !== 'favoriteSessionIds' && key !== 'todoSessionIds' && key !== 'completionReadAtById'
+      && key !== 'archivedFilter')) return false
   if ('completionReadAtById' in value && !isFiniteNumberRecord(value.completionReadAtById)) return false
   if ('favoriteSessionIds' in value
     && (!isStringArray(value.favoriteSessionIds)
@@ -153,6 +156,8 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
       || new Set(value.archivedWorkspaceIds).size !== value.archivedWorkspaceIds.length)) return false
   if (value.groupBy !== 'workspace' && value.groupBy !== 'repo' && value.groupBy !== 'flat') return false
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
+  if ('archivedFilter' in value
+    && value.archivedFilter !== 'default' && value.archivedFilter !== 'show' && value.archivedFilter !== 'only') return false
   if (!isBooleanRecord(value.folderExpansion)) return false
   if (!isFiniteNumberRecord(value.recentTouchById)) return false
   if (!isBooleanRecord(value.groupExpansion)) return false

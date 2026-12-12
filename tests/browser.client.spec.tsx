@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session/client'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 // Type-only: the service fixture seat is typed against the provider's v1
 // contract (runtime fixtures are constructed from the real components below
 // in file-tree-ui.client.spec.tsx).
@@ -219,6 +219,7 @@ async function renderBrowser(
     renameSession: vi.fn(async () => undefined),
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
+    unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),
@@ -630,7 +631,7 @@ describe('completion acknowledgement bulk actions', () => {
     // Keep the API's readonly-array archive contract; do not mask .has() misuse.
     workspacesState = WORKSPACES_STATE
     statusState = new Map<SessionId, SessionStatus>(ids.map(id => [id as SessionId, {
-      running: false, pendingInteraction: undefined, completionUnread: true,
+      running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false,
     }]))
   }
 
@@ -697,7 +698,7 @@ describe('completion acknowledgement bulk actions', () => {
       },
     }
     statusState = new Map(statusState).set('s2' as SessionId, {
-      running: false, completionUnread: true,
+      running: false, completionUnread: true, completionFailed: false,
       pendingInteraction: { key: 'approval:s2', kind: 'approval', sessionId: 's2' as SessionId },
     })
     await renderBrowser()
@@ -1238,8 +1239,8 @@ describe('enhanced workspace browser', () => {
     const titles = () => [...section.querySelectorAll<HTMLElement>('[class*="sessionRow"]')].map(row => row.textContent)
     expect(titles()).toHaveLength(3)
     statusState = new Map([
-      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false }],
+      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false, completionFailed: false }],
     ])
     await rerenderWith({})
     expect(titles()).toHaveLength(5)
@@ -1269,7 +1270,7 @@ describe('enhanced workspace browser', () => {
         ids: [...SESSIONS_STATE.ids, 'old'],
         byId: { ...SESSIONS_BY_ID, old: session('old', '旧任务', 172_800_000) },
       }
-      statusState = new Map([['old' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }]])
+      statusState = new Map([['old' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }]])
       await renderBrowser()
       const recentCount = () => container.querySelector('section [class*="sectionCount"]')?.textContent
       expect(recentCount()).toBe('6')
@@ -1484,7 +1485,7 @@ describe('enhanced workspace browser', () => {
     // s2's observed stop outside the main view still needs acknowledgement:
     // the completion reminder — the ONLY green-dot fact (idle s8 carries none).
     statusState = new Map<SessionId, SessionStatus>([
-      ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     ])
     // 空闲会话挂进 w-art，才能与树行一起渲染。
     workspacesState = {
@@ -1528,8 +1529,8 @@ describe('enhanced workspace browser', () => {
     // 增强：盾牌 + 专属状态文案，落在行与 hover 卡上。
     await renderBrowser()
     const statusSnapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
-      ['s1' as SessionId, { running: false, pendingInteraction: { key: 'approval:1', kind: 'approval', sessionId: 's1' as SessionId, reason: 'escalate sandbox to workspace-write: 测试' }, completionUnread: false }],
-      ['s2' as SessionId, { running: false, pendingInteraction: { key: 'approval:2', kind: 'approval', sessionId: 's2' as SessionId }, completionUnread: false }],
+      ['s1' as SessionId, { running: false, pendingInteraction: { key: 'approval:1', kind: 'approval', sessionId: 's1' as SessionId, reason: 'escalate sandbox to workspace-write: 测试' }, completionUnread: false, completionFailed: false }],
+      ['s2' as SessionId, { running: false, pendingInteraction: { key: 'approval:2', kind: 'approval', sessionId: 's2' as SessionId }, completionUnread: false, completionFailed: false }],
     ])
     act(() => {
       root.render(
@@ -1565,6 +1566,7 @@ describe('enhanced workspace browser', () => {
             current: false,
             title: '画布草图',
             blank: false,
+            archived: false,
             pendingInteraction: 'escalation',
             running: false,
             runningSubagentCount: 0,
@@ -1596,7 +1598,7 @@ describe('enhanced workspace browser', () => {
       },
     } as typeof SESSIONS_STATE
     statusState = new Map<SessionId, SessionStatus>([
-      ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     ])
     await renderBrowser()
 
@@ -1648,15 +1650,15 @@ describe('enhanced workspace browser', () => {
         },
       } as typeof SESSIONS_STATE
       statusState = new Map<SessionId, SessionStatus>([
-        ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+        ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
         // Every w-art member stopped outside the main view unread: the folder
         // carries the full green count (idle entries never count).
-        ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-        ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-        ['s3' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-        ['s4' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-        ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-        ['s6' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+        ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+        ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+        ['s3' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+        ['s4' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+        ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+        ['s6' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
       ])
       root.render(<EnhancedWorkspaceBrowser {...latestProps} />)
     })
@@ -1703,7 +1705,7 @@ describe('enhanced workspace browser', () => {
       },
     } as typeof SESSIONS_STATE
     statusState = new Map<SessionId, SessionStatus>([
-      ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+      ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
     ])
     await renderBrowser()
     act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '产品组') })
@@ -1759,8 +1761,8 @@ describe('enhanced workspace browser', () => {
         },
       } as typeof SESSIONS_STATE
       statusState = new Map<SessionId, SessionStatus>([
-        ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
-        ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+        ['s7' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+        ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
       ])
       root.render(<EnhancedWorkspaceBrowser {...latestProps} />)
     })
@@ -3160,7 +3162,7 @@ describe('hover cards (built-in ui-workspace parity)', () => {
     try {
       // The fixture session carries an unread completion: the green done line.
       statusState = new Map<SessionId, SessionStatus>([
-        ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true }],
+        ['s1' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
       ])
       await renderBrowser()
       click(treeRowByText('绘画收集')!)
@@ -3338,5 +3340,77 @@ describe('workspace archive', () => {
     click(rowMenu('文档'))
     const entry = menuItemByText(zh.unarchiveWorkspaceMissing) as HTMLButtonElement | undefined
     expect(entry?.disabled).toBe(true)
+  })
+})
+
+describe('archived session filter (native three-way)', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  /** Rebind the fixture archive set before rendering. */
+  const archiveSessions = (ids: readonly string[]): void => {
+    workspacesState = { ...WORKSPACES_STATE, archivedSessionIds: ids } as unknown as typeof WORKSPACES_STATE
+  }
+  const chooseArchived = (label: string): void => {
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    click(menuItemByText(label)!)
+  }
+  const rowMenu = (name: string) =>
+    sessionRowByText(name)!.querySelector<HTMLButtonElement>(`button[aria-label="${zh.rowMenuAria.replace('{name}', name)}"]`)!
+
+  it('offers the native 隐藏 / 全部对话 / 仅显示 choices with leading glyphs', async () => {
+    await renderBrowser()
+    click(buttonByAria(zh.viewOptionsLabel)!)
+    for (const label of [zh.archivedFilterHide, zh.archivedFilterShow, zh.archivedFilterOnly]) {
+      expect(menuItemByText(label)?.querySelector('svg'), `${label} has a leading glyph`).not.toBeNull()
+    }
+  })
+
+  it('defaults to hiding archived rows and shows them muted under 全部对话', async () => {
+    archiveSessions(['s2'])
+    const props = await renderBrowser()
+    click(treeRowByText('绘画收集')!)
+    expect(sessionRowByText('配色研究'), 'the default view hides the archived session').toBeUndefined()
+    expect(buttonByAria(zh.viewOptionsLabel)?.getAttribute('data-archived-filter')).toBe('default')
+
+    chooseArchived(zh.archivedFilterShow)
+    expect(instance.getSnapshot().archivedFilter).toBe('show')
+    expect(buttonByAria(zh.viewOptionsLabel)?.getAttribute('data-archived-filter')).toBe('show')
+    const archived = sessionRowByText('配色研究')!
+    expect(archived, 'the archived row joins the list').toBeDefined()
+    expect(archived.className, 'the archived row carries the muted class').toContain('sessionRowArchived')
+    expect(archived.getAttribute('aria-description')).toBe(zh.archivedSessionNotOpenable)
+    expect(archived.getAttribute('draggable'), 'archived rows are not draggable').toBe('false')
+
+    click(archived)
+    expect(props.open, 'clicking an archived row never navigates').not.toHaveBeenCalled()
+
+    click(rowMenu('配色研究'))
+    click(menuItemByText(zh.sessionUnarchive)!)
+    expect(props.unarchiveSession).toHaveBeenCalledWith('s2')
+  })
+
+  it('lists only archived sessions under 仅显示已归档, drops workspace rows without one, and offers the way back', async () => {
+    archiveSessions(['s2'])
+    await renderBrowser()
+    click(treeRowByText('绘画收集')!)
+    chooseArchived(zh.archivedFilterOnly)
+    expect(instance.getSnapshot().archivedFilter).toBe('only')
+    expect(sessionRowByText('配色研究')).toBeDefined()
+    expect(sessionRowByText('画布草图'), 'live sessions leave the archived-only view').toBeUndefined()
+    expect(treeRowByText('文档'), 'a workspace without an archived session drops out').toBeUndefined()
+
+    // Once the archive empties, the placeholder names the filter and offers a
+    // one-click return to the live conversations.
+    archiveSessions([])
+    await rerenderWith({})
+    expect(container.querySelector('[role="status"]')?.textContent).toContain(zh.archivedSessionsEmpty)
+    const back = [...container.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.archivedSessionsViewOthers)
+    expect(back).toBeDefined()
+    click(back!)
+    expect(instance.getSnapshot().archivedFilter).toBe('default')
+    expect(treeRowByText('文档')).toBeDefined()
   })
 })

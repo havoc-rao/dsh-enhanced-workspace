@@ -8,6 +8,7 @@ function session(id: string, overrides: Partial<SessionNode> = {}): SessionNode 
     current: false,
     title: `Session ${id}`,
     blank: false,
+    archived: false,
     running: false,
     runningSubagentCount: 0,
     completed: false,

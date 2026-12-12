@@ -34,6 +34,7 @@ function sessionRow(id: string): SessionNode {
     current: false,
     title: id,
     blank: false,
+    archived: false,
     running: false,
     runningSubagentCount: 0,
     completed: false,

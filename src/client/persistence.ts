@@ -61,25 +61,40 @@ export function createAvailabilityProbe(
   }
 }
 
-/** Compatibility wire encoding for hosts loaded before session membership fields were added. */
+/** Compatibility wire encoding for hosts loaded before session membership / archived-filter fields were added. */
 const FAVORITE_WIRE_PREFIX = '__enhanced_workspace_session_favorite__:'
 const TODO_WIRE_PREFIX = '__enhanced_workspace_session_todo__:'
+const ARCHIVED_FILTER_WIRE_PREFIX = '__enhanced_workspace_archived_filter__:'
 
-function isMembershipKey(key: string): boolean {
-  return key.startsWith(FAVORITE_WIRE_PREFIX) || key.startsWith(TODO_WIRE_PREFIX)
+function isCompatibilityKey(key: string): boolean {
+  return key.startsWith(FAVORITE_WIRE_PREFIX)
+    || key.startsWith(TODO_WIRE_PREFIX)
+    || key.startsWith(ARCHIVED_FILTER_WIRE_PREFIX)
 }
 
-function decodeMembership(state: EnhancedWorkspaceState): EnhancedWorkspaceState {
+/**
+ * Fold the compatibility keys an older host accepted back into their real
+ * fields: session memberships, and the archived-session filter (which rides
+ * the same opaque boolean map because the old validator rejects unknown keys).
+ */
+function decodeCompatibility(state: EnhancedWorkspaceState): EnhancedWorkspaceState {
   const entries = Object.entries(state.groupExpansion)
-  if (!entries.some(([key]) => isMembershipKey(key))) return state
+  if (!entries.some(([key]) => isCompatibilityKey(key))) return state
   const decode = (prefix: string): string[] => entries
     .filter(([key, value]) => key.startsWith(prefix) && value)
     .map(([key]) => key.slice(prefix.length))
+  const encodedFilter = entries
+    .find(([key, value]) => value && key.startsWith(ARCHIVED_FILTER_WIRE_PREFIX))?.[0]
+    ?.slice(ARCHIVED_FILTER_WIRE_PREFIX.length)
+  const archivedFilter = encodedFilter === 'show' || encodedFilter === 'only'
+    ? encodedFilter
+    : state.archivedFilter
   return {
     ...state,
     favoriteSessionIds: state.favoriteSessionIds ?? decode(FAVORITE_WIRE_PREFIX),
     todoSessionIds: state.todoSessionIds ?? decode(TODO_WIRE_PREFIX),
-    groupExpansion: Object.fromEntries(entries.filter(([key]) => !isMembershipKey(key))),
+    ...(archivedFilter === undefined ? {} : { archivedFilter }),
+    groupExpansion: Object.fromEntries(entries.filter(([key]) => !isCompatibilityKey(key))),
   }
 }
 
@@ -92,7 +107,7 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       if (!result.ok) throw new Error(`Host envelope load rejected: ${result.error.message}`)
       if (result.value !== null) {
         if (!isPersistedViewState(result.value)) throw new TypeError('Invalid host workspace envelope')
-        return decodeMembership(result.value)
+        return decodeCompatibility(result.value)
       }
       // A failed host read must never fall back to a potentially older tree
       // and later overwrite the authoritative file on reconnect.
@@ -100,7 +115,7 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       if (raw === null) return null
       const parsed: unknown = JSON.parse(raw)
       if (!isPersistedViewState(parsed)) throw new TypeError('Invalid fallback workspace envelope')
-      return decodeMembership(parsed)
+      return decodeCompatibility(parsed)
     },
     save: async rawState => {
       // Do not let compatibility encoding turn malformed arrays into valid maps.
@@ -109,7 +124,7 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       // durable state: persisting it would hide a restored directory after a
       // restart that never probes. It stays in the store only.
       const { missingWorkspaceIds: _ephemeral, ...durable } = rawState
-      let state = decodeMembership(durable as EnhancedWorkspaceState)
+      let state = decodeCompatibility(durable as EnhancedWorkspaceState)
       const connection = getConnection()
       if (connection === undefined) throw new Error('Connection unavailable during envelope save')
       let result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, { state })
@@ -118,15 +133,18 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       // in an existing opaque map only for that explicit validation rejection;
       // never disguise transport/disk failures as a successful local save.
       if (!result.ok && result.error.message === 'dsh-enhanced-workspace: envelope validation rejected the save') {
-        const { favoriteSessionIds, todoSessionIds, ...legacy } = state
-        if (favoriteSessionIds !== undefined || todoSessionIds !== undefined) {
+        const { favoriteSessionIds, todoSessionIds, archivedFilter, ...legacy } = state
+        if (favoriteSessionIds !== undefined || todoSessionIds !== undefined || archivedFilter !== undefined) {
           result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, {
             state: {
               ...legacy,
               groupExpansion: {
-                ...Object.fromEntries(Object.entries(legacy.groupExpansion).filter(([key]) => !isMembershipKey(key))),
+                ...Object.fromEntries(Object.entries(legacy.groupExpansion).filter(([key]) => !isCompatibilityKey(key))),
                 ...Object.fromEntries((favoriteSessionIds ?? []).map(id => [FAVORITE_WIRE_PREFIX + id, true])),
                 ...Object.fromEntries((todoSessionIds ?? []).map(id => [TODO_WIRE_PREFIX + id, true])),
+                ...(archivedFilter === undefined || archivedFilter === 'default'
+                  ? {}
+                  : { [ARCHIVED_FILTER_WIRE_PREFIX + archivedFilter]: true }),
               },
             },
           })

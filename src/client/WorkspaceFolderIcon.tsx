@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import { IconFolderCloseRegular, IconFolderOpenRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconFolderCloseRegular, IconFolderOpenRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { EnhancedWorkspaceIconBadgeOwnerProps } from './contract.ts'
 import css from './Browser.module.css'
