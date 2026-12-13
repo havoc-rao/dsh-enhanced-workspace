@@ -43,6 +43,8 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { EnhancedWorkspaceBrowser } from './Browser.tsx'
 import installWorkspacePalette from './command-palette/install.ts'
 import { createShortcutCatalogSource, installWorkspaceSearchHotkey } from './search-hotkey.ts'
+import { createSessionHistory, installSessionHistoryShortcuts } from './session-history.ts'
+import { createShortcutGroupRegistrar } from './shortcut-group.ts'
 import {
   createApprovalSeatPoller,
   APPROVAL_SEAT_PRECEDENCE,
@@ -176,12 +178,27 @@ export function apply(ctx: ClientContext): void {
   installWorkspacePalette(ctx)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-enhanced-workspace: dictionaries')
   const t = ctx.locale.bind(NS)
+  // One plugin-owned section in the DSH shortcut reference; the registrar
+  // detects the newer `registerGroup` API and is shared by both installers.
+  const shortcutGroup = createShortcutGroupRegistrar(t)
   // One late-bound catalog view feeds both the command registration and the
   // browser's in-field hint; the core service may arrive after this apply.
   const shortcutCatalog = createShortcutCatalogSource()
   // Register after the dictionary: the core resolves a command's label when
   // it is registered (and refreshes on locale change), so `t` must find copy.
-  installWorkspaceSearchHotkey(ctx, t, shortcutCatalog)
+  installWorkspaceSearchHotkey(ctx, t, shortcutCatalog, shortcutGroup)
+  // Page-local session visit history (dsh-hotkey's session.prev/next): record
+  // every main-view switch for this activation, and expose back/forward as
+  // core commands. Not persisted; a reload starts a fresh history.
+  const sessionHistory = createSessionHistory(
+    {
+      getSnapshot: () => ctx.sessions.list.getSnapshot(),
+      subscribe: listener => ctx.sessions.list.subscribe(listener),
+    },
+    sessionId => { ctx.uiWorkspace.openSession(sessionId) },
+  )
+  ctx.effect(() => sessionHistory.start(), 'dsh-enhanced-workspace: session visit history')
+  installSessionHistoryShortcuts(ctx, t, sessionHistory, shortcutGroup)
 
   // Approval-status fallback seat (see approval-status.ts): publish the
   // session's open-approval state into the ui-session pending-interaction

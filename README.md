@@ -111,6 +111,19 @@ Harness 本体**：以 `priority: -1` 遮蔽 `sidebar.workspaces` 槽位，替�
   没有任何工作区时退化为无参 `startSession()`（内置 New Session 视图）。
   监听器挂在浏览器区根组件（mount 一次注册 / 卸载清理），因此仅在侧边栏
   展开（浏览器区挂载）期间生效；收成 rail 时由 shell 的 rail 新建按钮兜底。
+- **Cmd/Ctrl+[ / ] 会话历史导航**：按 dsh-hotkey 的 `session.prev` /
+  `session.next` 语义，在**访问过的会话**之间后退 / 前进（浏览器式历史，
+  不是目录树相邻行）。注册在 DSH 本体 `ctx.shortcuts`，id 保留
+  `session.prev` / `session.next`，可在「设置 → 快捷键」重绑；Desktop 默认
+  Cmd/Ctrl+[ / ]，Web 因浏览器保留 Cmd+[ / ] 改用 Cmd/Ctrl+Alt+[ / ]
+  （web:linux 不分配）。历史是页面内瞬态、不持久化（刷新即重置）；无历史
+  时命令返回本地化 blocked。若 profile 里仍装着 dsh-hotkey，请移除它或清空
+  其 `session.prev` / `session.next` 绑定，避免两套注册表同时响应同一组合。
+- **快捷键分组**：本插件注册的可改键命令（聚焦工作区搜索、会话历史后退/
+  前进）在「设置 → 快捷键」中归入插件自有分区——id 为包名
+  `dsh-enhanced-workspace`，标题走 locale（「加强版工作区」/「Enhanced
+  workspace」）。旧版宿主没有 `registerGroup` API 时自动回落到应用分区，
+  命令本身照常工作。
 - **跟随 shell 侧边栏收起（rail）**：dsh 本体把侧边栏收成 56px rail 时，
   浏览器区同步折叠——宽幅内容（标题头 / 搜索框 / 目录树）随折叠淡出卸载，
   只保留搜索与添加工作区两个 36×36 rail 控件（图标 18px、主墨色、12px 节奏，

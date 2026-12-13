@@ -11,6 +11,7 @@ import {
   WORKSPACE_SEARCH_COMMAND_ID,
   type WorkspaceSearchTranslate,
 } from '../src/client/search-hotkey.ts'
+import { createShortcutGroupRegistrar, type GroupedShortcutCommand } from '../src/client/shortcut-group.ts'
 
 const t: WorkspaceSearchTranslate = key => `copy:${key}`
 
@@ -23,8 +24,8 @@ function row(keys: readonly string[], id = WORKSPACE_SEARCH_COMMAND_ID): Shortcu
   }
 }
 
-/** The only core `Shortcuts` member this feature registers through. */
-function provider() {
+/** The only core `Shortcuts` members this feature registers through. */
+function provider(withGroups = false) {
   const active = new Set<ShortcutCommand>()
   const dispose = vi.fn()
   const register = vi.fn((command: ShortcutCommand) => {
@@ -41,6 +42,9 @@ function provider() {
     active,
     dispose,
     register,
+    ...(withGroups
+      ? { registerGroup: vi.fn((_group: { id: string; label: () => string }) => () => {}) }
+      : {}),
     // The hint reads the same service's catalog; this spec keeps it empty.
     catalog: {
       getSnapshot: (): readonly ShortcutCatalogEntry[] => [],
@@ -90,18 +94,23 @@ describe('workspace search core shortcut registration', () => {
   it('waits for the core service, re-registers on replacement, and disposes on owner HMR/unload', async () => {
     const ctx = new Context()
     const listener = vi.spyOn(window, 'addEventListener')
-    const first = provider(), second = provider()
+    const first = provider(true), second = provider(true)
     const catalog = createShortcutCatalogSource()
-    const owner = ctx.plugin(scope => { installWorkspaceSearchHotkey(scope, t, catalog) })
+    const group = createShortcutGroupRegistrar(t)
+    const owner = ctx.plugin(scope => { installWorkspaceSearchHotkey(scope, t, catalog, group) })
     try {
       await owner.await()
       expect(first.register).not.toHaveBeenCalled()
       expect(catalog.getSnapshot()).toEqual([])
       const offFirst = ctx.provide('shortcuts', first as unknown as Shortcuts)
       await settle()
+      expect(first.registerGroup!).toHaveBeenCalledOnce()
+      expect(first.registerGroup!.mock.calls[0]![0].label(), 'the section heading uses the locale seat').toBe('copy:shortcutGroup')
+      expect(first.registerGroup!.mock.calls[0]![0].id).toBe('dsh-enhanced-workspace')
       expect(first.register).toHaveBeenCalledOnce()
       expect([...first.active][0]).toMatchObject({
-        id: WORKSPACE_SEARCH_COMMAND_ID, defaults: {}, regions: ['page', 'editable', 'terminal'],
+        id: WORKSPACE_SEARCH_COMMAND_ID, group: 'dsh-enhanced-workspace',
+        defaults: {}, regions: ['page', 'editable', 'terminal'],
       })
       offFirst()
       await settle()
@@ -140,13 +149,16 @@ describe('workspace search core shortcut registration', () => {
     const ctx = new Context()
     const catalog = createShortcutCatalogSource()
     const rows = [row(['⇧', '⌘', 'F'])]
-    const owner = ctx.plugin(scope => { installWorkspaceSearchHotkey(scope, t, catalog) })
+    const group = createShortcutGroupRegistrar(t)
+    const registered: GroupedShortcutCommand[] = []
+    const owner = ctx.plugin(scope => { installWorkspaceSearchHotkey(scope, t, catalog, group) })
     try {
       ctx.provide('shortcuts', {
-        register: () => () => {},
+        register: (command: GroupedShortcutCommand) => { registered.push(command); return () => {} },
         catalog: { getSnapshot: () => rows, subscribe: () => () => {} },
       } as unknown as Shortcuts)
       await settle()
+      expect(registered[0]?.group, 'a host without registerGroup keeps the command ungrouped').toBeUndefined()
       expect(workspaceSearchShortcutEntry(catalog.getSnapshot())).toMatchObject({ keys: ['⇧', '⌘', 'F'] })
       await owner.dispose()
       expect(catalog.getSnapshot(), 'unload clears the hint').toEqual([])

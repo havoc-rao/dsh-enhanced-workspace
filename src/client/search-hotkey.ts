@@ -9,9 +9,10 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
-import type { ShortcutCatalogEntry, ShortcutCommand, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
+import type { ShortcutCatalogEntry, ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { searchHandle } from './contract.ts'
 import type { EnhancedWorkspaceKey } from './locales.ts'
+import type { GroupedShortcutCommand, ShortcutGroupId, ShortcutGroupRegistrar } from './shortcut-group.ts'
 
 /** The historical command id, kept as the action's product identity in the reference. */
 export const WORKSPACE_SEARCH_COMMAND_ID = 'focus.workspaceSearch' as ShortcutCommandId
@@ -102,11 +103,16 @@ export function workspaceSearchShortcutEntry(
  * Business and mounted-state decisions stay with the search owner; the
  * registry only matches keys and runs a handled resolution.
  * @param t - the owner's locale-bound translate function.
+ * @param group - the plugin's shortcut-reference section, when the host has one.
  * @returns the command spec handed to `ctx.shortcuts.register`.
  */
-export function workspaceSearchCommand(t: WorkspaceSearchTranslate): ShortcutCommand {
+export function workspaceSearchCommand(
+  t: WorkspaceSearchTranslate,
+  group?: ShortcutGroupId,
+): GroupedShortcutCommand {
   return {
     id: WORKSPACE_SEARCH_COMMAND_ID,
+    ...(group === undefined ? {} : { group }),
     label: () => t('shortcutFocusWorkspaceSearch'),
     aliases: ['workspace search'],
     // Unbound before the migration; users assign a key in the core reference.
@@ -134,19 +140,25 @@ export function workspaceSearchCommand(t: WorkspaceSearchTranslate): ShortcutCom
  * @param ctx - client root context.
  * @param t - the owner's locale-bound translate function.
  * @param catalog - the late-bound catalog source the browser hint reads.
+ * @param group - the plugin's shortcut-reference section.
  */
 export function installWorkspaceSearchHotkey(
   ctx: Context,
   t: WorkspaceSearchTranslate,
   catalog: ShortcutCatalogSource,
+  group: ShortcutGroupRegistrar,
 ): void {
   ctx.inject(['shortcuts'], scope => {
+    scope.effect(
+      () => group.attach(scope.shortcuts),
+      'dsh-enhanced-workspace: shortcut group',
+    )
     scope.effect(
       () => catalog.attach(scope.shortcuts.catalog),
       'dsh-enhanced-workspace: shortcut catalog',
     )
     scope.effect(
-      () => scope.shortcuts.register(workspaceSearchCommand(t)),
+      () => scope.shortcuts.register(workspaceSearchCommand(t, group.id)),
       'dsh-enhanced-workspace: workspace search command',
     )
   })

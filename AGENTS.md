@@ -74,6 +74,16 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
 
 ## 4. 已知限制（维护时同步更新）
 
+- 会话历史导航（`session.prev` / `session.next`）由插件自己维护主视图会话
+  的访问栈：每页面瞬态、不持久化，刷新或插件重载即重置；Desktop 默认
+  Cmd/Ctrl+[ / ]，Web 因浏览器保留该组合改用 Cmd/Ctrl+Alt+[ / ]，
+  `web:linux` 不分配默认键。注册走本体 `ctx.shortcuts`，不要另加 DOM 键监听
+  或顺序和弦。
+- 可改键命令统一归入插件自有快捷键分区：id 固定为包名
+  `dsh-enhanced-workspace`，标题走 locale `shortcutGroup`。`registerGroup`
+  是较新宿主 API，`src/client/shortcut-group.ts` 的注册器在运行时检测并按
+  服务实例共享一次注册；旧宿主（发布版 0.3.0-alpha.1/rc.1 的类型尚无此 API）
+  自动省略 `group` 字段、回落到应用分区，命令仍可注册。
 - 遮蔽形态下内置条目的子槽位不可由插件声明或渲染（单声明者 + 声明 = 渲染
   授权 + 遮蔽 ≠ 卸载）：logo 三槽位（`sidebar.workspaces.workspaceIcon/Menu/
   HoverIcon`）与官方 `sidebar.workspaces.directoryFlow` 均不可用，冲突即抛
