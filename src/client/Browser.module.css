@@ -774,6 +774,21 @@
   opacity: 1;
 }
 
+/* Trailing inset for the session rows' menu button: workspace rows float
+ * their actions 6px inside the row's right edge (the provider override
+ * above), so the session rows' in-flow button takes the same 6px and the two
+ * menu columns line up. Without it the 24px button rides the pill's right
+ * edge and its hover chip touches the corner. Both renderings are covered:
+ * the built-in `.sessionRow` (its own `.rowActions`) and the fileTreeUi
+ * framework's compact row — sessions are the only compact rows the browser
+ * builds, and the framework's `.rowActions` slot is a direct child of that
+ * row (hashed names keep the camelCase local name, hence the contains-match,
+ * the same posture as the workspace-row override above). */
+.sessionRow > .rowActions,
+.region [role='treeitem'][class*='rowCompact'] > [class*='rowActions'] {
+  margin-right: 6px;
+}
+
 /* Collapsed-workspace status marker: a folded dir carries the session rows'
    own status dot — top-priority of its hidden sessions' states (amber
    awaiting action / pixel-chase 'ongoing' working / green completed) —

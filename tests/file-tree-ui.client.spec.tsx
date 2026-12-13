@@ -859,6 +859,16 @@ describe('fileTreeUi service path (tree session rows)', () => {
     // leading (the model-driven DOM passthrough rides the same TreeRow).
     expect(isFallbackSessionRow(row), 'service row drops the built-in skeleton').toBe(false)
     expect(row.getAttribute('role')).toBe('treeitem')
+    // The CSS trailing inset (Browser.module.css) targets exactly this pair:
+    // the compact framework row and its own actions slot as a DIRECT child.
+    // Sessions are the browser's only compact rows, so a provider layout
+    // change that moves either half silently drops the menu button's 6px
+    // trailing inset — keep this tripwire in sync with that rule.
+    expect(row.className, 'session row is the framework compact row').toContain('rowCompact')
+    const actionsSlot = [...row.children].find(child =>
+      child instanceof HTMLElement && child.className.includes('rowActions'))
+    expect(actionsSlot, 'session actions slot is a direct child of the compact row').toBeDefined()
+    expect(actionsSlot!.querySelector('button[aria-label]'), 'menu button rides that slot').not.toBeNull()
     expect(row.querySelector('[class*="sessionStatusSlot"]'), 'status-dot leading slot keeps the 16px caption').not.toBeNull()
     // The status slot wrapper is fixed at 16px (leadingSlotWidth).
     const leadingWrapper = [...row.children].find(child =>
