@@ -54,11 +54,14 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  /* The shell already leaves a 20px band above the region (the New Session
-     row's 6px foot, the scroll region's 4px lead and the scrollport's 8px + 2px
-     spacer rows), so the header adds no leading padding of its own — only the
-     4px foot that keeps the first section band off the title. */
+  /* The shell leaves a 20px band above the region (the New Session row's 6px
+     foot, the scroll region's 4px lead and the scrollport's 8px + 2px spacer
+     rows). The header adds no leading padding of its own and pulls 8px back
+     into that band, so the title row sits 12px under the New Session button;
+     the scrollport keeps 2px of its spacer row, so the title never rides the
+     clip edge. The 4px foot keeps the first section band off the title. */
   padding-block: 0 4px;
+  margin-top: -8px;
   flex: none;
 }
 
