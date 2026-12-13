@@ -25,6 +25,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { FileTree } from 'dsh-file-tree-ui/src/client/FileTree.tsx'
 import { RowMenu } from 'dsh-file-tree-ui/src/client/RowMenu.tsx'
 import type {
@@ -41,7 +42,7 @@ import { expectStablePinnedDragLayout } from './pinned-drag-layout.ts'
 // overlay's own gradient. The consumer's own GUIDE_STROKE_HOVER constant is
 // the FALLBACK painter's value and no longer appears on service-path rows.
 import { GUIDE_STROKE_HOVER as PROVIDER_GUIDE_STROKE_HOVER } from 'dsh-file-tree-ui/src/client/contract.ts'
-import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
+import { DIRECTORY_FLOW_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
 import { createFileTreeUiResolver } from '../src/client/index.tsx'
 import { zh } from '../src/client/locales.ts'
 import { ROOT_FOLDER_ID, type FolderId, type FolderRecord } from '../src/client/model.ts'
@@ -201,8 +202,9 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(false),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(fileTreeUiSeat),
+    useShortcuts: (selector: (entries: readonly ShortcutCatalogEntry[]) => unknown) => selector([]),
     renderSlot: ((_key: string) => {
-      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(_key)
+      expect([DIRECTORY_FLOW_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(_key)
       return null
     }) as unknown as EnhancedWorkspaceBrowserProps['renderSlot'],
     startSession: vi.fn(),

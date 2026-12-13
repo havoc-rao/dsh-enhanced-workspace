@@ -13,9 +13,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { EnhancedWorkspaceBrowser } from '../src/client/Browser.tsx'
 import { WorkspaceHoverContent } from '../src/client/HoverCards.tsx'
-import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
+import { DIRECTORY_FLOW_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
 import { zh } from '../src/client/locales.ts'
 import { createEnhancedWorkspaceStore, type EnhancedWorkspaceState } from '../src/client/store.ts'
 import type { GitProbeResultJSON, RemoteGitMarker } from '../src/shared/git.ts'
@@ -157,10 +158,11 @@ async function renderBrowser(probe: GitProbeResultJSON | null = PROBE, markers: 
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(false),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(undefined),
+    useShortcuts: (selector: (entries: readonly ShortcutCatalogEntry[]) => unknown) => selector([]),
     renderSlot: ((_key: string) => {
       // The region renders both plugin-owned holes while wide; this spec's
       // git assertions are occupant-agnostic, so every key renders nothing.
-      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(_key)
+      expect([DIRECTORY_FLOW_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(_key)
       return null
     }) as unknown as EnhancedWorkspaceBrowserProps['renderSlot'],
     startSession: vi.fn(),

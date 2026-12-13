@@ -55,6 +55,7 @@ import {
   IconUnarchiveOutlineRegular,
   IconWorkspaceTreeOutlineRegular,
   Menu,
+  ShortcutKeys,
   StateDot,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
@@ -67,14 +68,13 @@ import {
   SEARCH_GLOBAL_KEY,
   SEARCH_INPUT_SELECTOR,
   SEARCH_RAIL_BUTTON_SELECTOR,
-  SEARCH_SLOT,
   WORKSPACE_ICON_BADGE_SLOT,
   installSearchHandle,
   type EnhancedDirectoryFlowOwnerProps,
-  type EnhancedSearchOwnerProps,
   type EnhancedWorkspaceBrowserProps,
   type EnhancedWorkspaceGlobal,
 } from './contract.ts'
+import { workspaceSearchShortcutEntry } from './search-hotkey.ts'
 // Type-only (erased — never reaches the purity gate): the optional
 // fileTreeUi v2 client service provided by dsh-file-tree-ui (v2 = the
 // provider owns the tree FRAMEWORK — container/subtrees/guides/chevron
@@ -441,7 +441,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     // the full browser, the 56px rail renders the two icon controls.
     wide, expandSidebar,
     useStore, actions, t,
-    useDirectoryFlow, useFileTreeUi, renderSlot,
+    useDirectoryFlow, useFileTreeUi, useShortcuts, renderSlot,
     startSession, open,
     renameSession, forkSession, archiveSession, unarchiveSession,
     renameWorkspace, deleteWorkspace,
@@ -476,6 +476,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // Subscribed at this top level so provide/unload flips the whole tree
   // between the two renderings without a remount.
   const fileTreeUi = useFileTreeUi(identity)
+  // The core catalog row for the search command: absent while unbound (the
+  // shipped default), so the in-field hint draws nothing.
+  const searchShortcut = useShortcuts(entries => workspaceSearchShortcutEntry(entries))
   const terminalEntries = useWorkspaceTerminals(props.workspaceTerminals, activeList, wide && workspaces.phase === 'ready')
 
   // ── Git probe (derived cache, never persisted) ──────────────────────────
@@ -629,9 +632,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   }, [wide, searchOnExpand])
 
   // ── External search trigger surface ─────────────────────────────────────
-  // Our registered hotkey action drives THIS owner-local search handle.
-  // The generic hint hole (`SEARCH_SLOT`) carries only action metadata, never
-  // search callbacks. The legacy window mirror remains for compatibility.
+  // Our registered core shortcut command drives THIS owner-local search handle.
+  // The in-field keycap hint reads the core catalog, never search callbacks.
+  // The legacy window mirror remains for compatibility.
   // The handle's shape is deliberately one capability per method:
   //  - `focusSearch()` runs the SAME two-step the rail button runs — arm the
   //    `searchOnExpand` gesture, then request the shell expansion — so
@@ -666,8 +669,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => installSearchHandle({ focus: focusSearch, setQuery: setSearchQuery, input: readSearchInput }),
     [focusSearch, setSearchQuery, readSearchInput],
   )
-  // Legacy imperative mirror for programmatic compatibility. Our hotkey
-  // action calls the owner-local handle directly and never reads this global.
+  // Legacy imperative mirror for programmatic compatibility. Our shortcut
+  // command calls the owner-local handle directly and never reads this global.
   useEffect(() => {
     const mirror: EnhancedWorkspaceGlobal = {
       focusSearch,
@@ -974,13 +977,6 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       }
     })()
   }
-
-  // Owner share of the search hole. Deliberately empty (the slot publishes
-  // the inject handle, not a conversation); the stable reference keeps the
-  // renderSlot occurrence from churning child registrations on every render.
-  const searchOwner = useMemo<EnhancedSearchOwnerProps>(() => ({
-    hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' },
-  }), [])
 
   const view = useMemo(
     () => ({
@@ -1414,6 +1410,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 className={css.searchInput}
                 type="search"
                 aria-label={t('searchAria')}
+                /* The effective core shortcut for assistive tech; omitted
+                   while the command is unbound (no catalog row). */
+                aria-keyshortcuts={searchShortcut?.aria}
                 /* Stable external marker: the DOM fallback trigger path
                    (`SEARCH_INPUT_ATTR_VALUE`, contract.ts). Class names are
                    hashed per build; this attribute is the contract. */
@@ -1438,16 +1437,15 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               >
                 <IconCloseOutlineRegular size={12} />
               </button>
-              {/* Optional text-only hotkey hint inside the field's right edge.
-                  The search owner controls typography, placeholder-matched ink,
-                  layout and inert pointer behavior, and hides it on field focus
-                  or whenever there is a query. Keep the outlet mounted so its
-                  provider's lifecycle does not depend on typing.
-                  The provider supplies shortcut text/metadata, not visual styles;
-                  owner props carry only versioned generic action metadata. */}
-              <span className={query === '' ? css.searchHint : `${css.searchHint} ${css.searchHintHidden}`}>
-                {renderSlot(SEARCH_SLOT, searchOwner)}
-              </span>
+              {/* Effective core shortcut hint inside the field's right edge.
+                  Read from `ctx.shortcuts.catalog` (not a slot): an unbound
+                  command renders nothing, and the field owner keeps the seat
+                  inert and hides it on focus or whenever there is a query. */}
+              {searchShortcut !== undefined && searchShortcut.keys.length > 0 && (
+                <span className={query === '' ? css.searchHint : `${css.searchHint} ${css.searchHintHidden}`}>
+                  <ShortcutKeys keys={searchShortcut.keys} />
+                </span>
+              )}
             </div>
           </div>
         )

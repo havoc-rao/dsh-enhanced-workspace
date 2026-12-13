@@ -1,89 +1,52 @@
 # 外部触发搜索契约（dsh-enhanced-workspace → 外部插件）
 
-> 面向外部快捷键 / 命令插件（当前消费者：dsh-hotkey）。目标：让外部插件
+> 面向外部快捷键 / 命令插件（如 dsh-hotkey）。目标：让外部插件
 > **驱动真实的搜索状态**（聚焦搜索框、写入/清空 query、拿到真实 input），
 > 而不是猜 DOM 或模拟按键。
 >
+> 本仓库自己的 `focus.workspaceSearch` 已注册到 DSH 本体 `ctx.shortcuts`
+> （默认未绑定；见 `src/client/search-hotkey.ts`），键帽提示也由浏览器从
+> `ctx.shortcuts.catalog` 直接渲染（宿主 `ShortcutKeys` 原语），不再有
+> `.hotkeyHint` slot，也不再依赖 dsh-hotkey。本文保留给第三方触发器：它们
+> 仍可通过下面的镜像 / DOM 兜底驱动搜索。
+>
 > 实现位置：`src/client/contract.ts`（契约与句柄）、`src/client/index.tsx`
-> （slot 注册）、`src/client/Browser.tsx`（组件接入与镜像）。
+> （命令注册与 catalog 注入）、`src/client/Browser.tsx`（组件接入、镜像与
+> 键帽提示）。
 > 本文与代码同级维护；改契约先改这里。
 
 ## 0. TL;DR
 
 | 路径 | 发现方式 | 取得的东西 | 适用 |
 | --- | --- | --- | --- |
-| **① slot inject 句柄（首选）** | `ctx.slots.inject('enhanced-workspace.workspace.search', cb)` | `focus()` / `setQuery(query)` / `input()` / `available` | 有 React 的插件 / 常驻集成 |
-| **② window 镜像** | `window.__DSH_ENHANCED_WORKSPACE__` | `focusSearch()` / `setSearchQuery(q)` / `searchInput()` / `searchAvailable()` / `querySelector` / `railButtonSelector` | 热键 action 的 `run`（无 React 访问） |
-| **③ DOM 兜底** | `[data-dsh-enhanced-workspace="search"]`（输入框）、`[data-dsh-enhanced-workspace="search-button"]`（折叠态 rail 按钮） | 原生 DOM 事件 | 极端兜底 / slot 未声明前 |
+| **① window 镜像（首选）** | `window.__DSH_ENHANCED_WORKSPACE__` | `focusSearch()` / `setSearchQuery(q)` / `searchInput()` / `searchAvailable()` / `querySelector` / `railButtonSelector` | 无 React 访问的热键 action / 常驻集成 |
+| **② DOM 兜底** | `[data-dsh-enhanced-workspace="search"]`（输入框）、`[data-dsh-enhanced-workspace="search-button"]`（折叠态 rail 按钮） | 原生 DOM 事件 | 极端兜底 / 镜像未安装前 |
 
-推荐姿势与 dsh-hotkey 现有 action 一致：**①/② 优先，③ 兜底**。
-三条路径指向同一份 React 状态：`focus()` 与 rail 搜索按钮跑**同一段手势**
+推荐姿势：**① 优先，② 兜底**。
+两条路径指向同一份 React 状态：`focus()` 与 rail 搜索按钮跑**同一段手势**
 （`searchOnExpand` + `expandSidebar()`），折叠态下会自动先展开再落焦。
 
-## 1. Slot 契约
+## 1. 快捷键提示（DSH 本体 catalog）
 
-```ts
-// src/client/contract.ts 导出
-export const SEARCH_SLOT = 'enhanced-workspace.workspace.search' as const
-```
+搜索框右缘的键帽提示不再由外部插件经 slot 渲染：
 
-- **kind / scope**：`single` / `root`（单占用者；根作用域，无 session 绑定）。
-- **owner props**：`EnhancedSearchOwnerProps` —— 空对象（该 slot 不发 owner
-  会话，只发 inject 能力；contrast `DIRECTORY_FLOW_SLOT` 的 open/onPicked 会话）。
-- **公共 inject face**（每个注册进该 slot 的条目都会收到，即注册方组件 props）：
+- 命令注册在 DSH 本体 `ctx.shortcuts`（`focus.workspaceSearch`，默认
+  `defaults: {}` 即未绑定）；
+- `index.tsx` 通过 `ctx.inject(['shortcuts'])` 把 `ctx.shortcuts.catalog`
+  （`ObservableSnapshot<readonly ShortcutCatalogEntry[]>`）注入浏览器；
+- `Browser.tsx` 用 `useShortcuts` 选中该命令的 catalog 行，行内 `keys` 交给
+  宿主 `ShortcutKeys` 原语渲染；**命令未绑定（`keys` 为空）或服务缺席时
+  不渲染任何元素**；
+- 行内 `aria` 同时写到搜索输入框的 `aria-keyshortcuts`，随绑定变化刷新；
+- 提示的显隐仍由搜索 owner 控制：有 query 或输入框获得焦点时隐藏。
 
-```ts
-export interface EnhancedSearchHandle {
-  /** 聚焦搜索框；折叠态自动先展开（内置 rail 手势），展开后落焦。 */
-  focus: () => void
-  /** 直接替换 query（'' 清空过滤）；折叠态写入的值在展开后保留。 */
-  setQuery: (query: string) => void
-  /** 当前真实 input 元素；折叠/未挂载时为 null。 */
-  input: () => HTMLInputElement | null
-  /** 浏览器区域已挂载（句柄是活的）时为 true。 */
-  readonly available: boolean
-}
-```
+外部插件若也需要展示该命令的键帽，应读取同一个
+`ctx.shortcuts.catalog`（按 `id` 取行），不要依赖本插件的 slot；本插件不再
+声明 `enhanced-workspace.workspace.search.hotkeyHint`。
 
-外部插件注册示例（React 组件；`focus`/`setQuery` 直接来自 props）：
+## 2. 全局镜像
 
-```tsx
-export const inject = ['slots']
-
-export function apply(ctx) {
-  ctx.slots.inject(SEARCH_SLOT, () => ctx.slots.register(
-    { name: SEARCH_SLOT, priority: 0, registrant: 'my-plugin' },
-    function MySearchOccupant(props: { focus: () => void; setQuery: (q: string) => void }) {
-      // 常驻捕获句柄：没有 UI 需求时返回 null 也是合法占用者。
-      handleRef.current = props
-      return null
-    },
-  ))
-}
-```
-
-> 注意：`single` slot 的**同 priority 二次注册会抛错**（占位冲突），
-> 占用者要么只注册一个，要么显式给不同 `priority`（低者渲染）。如果外部
-> 插件只想**拿句柄、不想渲染**，`return null` 即可，不会干扰搜索框布局。
-
-### 搜索提示的样式所有权
-
-搜索 slot 位于 `searchField` 内部右侧、clear 按钮之后。快捷键 provider 只输出
-无 `style` / 样式类的 `span`（例如 macOS 的 `⇧⌘F`）及 data marker、title、
-aria-label；不使用带浏览器默认等宽字体的 `kbd`，也不由插件决定「浅色」外观。
-`Browser.module.css` 的 `.searchHint` 由搜索 owner 统一控制字体、12px 字号、
-16px 行高、不换行、flex 布局与非交互指针行为（`pointer-events: none`、
-`user-select: none`）。提示不抢焦点、不表现为可点击按钮。
-
-placeholder 与提示共享搜索 owner 的 `--search-prompt-color`，跟随同一个主题
-label token，不额外弱化提示颜色或增加 opacity；placeholder 显式 `opacity: 1`
-以消除浏览器默认透明度。输入框保持 `min-width: 0`，避免与提示重叠。
-搜索框 `focus-within` 时隐藏提示；没有 provider 或 provider 返回 null 时，
-即使真实 SlotOutlet 留下空的 `display: contents` / `data-slot` 锚点也不留 gap。
-
-## 2. 全局镜像（热键 action 的 `run` 用这条）
-
-`Browser.tsx` 在挂载期间把同一句柄镜像到：
+`Browser.tsx` 在挂载期间把搜索句柄镜像到：
 
 ```ts
 window.__DSH_ENHANCED_WORKSPACE__ = {
@@ -101,16 +64,16 @@ window.__DSH_ENHANCED_WORKSPACE__ = {
   `SEARCH_INPUT_SELECTOR`、`SEARCH_RAIL_BUTTON_SELECTOR`、`SEARCH_ATTR` 等
   均在 `contract.ts` 导出，外部包同步字面量即可（跨 bundle 无共享类型）。
 
-### dsh-hotkey action 示例（伪代码）
+### 外部快捷键 action 示例（伪代码）
 
 ```js
-// dsh-hotkey 侧（本仓库不改 dsh-hotkey，仅示例其 run 的写法）
+// 第三方快捷键插件侧（本仓库不改第三方插件，仅示例其 run 的写法）
 const SEARCH_GLOBAL_KEY = "__DSH_ENHANCED_WORKSPACE__";
 const SEARCH_INPUT = '[data-dsh-enhanced-workspace="search"]';
 const SEARCH_RAIL_BUTTON = '[data-dsh-enhanced-workspace="search-button"]';
 
 function actFocusEnhancedSearch() {
-  // 1) 服务/句柄优先：window 镜像。
+  // 1) 镜像优先。
   const api = window[SEARCH_GLOBAL_KEY];
   if (api && typeof api.focusSearch === "function" && api.searchAvailable()) {
     api.focusSearch();          // 折叠态自动先展开，展开后落焦
@@ -145,10 +108,6 @@ function actSearchEnhancedWorkspace(query) {
     return true;
   });
 }
-
-// action 表条目
-{ id: "focus.workspaceSearch", def: null, group: "core",
-  zh: "聚焦工作区搜索", en: "Focus workspace search", run: actFocusEnhancedSearch }
 ```
 
 ## 3. DOM 兜底契约
@@ -179,22 +138,25 @@ function actSearchEnhancedWorkspace(query) {
 
 自动化（jsdom，`pnpm test`）：
 
-- `tests/search-slot.spec.ts`（契约层，5 例）：key / DOM 常量字面量；用真实
-  `SlotCore` 按 `index.tsx` 的写法声明两个孩子，断言 SEARCH_SLOT 可声明、其
-  声明的 `inject === searchHandle`、外部插件注册进该 slot 合法；未挂载句柄
-  惰性（no-op / null / `available=false`）；DOM 兜底提交路径。
+- `tests/search-contract.spec.ts`（契约层）：key / DOM 常量字面量；未挂载
+  句柄惰性（no-op / null / `available=false`）；DOM 兜底提交路径。
+- `tests/search-hotkey.spec.ts`：核心命令形状（id / `defaults: {}` /
+  regions / resolve）、`ctx.inject(['shortcuts'])` 的晚到/替换/HMR 生命周期、
+  catalog source 的 attach/detach/通知与 `focus.workspaceSearch` 行选择。
 - `tests/browser.client.spec.tsx` → `describe('external search trigger surface
-  (slot handle + global mirror + DOM fallback)')`：宽态句柄 seed+focus 落到
+  (owner handle + global mirror + DOM fallback)')`：宽态句柄 seed+focus 落到
   真实 input 与过滤；全局镜像与选择器常量；折叠态句柄触发 expandSidebar +
-  折叠后落焦；DOM 提交 + rail 按钮展开；无样式 span provider 在 clear 后渲染且
-  不抢焦点；真实空 outlet 不留间距；focus-within 隐藏、input 可收缩；owner
-  字体/布局/指针规则及 placeholder 与提示颜色一致；卸载撤回句柄 / 镜像。
+  折叠后落焦；DOM 提交 + rail 按钮展开；已绑定命令在输入框内渲染宿主
+  `ShortcutKeys` 键帽并写 `aria-keyshortcuts`、未绑定不渲染空 seat、query /
+  焦点隐藏；卸载撤回句柄 / 镜像。
 
 手动（真实 DSH）：
 
 1. `pnpm build && pnpm pack`，按仓库方式挂载进 profile，打开 web GUI。
-2. DevTools Console 执行：
+2. 打开「设置 → 快捷键」，给「聚焦工作区搜索」分配一个组合，确认搜索框右缘
+   出现对应键帽；清除绑定后键帽消失。
+3. DevTools Console 执行：
    - `window.__DSH_ENHANCED_WORKSPACE__.focusSearch()` → 折叠态应先展开并聚焦输入框；
    - `window.__DSH_ENHANCED_WORKSPACE__.setSearchQuery('绘画')` → 树即时过滤；
    - `document.querySelector('[data-dsh-enhanced-workspace="search"]')` → 命中输入框。
-3. 折叠态执行 `focusSearch()`，观察 rail → 宽态滑入 + 落焦。
+4. 折叠态执行 `focusSearch()`，观察 rail → 宽态滑入 + 落焦。

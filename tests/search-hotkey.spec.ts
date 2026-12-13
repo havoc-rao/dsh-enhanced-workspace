@@ -1,23 +1,52 @@
 // @vitest-environment jsdom
 import { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it, vi } from 'vitest'
+import type { ShortcutCatalogEntry, ShortcutCommand, Shortcuts } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { installSearchHandle } from '../src/client/contract.ts'
-import { installWorkspaceSearchHotkey, workspaceSearchHotkeyAction, type WorkspaceSearchHotkeyAction } from '../src/client/search-hotkey.ts'
+import {
+  createShortcutCatalogSource,
+  installWorkspaceSearchHotkey,
+  workspaceSearchCommand,
+  workspaceSearchShortcutEntry,
+  WORKSPACE_SEARCH_COMMAND_ID,
+  type WorkspaceSearchTranslate,
+} from '../src/client/search-hotkey.ts'
 
+const t: WorkspaceSearchTranslate = key => `copy:${key}`
+
+/** One catalog row fixture; `keys` are the effective presentation. */
+function row(keys: readonly string[], id = WORKSPACE_SEARCH_COMMAND_ID): ShortcutCatalogEntry {
+  return {
+    id: id as ShortcutCatalogEntry['id'], label: 'copy:shortcutFocusWorkspaceSearch', aliases: [],
+    keys, aria: keys.length > 0 ? 'Control+Shift+F' : undefined, binding: null,
+    modified: false, conflicts: [], issue: null,
+  }
+}
+
+/** The only core `Shortcuts` member this feature registers through. */
 function provider() {
-  const active = new Set<WorkspaceSearchHotkeyAction>()
+  const active = new Set<ShortcutCommand>()
   const dispose = vi.fn()
-  const registerAction = vi.fn((spec: WorkspaceSearchHotkeyAction) => {
-    active.add(spec)
+  const register = vi.fn((command: ShortcutCommand) => {
+    active.add(command)
     let disposed = false
     return () => {
       if (disposed) return
       disposed = true
-      active.delete(spec)
+      active.delete(command)
       dispose()
     }
   })
-  return { active, dispose, registerAction }
+  return {
+    active,
+    dispose,
+    register,
+    // The hint reads the same service's catalog; this spec keeps it empty.
+    catalog: {
+      getSnapshot: (): readonly ShortcutCatalogEntry[] => [],
+      subscribe: () => () => {},
+    },
+  }
 }
 
 // Drain Cordis's asynchronous dependency transitions, not a mocked inject.
@@ -25,68 +54,74 @@ async function settle() {
   await new Promise<void>(resolve => setTimeout(resolve, 0))
 }
 
-describe('workspace search owner hotkey registration', () => {
-  it('preserves the action identity and leaves the default unbound', () => {
-    expect(workspaceSearchHotkeyAction).toMatchObject({
-      id: 'focus.workspaceSearch', group: 'input',
-      def: null,
-      zh: expect.any(String), en: expect.any(String),
+describe('workspace search core shortcut registration', () => {
+  it('keeps the historical id, aliases and the unbound default', () => {
+    const command = workspaceSearchCommand(t)
+    expect(command).toMatchObject({
+      id: WORKSPACE_SEARCH_COMMAND_ID,
+      aliases: ['workspace search'],
+      defaults: {},
+      regions: ['page', 'editable', 'terminal'],
+      modals: [],
     })
+    expect(command.id).toBe('focus.workspaceSearch')
+    expect(command.label()).toBe('copy:shortcutFocusWorkspaceSearch')
   })
 
-  it('checks mounted availability at invocation and never reads a global or queries DOM', () => {
-    const event = new KeyboardEvent('keydown')
+  it('resolves mounted availability at invocation and never reads a global or queries DOM', () => {
+    const command = workspaceSearchCommand(t)
+    const context = { region: 'page', modal: null, target: null } as const
     const query = vi.spyOn(document, 'querySelector')
     const focus = vi.fn()
-    expect(workspaceSearchHotkeyAction.available!()).toBe(false)
-    expect(workspaceSearchHotkeyAction.run({ event })).toBe(false)
+    expect(command.resolve(context)).toEqual({ status: 'blocked', reason: 'copy:shortcutWorkspaceSearchUnavailable' })
     const off = installSearchHandle({ focus, input: () => null, setQuery: vi.fn() })
     try {
-      expect(workspaceSearchHotkeyAction.available!()).toBe(true)
-      expect(workspaceSearchHotkeyAction.run({ event })).toBe(true)
+      const resolution = command.resolve(context)
+      expect(resolution.status).toBe('handled')
+      if (resolution.status !== 'handled') throw new Error('expected a handled resolution')
+      resolution.run()
       expect(focus).toHaveBeenCalledOnce()
-      expect(workspaceSearchHotkeyAction.run({})).toBe(true)
-      expect(focus).toHaveBeenCalledTimes(2)
-      expect(event.defaultPrevented).toBe(false) // consumption belongs to hotkey
       expect(query).not.toHaveBeenCalled()
     } finally { off(); query.mockRestore() }
-    expect(workspaceSearchHotkeyAction.available!()).toBe(false)
-    expect(workspaceSearchHotkeyAction.run({ event })).toBe(false)
-    expect(workspaceSearchHotkeyAction.run({})).toBe(false)
-    expect(focus).toHaveBeenCalledTimes(2)
+    expect(command.resolve(context).status).toBe('blocked')
+    expect(focus).toHaveBeenCalledOnce()
   })
 
-  it('handles missing/late provider, replacement, unload, owner HMR and no duplicate listener', async () => {
+  it('waits for the core service, re-registers on replacement, and disposes on owner HMR/unload', async () => {
     const ctx = new Context()
     const listener = vi.spyOn(window, 'addEventListener')
     const first = provider(), second = provider()
-    const owner = ctx.plugin(installWorkspaceSearchHotkey)
+    const catalog = createShortcutCatalogSource()
+    const owner = ctx.plugin(scope => { installWorkspaceSearchHotkey(scope, t, catalog) })
     try {
       await owner.await()
-      expect(first.registerAction).not.toHaveBeenCalled()
-      const offFirst = ctx.provide('hotkey', first)
+      expect(first.register).not.toHaveBeenCalled()
+      expect(catalog.getSnapshot()).toEqual([])
+      const offFirst = ctx.provide('shortcuts', first as unknown as Shortcuts)
       await settle()
-      expect(first.registerAction).toHaveBeenCalledExactlyOnceWith(workspaceSearchHotkeyAction)
-      expect(first.active.size).toBe(1)
+      expect(first.register).toHaveBeenCalledOnce()
+      expect([...first.active][0]).toMatchObject({
+        id: WORKSPACE_SEARCH_COMMAND_ID, defaults: {}, regions: ['page', 'editable', 'terminal'],
+      })
       offFirst()
-      await settle()
-      const offReplacement = ctx.provide('hotkey', second)
       await settle()
       expect(first.dispose).toHaveBeenCalledOnce()
       expect(first.active.size).toBe(0)
+      const offReplacement = ctx.provide('shortcuts', second as unknown as Shortcuts)
+      await settle()
       expect(second.active.size).toBe(1)
-      expect(second.registerAction).toHaveBeenCalledOnce()
+      expect(second.register).toHaveBeenCalledOnce()
       // Owner restart models HMR without restarting a server or terminal.
       await owner.restart()
       await settle()
       expect(second.dispose).toHaveBeenCalledOnce()
-      expect(second.registerAction).toHaveBeenCalledTimes(2)
+      expect(second.register).toHaveBeenCalledTimes(2)
       expect(second.active.size).toBe(1)
       offReplacement()
       await settle()
       expect(second.dispose).toHaveBeenCalledTimes(2)
       expect(second.active.size).toBe(0)
-      const offSecond = ctx.provide('hotkey', second)
+      const offSecond = ctx.provide('shortcuts', second as unknown as Shortcuts)
       await settle()
       expect(second.active.size).toBe(1)
       await owner.dispose()
@@ -99,5 +134,74 @@ describe('workspace search owner hotkey registration', () => {
       await ctx.fiber.dispose()
       listener.mockRestore()
     }
+  })
+
+  it('publishes the live catalog to the hint source and releases it on owner unload', async () => {
+    const ctx = new Context()
+    const catalog = createShortcutCatalogSource()
+    const rows = [row(['⇧', '⌘', 'F'])]
+    const owner = ctx.plugin(scope => { installWorkspaceSearchHotkey(scope, t, catalog) })
+    try {
+      ctx.provide('shortcuts', {
+        register: () => () => {},
+        catalog: { getSnapshot: () => rows, subscribe: () => () => {} },
+      } as unknown as Shortcuts)
+      await settle()
+      expect(workspaceSearchShortcutEntry(catalog.getSnapshot())).toMatchObject({ keys: ['⇧', '⌘', 'F'] })
+      await owner.dispose()
+      expect(catalog.getSnapshot(), 'unload clears the hint').toEqual([])
+    } finally {
+      await owner.dispose()
+      await ctx.fiber.dispose()
+    }
+  })
+})
+
+describe('workspace search shortcut hint source', () => {
+  it('reads the search command row; an unbound command keeps empty keys', () => {
+    expect(workspaceSearchShortcutEntry([])).toBeUndefined()
+    expect(workspaceSearchShortcutEntry([row([], WORKSPACE_SEARCH_COMMAND_ID)])).toMatchObject({ keys: [] })
+    expect(workspaceSearchShortcutEntry([row(['⇧', '+', '⌘', '+', 'F'])])).toMatchObject({
+      id: WORKSPACE_SEARCH_COMMAND_ID, keys: ['⇧', '+', '⌘', '+', 'F'],
+    })
+    expect(workspaceSearchShortcutEntry([row(['K'], 'terminal.new')])).toBeUndefined()
+  })
+
+  it('stays empty before attach and notifies subscribers on attach, catalog edits and detach', () => {
+    const source = createShortcutCatalogSource()
+    const listener = vi.fn()
+    const off = source.subscribe(listener)
+    try {
+      expect(source.getSnapshot()).toEqual([])
+      let rows: readonly ShortcutCatalogEntry[] = [row(['⇧', '+', '⌘', '+', 'F'])]
+      const catalogListeners = new Set<() => void>()
+      const detach = source.attach({
+        getSnapshot: () => rows,
+        subscribe: (notify) => {
+          catalogListeners.add(notify)
+          return () => { catalogListeners.delete(notify) }
+        },
+      })
+      expect(listener, 'attach wakes the mounted hint').toHaveBeenCalledOnce()
+      expect(source.getSnapshot()).toEqual(rows)
+      rows = [row(['⌃', '+', '⇧', '+', 'F'])]
+      for (const notify of catalogListeners) notify()
+      expect(listener, 'a binding edit re-reads the live catalog').toHaveBeenCalledTimes(2)
+      expect(source.getSnapshot()).toEqual(rows)
+      detach()
+      expect(listener, 'detach clears the hint').toHaveBeenCalledTimes(3)
+      expect(source.getSnapshot()).toEqual([])
+      expect(catalogListeners.size, 'the catalog subscription is released').toBe(0)
+    } finally { off() }
+  })
+
+  it('the latest attach wins and an older detach cannot clear it', () => {
+    const source = createShortcutCatalogSource()
+    const older = source.attach({ getSnapshot: () => [row(['A'])], subscribe: () => () => {} })
+    const newer = source.attach({ getSnapshot: () => [row(['B'])], subscribe: () => () => {} })
+    older()
+    expect(source.getSnapshot()).toEqual([row(['B'])])
+    newer()
+    expect(source.getSnapshot()).toEqual([])
   })
 })

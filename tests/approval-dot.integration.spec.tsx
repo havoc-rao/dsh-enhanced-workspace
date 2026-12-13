@@ -33,9 +33,10 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import type { PendingInteractionPublisher, SessionPendingInteractionBase } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionPendingInteraction } from '@deepseek-ai/dsh-client-ui-session/client'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import { EnhancedWorkspaceBrowser } from '../src/client/Browser.tsx'
 import type { EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
-import { DIRECTORY_FLOW_SLOT, SEARCH_SLOT, type EnhancedDirectoryFlowOwnerProps } from '../src/client/contract.ts'
+import { DIRECTORY_FLOW_SLOT, type EnhancedDirectoryFlowOwnerProps } from '../src/client/contract.ts'
 import { zh } from '../src/client/locales.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
@@ -158,8 +159,8 @@ function makeProps(
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(false),
     useFileTreeUi: (selector: (value: unknown) => unknown) => selector(undefined),
+    useShortcuts: (selector: (entries: readonly ShortcutCatalogEntry[]) => unknown) => selector([]),
     renderSlot: ((key: string, owner: unknown) => {
-      if (key === SEARCH_SLOT) return null
       void (owner as EnhancedDirectoryFlowOwnerProps)
       void DIRECTORY_FLOW_SLOT
       return null

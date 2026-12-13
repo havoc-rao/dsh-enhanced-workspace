@@ -42,7 +42,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { EnhancedWorkspaceBrowser } from './Browser.tsx'
 import installWorkspacePalette from './command-palette/install.ts'
-import { installWorkspaceSearchHotkey } from './search-hotkey.ts'
+import { createShortcutCatalogSource, installWorkspaceSearchHotkey } from './search-hotkey.ts'
 import {
   createApprovalSeatPoller,
   APPROVAL_SEAT_PRECEDENCE,
@@ -53,7 +53,6 @@ import {
   FILE_TREE_UI_SERVICE,
   FILE_TREE_UI_PROTOCOL_VERSION,
   resolveFileTreeUiServiceV2,
-  SEARCH_SLOT,
   WORKSPACE_ICON_BADGE_SLOT,
   type EnhancedWorkspaceInjected,
   type EnhancedWorkspacePersistence,
@@ -175,8 +174,14 @@ export const inject = ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'locale
  */
 export function apply(ctx: ClientContext): void {
   installWorkspacePalette(ctx)
-  installWorkspaceSearchHotkey(ctx)
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-enhanced-workspace: dictionaries')
+  const t = ctx.locale.bind(NS)
+  // One late-bound catalog view feeds both the command registration and the
+  // browser's in-field hint; the core service may arrive after this apply.
+  const shortcutCatalog = createShortcutCatalogSource()
+  // Register after the dictionary: the core resolves a command's label when
+  // it is registered (and refreshes on locale change), so `t` must find copy.
+  installWorkspaceSearchHotkey(ctx, t, shortcutCatalog)
 
   // Approval-status fallback seat (see approval-status.ts): publish the
   // session's open-approval state into the ui-session pending-interaction
@@ -251,6 +256,10 @@ export function apply(ctx: ClientContext): void {
         getSnapshot: () => readFileTreeUi(),
         subscribe: listener => ctx.on('internal/service', listener),
       },
+      // The core shortcut catalog, attached by the command installer's
+      // `ctx.inject(['shortcuts'])`. The browser selects the search command's
+      // row and draws its effective keycaps; unbound reads as an empty hint.
+      shortcuts: shortcutCatalog,
     },
     startSession: (workspaceId) => { ctx.uiWorkspace.startSession(workspaceId) },
     open: (sessionId) => { ctx.uiWorkspace.openSession(sessionId) },
@@ -313,11 +322,8 @@ export function apply(ctx: ClientContext): void {
       // declaration-less entry has no render authorization for it; the logo
       // sub-slots share the same fate (design doc §7.1).
       //
-      // Generic hint protocol: only action metadata is passed as owner props.
-      // Search behavior stays in our registered action, never in the provider.
       children: {
         [DIRECTORY_FLOW_SLOT]: { kind: 'single', scope: 'root' },
-        [SEARCH_SLOT]: { kind: 'single', scope: 'root' },
         [WORKSPACE_ICON_BADGE_SLOT]: { kind: 'single', scope: 'root' },
       },
       store: createEnhancedWorkspaceStore(),

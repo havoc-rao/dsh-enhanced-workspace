@@ -94,6 +94,7 @@
     "@deepseek-ai/dsh-api-workspace-controller": "0.3.0-alpha.1",
     "@deepseek-ai/dsh-client-connection": "0.3.0-alpha.1",
     "@deepseek-ai/dsh-client-locale": "0.3.0-alpha.1",
+    "@deepseek-ai/dsh-client-shortcuts": "0.3.0-alpha.1",
     "@deepseek-ai/dsh-client-store": "0.3.0-alpha.1",
     "@deepseek-ai/dsh-client-ui-command-palette": "link:../dsh-command-palette",
     "@deepseek-ai/dsh-client-ui-conversation": "0.3.0-alpha.1",

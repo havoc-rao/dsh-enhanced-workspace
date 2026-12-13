@@ -191,28 +191,20 @@
   color: var(--dsw-alias-label-secondary, rgba(128, 128, 128, 0.9));
 }
 
-/* The provider supplies only shortcut text (an unstyled span). The field
-   owner supplies the quiet, unboxed tooltip-style typography and interaction;
-   do not add a weaker hint color/opacity or rely on browser kbd defaults. */
+/* The field owner keeps the keycap seat inert and quiet; the host
+   `ShortcutKeys` primitive supplies the keycap typography and ink. */
 .searchHint {
   display: inline-flex;
   align-items: center;
   flex: none;
-  font: inherit;
-  font-size: 12px;
-  line-height: 16px;
-  color: var(--search-prompt-color);
   white-space: nowrap;
   pointer-events: none;
   user-select: none;
   cursor: default;
 }
 
-/* The real slot outlet retains a display:contents [data-slot] anchor even
-   without an occupant; hide that empty seat too, so flex gap adds no space. */
+/* A populated query hides the hint, and so does field focus. */
 .searchHintHidden,
-.searchHint:empty,
-.searchHint:has(> [data-slot]:only-child:empty),
 .searchField:focus-within .searchHint {
   display: none;
 }

@@ -19,6 +19,8 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 // provider), and only collaborates through `ctx.get('fileTreeUi')` +
 // `ctx.on('internal/service', …)` subscriptions with a local fallback.
 import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
+// Type-only (erased): one core shortcut catalog row for the in-field hint.
+import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { GitProbeResultJSON } from '../shared/git.ts'
 import type { RemoteGitSource } from './remote-git.ts'
 import type { WorkspaceTerminalSource } from './workspace-terminals.tsx'
@@ -91,10 +93,6 @@ export function resolveFileTreeUiServiceV2(value: unknown): FileTreeUiServiceV2 
   return candidate as FileTreeUiServiceV2
 }
 
-/** Owner-unique generic hotkey hint hole. Providers recognize the suffix and
- * versioned owner props only; no search business capability crosses this slot. */
-export const SEARCH_SLOT = 'enhanced-workspace.workspace.search.hotkeyHint' as const
-
 /** Optional, non-interactive lower-right badge on a registered workspace folder.
  * Providers must return null for local/unrecognized paths. Remote owns transport
  * resolution, including any Dev Tunnel icon override; the browser owns geometry.
@@ -110,10 +108,10 @@ export interface EnhancedWorkspaceIconBadgeOwnerProps {
 }
 
 /**
- * The owner-local search handle used by the registered hotkey handler.
- * Legacy programmatic callers may still use the window mirror; the generic
- * hint slot does not publish this handle. Every method is live: it re-reads
- * the mounted browser's state on each
+ * The owner-local search handle used by the registered shortcut command.
+ * Legacy programmatic callers may still use the window mirror; the shortcut
+ * hint reads only the core catalog, never this handle. Every method is live:
+ * it re-reads the mounted browser's state on each
  * call, so a caller holding the handle across a sidebar fold/unfold keeps
  * working.
  */
@@ -161,8 +159,8 @@ export const SEARCH_RAIL_BUTTON_ATTR_VALUE = 'search-button' as const
 
 /**
  * Stable DOM marker of the search input, for the DOM fallback path of an
- * external trigger (a hotkey plugin that runs before the slot declaration is
- * live, or that deliberately avoids slot coupling). The input also carries
+ * external trigger that runs before the region mounts or deliberately avoids
+ * the window mirror. The input also carries
  * `aria-label` = the localized `searchAria` copy. The rail's search button
  * carries {@link SEARCH_RAIL_BUTTON_SELECTOR} when collapsed — click it, then
  * wait for the input (bounded), exactly like the built-in gesture.
@@ -173,8 +171,8 @@ export const SEARCH_INPUT_SELECTOR = `[${SEARCH_ATTR}="${SEARCH_INPUT_ATTR_VALUE
 export const SEARCH_RAIL_BUTTON_SELECTOR = `[${SEARCH_ATTR}="${SEARCH_RAIL_BUTTON_ATTR_VALUE}"]` as const
 
 /**
- * Legacy imperative search mirror for programmatic compatibility. Hotkey
- * actions use the owner-local searchHandle directly, not this global or DOM.
+ * Legacy imperative search mirror for programmatic compatibility. The owner's
+ * shortcut command uses the owner-local searchHandle directly, not this global.
  * Installed by the mounted browser and withdrawn on unmount.
  */
 export const SEARCH_GLOBAL_KEY = '__DSH_ENHANCED_WORKSPACE__' as const
@@ -204,8 +202,8 @@ export interface EnhancedWorkspaceGlobal {
  * The mounted browser's live search implementation, registered by
  * `Browser.tsx` and read lazily by {@link searchHandle}. The reverse
  * direction of the dependency (component → contract, never the other way at
- * runtime) keeps this module free of React imports, so the owner hotkey
- * action, legacy global mirror, and component specs share one handle identity.
+ * runtime) keeps this module free of React imports, so the owner shortcut
+ * command, legacy global mirror, and component specs share one handle identity.
  */
 interface LiveSearch {
   focus: () => void
@@ -229,10 +227,10 @@ export function installSearchHandle(live: LiveSearch): () => void {
 }
 
 /**
- * The shared {@link EnhancedSearchHandle} — one identity for the slot inject
- * face, the global mirror, and the component spec. Calls are live reads of
- * the currently mounted browser; with no region mounted, `focus` / `setQuery`
- * are no-ops and `available` is false.
+ * The shared {@link EnhancedSearchHandle} — one identity for the command
+ * resolver, the global mirror, and the component spec. Calls are live reads
+ * of the currently mounted browser; with no region mounted, `focus` /
+ * `setQuery` are no-ops and `available` is false.
  */
 export const searchHandle: EnhancedSearchHandle = {
   focus: () => { liveSearch?.focus() },
@@ -281,15 +279,6 @@ export interface EnhancedDirectoryFlowOwnerProps {
   onError: (message: string) => void
 }
 
-/** Structural copy of the generic hotkey hint protocol (no provider import). */
-export interface EnhancedSearchOwnerProps {
-  hotkeyHint: {
-    version: 1
-    commandId: 'focus.workspaceSearch'
-    disabled?: boolean
-  }
-}
-
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface SlotMap {
     /** Directory-flow hole under the enhanced sidebar browser (declared by the shadowing entry). */
@@ -302,12 +291,6 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
       kind: 'single'
       scope: 'root'
       owner: EnhancedWorkspaceIconBadgeOwnerProps
-    }
-    /** Generic hint hole: the provider receives only versioned action metadata. */
-    [SEARCH_SLOT]: {
-      kind: 'single'
-      scope: 'root'
-      owner: EnhancedSearchOwnerProps
     }
   }
 }
@@ -349,6 +332,14 @@ export interface EnhancedWorkspaceInjected {
      * `resolveFileTreeUiServiceV2`.
      */
     fileTreeUi: HostObservable<FileTreeUiServiceV2 | undefined>
+    /**
+     * The core shortcut catalog (`ctx.shortcuts.catalog`), attached by the
+     * same inject that registers `focus.workspaceSearch`. The in-field hint
+     * selects the command's row and draws its effective keycaps; before the
+     * service arrives, or while the command is unbound, the snapshot is empty
+     * and the hint renders nothing.
+     */
+    shortcuts: HostObservable<readonly ShortcutCatalogEntry[]>
   }
   /** Start a New Session in a Workspace (reuse-or-create its blank session and open it). */
   startSession: (workspaceId?: WorkspaceId) => void
@@ -413,12 +404,12 @@ export interface EnhancedWorkspaceInjected {
   persistence: EnhancedWorkspacePersistence
 }
 
-/** Full browser props: sidebar owner share + child-render share (the three
- *  plugin-owned holes: directory flow + search + icon badge) + viewing store + injected
+/** Full browser props: sidebar owner share + child-render share (the two
+ *  plugin-owned holes: directory flow + icon badge) + viewing store + injected
  *  actions + the locale seat. */
 export type EnhancedWorkspaceBrowserProps =
   PropsRuntime<'sidebar.workspaces'>
-  & PropsRenderSlots<typeof DIRECTORY_FLOW_SLOT | typeof SEARCH_SLOT | typeof WORKSPACE_ICON_BADGE_SLOT>
+  & PropsRenderSlots<typeof DIRECTORY_FLOW_SLOT | typeof WORKSPACE_ICON_BADGE_SLOT>
   & PropsStore<ReturnType<typeof createEnhancedWorkspaceStore>>
   & InjectFace<EnhancedWorkspaceInjected>
   & PropsLocale<typeof NS>

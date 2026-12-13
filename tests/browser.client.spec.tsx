@@ -16,6 +16,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 // Type-only: the service fixture seat is typed against the provider's v1
 // contract (runtime fixtures are constructed from the real components below
 // in file-tree-ui.client.spec.tsx).
@@ -27,12 +28,10 @@ import {
   SEARCH_GLOBAL_KEY,
   SEARCH_INPUT_SELECTOR,
   SEARCH_RAIL_BUTTON_SELECTOR,
-  SEARCH_SLOT,
   WORKSPACE_ICON_BADGE_SLOT,
   commitSearchQueryFromDom,
   searchHandle,
   type EnhancedDirectoryFlowOwnerProps,
-  type EnhancedSearchOwnerProps,
   type EnhancedWorkspaceBrowserProps,
   type EnhancedWorkspaceGlobal,
 } from '../src/client/contract.ts'
@@ -41,7 +40,7 @@ import { zh } from '../src/client/locales.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
 import { sessionMention, workspaceMention } from '../src/client/reference.ts'
-import { workspaceSearchHotkeyAction } from '../src/client/search-hotkey.ts'
+import { WORKSPACE_SEARCH_COMMAND_ID, workspaceSearchCommand } from '../src/client/search-hotkey.ts'
 import { expectStablePinnedDragLayout } from './pinned-drag-layout.ts'
 import { revealPaletteSession } from '../src/client/command-palette/navigation.ts'
 
@@ -146,9 +145,16 @@ let flowOwners: EnhancedDirectoryFlowOwnerProps[] = []
  *  fixture and re-renders to exercise the service path. */
 let fileTreeUiSeat: FileTreeUiServiceV2 | undefined = undefined
 
-/** Generic hint fixture: versioned owner props from every renderSlot call. */
-let searchOwners: EnhancedSearchOwnerProps[] = []
-let searchOccupied = false
+/** Core shortcut catalog fixture: empty = the shipped unbound command. */
+let shortcutEntries: readonly ShortcutCatalogEntry[] = []
+
+/** One bound catalog row for the search command. */
+function searchShortcutRow(keys: readonly string[]): ShortcutCatalogEntry {
+  return {
+    id: WORKSPACE_SEARCH_COMMAND_ID, label: zh.shortcutFocusWorkspaceSearch, aliases: [],
+    keys, aria: 'Control+Shift+F', binding: null, modified: false, conflicts: [], issue: null,
+  }
+}
 
 /** Minimal locale seat over the zh dictionary (the en translation shares the key union). */
 const t = ((key: string, params?: Record<string, string | number>): string => {
@@ -191,23 +197,10 @@ async function renderBrowser(
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(directoryFlowOccupied),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(fileTreeUiSeat),
+    useShortcuts: (selector: (entries: readonly ShortcutCatalogEntry[]) => unknown) => selector(shortcutEntries),
     renderSlot: ((key: string, owner: unknown) => {
-      expect([DIRECTORY_FLOW_SLOT, SEARCH_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(key)
+      expect([DIRECTORY_FLOW_SLOT, WORKSPACE_ICON_BADGE_SLOT]).toContain(key)
       if (key === WORKSPACE_ICON_BADGE_SLOT) return null
-      if (key === SEARCH_SLOT) {
-        // Generic provider needs only these props, never search callbacks.
-        expect(owner).toEqual({ hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' } })
-        searchOwners.push(owner as EnhancedSearchOwnerProps)
-        // Real outlets retain this layout-neutral anchor even when empty.
-        return <div data-slot={SEARCH_SLOT} style={{ display: 'contents' }}>
-          {searchOccupied ? <span
-            data-testid="search-occupant"
-            data-dsh-hotkey-hint="focus.workspaceSearch"
-            title="⇧⌘F"
-            aria-label="⇧⌘F"
-          >⇧⌘F</span> : null}
-        </div>
-      }
       const flowOwner = owner as EnhancedDirectoryFlowOwnerProps
       flowOwners.push(flowOwner)
       // A visible occupant only while the owner requests the interaction —
@@ -608,8 +601,8 @@ beforeEach(() => {
   statusState = new Map()
   directoryFlowOccupied = false
   flowOwners = []
-  searchOccupied = false
-  searchOwners = []
+  // Default posture: the search command is unbound (empty catalog row set).
+  shortcutEntries = []
   // Default posture: no fileTreeUi provider (missing service) — the browser
   // renders its built-in session rows.
   fileTreeUiSeat = undefined
@@ -2444,29 +2437,37 @@ describe('rail fold (shell collapse parity)', () => {
   })
 })
 
-describe('external search trigger surface (slot handle + global mirror + DOM fallback)', () => {
+describe('external search trigger surface (owner handle + global mirror + DOM fallback)', () => {
   it('owner action expands once, focuses the real input, and becomes unavailable on unmount', async () => {
     vi.useFakeTimers()
     try {
       const props = await renderBrowser(defaultPersistence(), false, false)
       const event = new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, shiftKey: true, bubbles: true })
-      expect(workspaceSearchHotkeyAction.available!()).toBe(true)
+      const command = workspaceSearchCommand(key => key)
+      const context = { region: 'page', modal: null, target: null } as const
+      const run = (): boolean => {
+        const resolution = command.resolve(context)
+        if (resolution.status !== 'handled') return false
+        resolution.run()
+        return true
+      }
+      expect(command.resolve(context).status).toBe('handled')
       // No second workspace-search listener is installed by the owner.
       act(() => { window.dispatchEvent(event) })
       expect(props.expandSidebar).not.toHaveBeenCalled()
-      act(() => { expect(workspaceSearchHotkeyAction.run({ event })).toBe(true) })
+      act(() => { expect(run()).toBe(true) })
       expect(props.expandSidebar).toHaveBeenCalledOnce()
       await rerenderWith({ wide: true })
       act(() => { vi.advanceTimersByTime(300) })
       const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)!
       expect(document.activeElement).toBe(input)
       input.blur()
-      act(() => { expect(workspaceSearchHotkeyAction.run({ event })).toBe(true) })
+      act(() => { expect(run()).toBe(true) })
       act(() => { vi.advanceTimersByTime(300) })
       expect(document.activeElement).toBe(input)
       act(() => { root.unmount() })
-      expect(workspaceSearchHotkeyAction.available!()).toBe(false)
-      expect(workspaceSearchHotkeyAction.run({ event })).toBe(false)
+      expect(command.resolve(context).status).toBe('blocked')
+      expect(run()).toBe(false)
     } finally { vi.useRealTimers() }
   })
 
@@ -2477,8 +2478,8 @@ describe('external search trigger surface (slot handle + global mirror + DOM fal
       const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)
       expect(input, 'the DOM fallback marker addresses the input').not.toBeNull()
       expect(input!.getAttribute('aria-label'), 'the localized aria label is the second DOM anchor').toBe(zh.searchAria)
-      // The generic hint fixture receives no search business handle.
-      expect(searchOwners.at(-1)).toEqual({ hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' } })
+      // The shipped default is unbound: no catalog row renders a keycap seat.
+      expect(input!.parentElement!.lastElementChild, 'unbound: no hint seat').toBe(buttonByAria(zh.clearSearch))
       expect(searchHandle.available, 'the mounted region publishes a live handle').toBe(true)
       expect(searchHandle.input()).toBe(input)
 
@@ -2559,34 +2560,25 @@ describe('external search trigger surface (slot handle + global mirror + DOM fal
     }
   })
 
-  it('occupied search hole: the hint is inside the field after clear, without taking focus', async () => {
-    searchOccupied = true
+  it('a bound shortcut renders host keycaps inside the field without taking focus', async () => {
+    shortcutEntries = [searchShortcutRow(['⇧', '⌘', 'F'])]
     await renderBrowser()
-    expect(searchOwners.length, 'the hole renders from the first wide render').toBeGreaterThan(0)
     const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)!
     const field = input.parentElement!
     const hint = field.lastElementChild!
     expect(hint.className).toBe(css.searchHint)
     expect(hint.previousElementSibling).toBe(buttonByAria(zh.clearSearch))
-    const occupant = hint.querySelector<HTMLElement>('[data-testid="search-occupant"]')!
-    expect(occupant.tagName).toBe('SPAN')
-    expect(occupant.textContent).toBe('⇧⌘F')
-    expect(occupant.hasAttribute('style')).toBe(false)
-    expect(occupant.hasAttribute('class')).toBe(false)
-    expect(occupant.getAttribute('aria-label')).toBe('⇧⌘F')
-    expect(occupant.getAttribute('title')).toBe('⇧⌘F')
+    // The host ShortcutKeys primitive owns the keycap markup and ink.
+    expect([...hint.querySelectorAll('kbd')].map(key => key.textContent)).toEqual(['⇧', '⌘', 'F'])
     expect(hint.querySelector('button, input, [tabindex]')).toBeNull()
+    expect(input.getAttribute('aria-keyshortcuts'), 'the effective combination reaches assistive tech').toBe('Control+Shift+F')
     expect(document.activeElement).not.toBe(input)
-    act(() => { input.focus(); searchHandle.setQuery('文档') })
+    act(() => { input.focus() })
     expect(document.activeElement).toBe(input)
-    act(() => { buttonByAria(zh.clearSearch)!.focus() })
-    expect(document.activeElement).toBe(buttonByAria(zh.clearSearch))
-    // Provider consumes the generic protocol, not an enhanced-search adapter.
-    expect(searchOwners.at(-1)).toEqual({ hotkeyHint: { version: 1, commandId: 'focus.workspaceSearch' } })
   })
 
-  it('a populated query hides the hotkey hint even while blurred and clears on the first pointer click', async () => {
-    searchOccupied = true
+  it('a populated query hides the bound hint even while blurred and clears on the first pointer click', async () => {
+    shortcutEntries = [searchShortcutRow(['⇧', '⌘', 'F'])]
     await renderBrowser()
     const input = container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)!
     const hint = input.parentElement!.lastElementChild!
@@ -2595,7 +2587,7 @@ describe('external search trigger surface (slot handle + global mirror + DOM fal
     act(() => { searchHandle.setQuery('文档') })
     expect(document.activeElement).not.toBe(input)
     expect(hint.classList.contains(css.searchHintHidden)).toBe(true)
-    expect(hint.querySelector('[data-testid="search-occupant"]')).not.toBeNull()
+    expect(hint.querySelectorAll('kbd')).toHaveLength(3)
 
     const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
     act(() => { clear.dispatchEvent(press) })
@@ -2610,33 +2602,25 @@ describe('external search trigger surface (slot handle + global mirror + DOM fal
     expect(hint.classList.contains(css.searchHintHidden), 'any content hides the hint').toBe(true)
   })
 
-  it('empty search hint matches the no-gap selector, including the real outlet anchor', async () => {
+  it('an unbound command renders no hint seat, and binding it later adds one', async () => {
     await renderBrowser()
     const field = container.querySelector(SEARCH_INPUT_SELECTOR)!.parentElement!
-    const hint = field.lastElementChild!
-    expect(hint.className).toBe(css.searchHint)
-    expect(hint.matches(':has(> [data-slot]:only-child:empty)')).toBe(true)
-    searchOccupied = true
+    expect(field.querySelector(`.${css.searchHint}`), 'unbound: no empty seat or gap').toBeNull()
+    expect(field.lastElementChild).toBe(buttonByAria(zh.clearSearch))
+    expect(container.querySelector<HTMLInputElement>(SEARCH_INPUT_SELECTOR)!.hasAttribute('aria-keyshortcuts')).toBe(false)
+
+    shortcutEntries = [searchShortcutRow(['⇧', '⌘', 'F'])]
     await rerenderWith({})
-    expect(hint.matches(':has(> [data-slot]:only-child:empty)')).toBe(false)
-    searchOccupied = false
+    expect(field.querySelectorAll(`.${css.searchHint} kbd`), 'a catalog edit lights up the hint').toHaveLength(3)
+
+    shortcutEntries = []
     await rerenderWith({})
-    expect(hint.matches(':has(> [data-slot]:only-child:empty)')).toBe(true)
+    expect(field.querySelector(`.${css.searchHint}`), 'clearing the binding removes the hint again').toBeNull()
   })
 
-  it('hint CSS hides empty seats and all field focus states while keeping the input shrinkable', () => {
+  it('hint CSS keeps the seat inert, hides it on focus/query, and leaves keycap ink to the primitive', () => {
     // jsdom cannot evaluate :focus-within layout: assert the CSS contract,
     // separately from the DOM placement and actual focus transitions above.
-    const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
-    expect(stylesheet).toMatch(/\.searchHint\s*\{\s*display: inline-flex;\s*align-items: center;\s*flex: none;/)
-    expect(stylesheet).toMatch(/\.searchHintHidden,\s*\.searchHint:empty,\s*\.searchHint:has\(> \[data-slot\]:only-child:empty\),\s*\.searchField:focus-within \.searchHint\s*\{\s*display: none;/)
-    expect(stylesheet).toMatch(/\.searchInput\s*\{\s*flex: 1;\s*min-width: 0;/)
-  })
-
-  it('the owner styles a text-only provider with placeholder-matched ink and inert typography', () => {
-    // jsdom does not resolve custom properties or placeholder pseudo styles.
-    // Compare the two declarations and their shared owner token, not a mocked
-    // computed color; DOM placement/focus and CSS layout rules are tested above.
     const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
     const rule = (selector: string): string => {
       const start = stylesheet.indexOf(`${selector} {`)
@@ -2644,20 +2628,18 @@ describe('external search trigger surface (slot handle + global mirror + DOM fal
       return stylesheet.slice(start, stylesheet.indexOf('}', start) + 1)
     }
     const hint = rule('.searchHint')
-    const placeholder = rule('.searchInput::placeholder')
-    const color = (block: string) => block.match(/\n\s*color:\s*([^;]+);/)?.[1]
-    expect(color(hint)).toBe('var(--search-prompt-color)')
-    expect(color(placeholder)).toBe(color(hint))
-    expect(rule('.searchField')).toContain('--search-prompt-color: var(--dsw-alias-label-dimmed, rgba(128, 128, 128, 0.55));')
-    expect(hint).toContain('font: inherit;')
-    expect(hint).toContain('font-size: 12px;')
-    expect(hint).toContain('line-height: 16px;')
+    expect(hint).toContain('display: inline-flex;')
+    expect(hint).toContain('align-items: center;')
+    expect(hint).toContain('flex: none;')
     expect(hint).toContain('white-space: nowrap;')
     expect(hint).toContain('pointer-events: none;')
     expect(hint).toContain('user-select: none;')
     expect(hint).toContain('cursor: default;')
-    expect(hint).not.toMatch(/opacity\s*:|color-mix\(|monospace/)
-    expect(placeholder).toContain('opacity: 1;')
+    // Keycap typography/ink belongs to the host primitive, not this seat.
+    expect(hint).not.toMatch(/font-size|line-height|color\s*:/)
+    expect(stylesheet).toMatch(/\.searchHintHidden,\s*\.searchField:focus-within \.searchHint\s*\{\s*display: none;/)
+    expect(stylesheet, 'no slot anchor selectors remain').not.toMatch(/:empty|\[data-slot\]/)
+    expect(stylesheet).toMatch(/\.searchInput\s*\{\s*flex: 1;\s*min-width: 0;/)
   })
 
   it('unmount withdraws the handle and the global mirror (no dead external trigger)', async () => {
