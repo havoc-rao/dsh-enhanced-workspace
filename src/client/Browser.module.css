@@ -54,7 +54,11 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-block: 8px 4px;
+  /* The shell already leaves a 20px band above the region (the New Session
+     row's 6px foot, the scroll region's 4px lead and the scrollport's 8px + 2px
+     spacer rows), so the header adds no leading padding of its own — only the
+     4px foot that keeps the first section band off the title. */
+  padding-block: 0 4px;
   flex: none;
 }
 
