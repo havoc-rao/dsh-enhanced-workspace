@@ -8,7 +8,7 @@ import type { WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/cl
 import {
   WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals,
   resolveWorkspaceTerminalService, isWorkspaceTerminalSummary, createWorkspaceTerminalSource,
-  isWorkspaceTerminalDisconnected,
+  isWorkspaceTerminalDisconnected, isWorkspaceTerminalPolicyError, isWorkspaceTerminalUnavailable,
   type WorkspaceTerminalSource, type WorkspaceTerminalSummary,
 } from '../src/client/workspace-terminals.tsx'
 import type { EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
@@ -114,6 +114,40 @@ describe('workspace terminal controls', () => {
     act(() => listeners[0]!.emit(summary()))
     act(() => listeners[0]!.fail(new Error('unexpected')))
     expect(warn).toHaveBeenCalledTimes(2)
+  })
+  it.each([
+    { code: 'WORKSPACE_TERMINAL_UNAVAILABLE', status: 400, retryable: false },
+    { status: 400 },
+    { statusCode: 400, retryable: false },
+  ])('treats a non-auth workspace-unavailable state as quiet and recoverable: %j', async error => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const { api, listeners } = streamingService()
+    const source = { getService: () => api, subscribe: () => () => {} }
+    await render({ source })
+    act(() => listeners[0]!.fail(error))
+    expect(warn).not.toHaveBeenCalled()
+    // Not an auth verdict: the live subscription survives, so a directory that
+    // comes back (or a provider that rebinds) still reaches the row.
+    expect(listeners[0]!.off).not.toHaveBeenCalled()
+    act(() => listeners[0]!.emit(summary(3)))
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')?.textContent).toBe('3')
+    // A real auth refusal stays diagnostic.
+    act(() => listeners[0]!.fail({ code: 'FORBIDDEN', status: 403, retryable: false }))
+    expect(warn).toHaveBeenCalledTimes(1)
+  })
+  it('keeps polling a scope that reported workspace-unavailable instead of blocking it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const api = service()
+    api.getWorkspaceTerminalSummary.mockRejectedValue({ code: 'WORKSPACE_TERMINAL_UNAVAILABLE', status: 400, retryable: false })
+    await render({ source: { getService: () => api, subscribe: () => () => {} } })
+    expect(warn).not.toHaveBeenCalled()
+    // retryable=false alone would have blocked this legacy scope for good.
+    await act(async () => { vi.advanceTimersByTime(10_000) })
+    expect(api.getWorkspaceTerminalSummary).toHaveBeenCalledTimes(2)
+    expect(warn).not.toHaveBeenCalled()
+    api.getWorkspaceTerminalSummary.mockResolvedValue(summary(2))
+    await act(async () => { vi.advanceTimersByTime(10_000) })
+    expect(host.querySelector<HTMLButtonElement>('button:not([aria-label^="Copy "]) span')?.textContent).toBe('2')
   })
   it('keeps passive exhaustion quiet, preserves panel access, and accepts push recovery without retries', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -468,6 +502,22 @@ describe('workspace terminal controls', () => {
     // Wording alone never proves a transport state.
     expect(isWorkspaceTerminalDisconnected(new Error('Workspace terminal subscription disconnected (1006); reconnecting'))).toBe(false)
     expect(isWorkspaceTerminalDisconnected(undefined)).toBe(false)
+  })
+  it('separates non-auth workspace unavailability from the auth policy verdict', () => {
+    expect(isWorkspaceTerminalUnavailable({ code: 'WORKSPACE_TERMINAL_UNAVAILABLE', status: 400, retryable: false })).toBe(true)
+    expect(isWorkspaceTerminalUnavailable({ status: 400 })).toBe(true)
+    expect(isWorkspaceTerminalUnavailable({ statusCode: 400 })).toBe(true)
+    expect(isWorkspaceTerminalUnavailable({ status: 403, code: 'FORBIDDEN', retryable: false })).toBe(false)
+    expect(isWorkspaceTerminalUnavailable(new Error('Workspace terminal unavailable'))).toBe(false)
+    expect(isWorkspaceTerminalUnavailable(undefined)).toBe(false)
+    // Auth verdicts keep their existing meaning...
+    expect(isWorkspaceTerminalPolicyError({ status: 403 })).toBe(true)
+    expect(isWorkspaceTerminalPolicyError({ statusCode: 401 })).toBe(true)
+    expect(isWorkspaceTerminalPolicyError({ code: 'FORBIDDEN' })).toBe(true)
+    expect(isWorkspaceTerminalPolicyError({ retryable: false })).toBe(true)
+    // ...while the recoverable unavailable state never blocks a scope.
+    expect(isWorkspaceTerminalPolicyError({ code: 'WORKSPACE_TERMINAL_UNAVAILABLE', status: 400, retryable: false })).toBe(false)
+    expect(isWorkspaceTerminalPolicyError({ status: 400 })).toBe(false)
   })
   it('renders upper-corner busy count and opens only scoped panel without row click/drag', async () => {
     const api = service()

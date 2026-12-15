@@ -77,9 +77,26 @@ interface TerminalEntry {
 }
 export const WorkspaceTerminalsContext = createContext<ReadonlyMap<string, TerminalEntry>>(new Map())
 
+/** Non-auth "this Workspace cannot host a terminal right now". betterSidebar's
+ * workspace catalog answers `{ code: 'WORKSPACE_TERMINAL_UNAVAILABLE', status:
+ * 400, retryable: false }` for a binding whose directory is gone or whose
+ * provider is absent. A 400 is never an auth verdict, so this state stays
+ * quiet AND unblocked: a vanished directory may come back on a later probe,
+ * and a blocked scope would never resubscribe it. */
+export function isWorkspaceTerminalUnavailable(error: unknown): boolean {
+  if (error === null || typeof error !== 'object') return false
+  const item = error as { code?: unknown; status?: unknown; statusCode?: unknown }
+  if (typeof item.code === 'string' && /^WORKSPACE_TERMINAL_UNAVAILABLE$/i.test(item.code)) return true
+  // 401/403 keep their policy meaning; a plain 400 carries no auth verdict.
+  return [400, '400'].includes(item.status as number) || [400, '400'].includes(item.statusCode as number)
+}
+
 /** Non-retryable policy failures survive visibility changes and ordinary ticks. */
 export function isWorkspaceTerminalPolicyError(error: unknown): boolean {
   if (error === null || typeof error !== 'object') return false
+  // The unavailable state also ships `retryable: false`; reading it as a policy
+  // verdict would block the scope and hide a directory that is restored later.
+  if (isWorkspaceTerminalUnavailable(error)) return false
   const item = error as { status?: unknown; statusCode?: unknown; code?: unknown; retryable?: unknown; cause?: unknown }
   return item.retryable === false || [401, 403, '401', '403'].includes(item.status as number)
     || [401, 403, '401', '403'].includes(item.statusCode as number)
@@ -174,10 +191,13 @@ export function useWorkspaceTerminals(
           if (!valid()) return
           const disconnected = isWorkspaceTerminalDisconnected(error)
           const retriesExhausted = isRetriesExhausted(error)
+          const unavailable = isWorkspaceTerminalUnavailable(error)
           // A listed workspace may stay offline indefinitely. Passive status
           // observation is not user intent to connect, nor a reason to warn.
           // Legacy betterSidebar emits untyped errors for an undefined source
-          // or a temporarily absent pinned provider. Both are quiet states.
+          // or a temporarily absent pinned provider, and the typed
+          // WORKSPACE_TERMINAL_UNAVAILABLE / 400 means "no terminal binding
+          // for this Workspace right now" (vanished directory). All quiet.
           // Do not suppress typed transport/auth failures with similar wording.
           const managementAbsent = error !== null && typeof error === 'object'
             && (error as { code?: unknown }).code === undefined
@@ -185,7 +205,7 @@ export function useWorkspaceTerminals(
             && (error as { statusCode?: unknown }).statusCode === undefined
             && typeof (error as { message?: unknown }).message === 'string'
             && /^Workspace terminal (?:management|provider) unavailable: \S+$/.test((error as { message: string }).message)
-          if (!disconnected && !retriesExhausted && !managementAbsent && !failedScopes.has(id)) {
+          if (!disconnected && !retriesExhausted && !unavailable && !managementAbsent && !failedScopes.has(id)) {
             const detail = error !== null && typeof error === 'object'
               ? error as { code?: unknown; status?: unknown; statusCode?: unknown; retryable?: unknown } : undefined
             console.warn('[enhanced-workspace] Workspace terminal summary failed', {

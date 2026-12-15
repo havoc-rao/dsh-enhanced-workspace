@@ -312,12 +312,27 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       },
       restoreEnvelope: (draft, envelope, liveWorkspaceIds) => {
         const next = restoredState(envelope, liveWorkspaceIds, now())
+        // The automatic "directory is gone" account is a runtime verdict, not
+        // durable state: the persistence layer strips it from every save, so
+        // the restored envelope never carries it. Hydration must therefore keep
+        // the live account — overwriting it with the absent envelope value
+        // would put a vanished Workspace back on the active list (and back on
+        // the terminal watch). A legacy envelope that still holds ids may only
+        // ADD to the live account, never clear it; both sides are pruned
+        // against the Host baseline exactly like `retainLiveKeys` does.
+        const live = new Set<string>(liveWorkspaceIds)
+        // `restoredState` validated the envelope just above and deliberately
+        // leaves this runtime-only field out of its output, so a legacy value
+        // is read from the validated input itself.
+        const envelopeMissing = (envelope as PersistedViewState).missingWorkspaceIds ?? []
+        const runtimeMissing = draft.missingWorkspaceIds ?? []
+        draft.missingWorkspaceIds = [...new Set([...runtimeMissing, ...envelopeMissing])]
+          .filter(id => live.has(id))
         draft.favoriteSessionIds = next.favoriteSessionIds ?? []
         draft.todoSessionIds = next.todoSessionIds ?? []
         draft.completionReadAtById = next.completionReadAtById ?? {}
         draft.pinnedWorkspaceIds = next.pinnedWorkspaceIds ?? []
         draft.archivedWorkspaceIds = next.archivedWorkspaceIds ?? []
-        draft.missingWorkspaceIds = next.missingWorkspaceIds ?? []
         draft.folders = next.folders
         draft.folderExpansion = next.folderExpansion
         draft.recentTouchById = next.recentTouchById

@@ -170,3 +170,12 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   此前禁止 adopt / prune、Host 顺序同步和 save。load 失败（含损坏信封）
   禁止本次挂载写盘；只有明确无文件才视为空存储。localStorage 仅在 Host
   确认无信封时参与迁移，不能用来掩盖 Host 读取失败。
+- 工作区可用性：`missingWorkspaceIds` 是运行时账户、不写信封（目录消失即归档
+  该行，目录恢复后下一次探针自动解除）；持久化信封 hydration 不得覆盖该账户
+  （`restoreEnvelope` 保留运行时值，legacy 信封值只取并集），恢复完成后自增
+  `availabilityTick` 再探一次以刷新陈旧判定。因此冷加载首帧仍会列出已消失的工作区，
+  后台探测（终端摘要 watch、git 探测）在首次 availability 探针 settle 之前不启动
+  （`Browser.tsx` 的 `watchedList`）；探针失败/拒绝也照样开闸，避免一个卡住的
+  探针冻住其它工作区的终端与 git。非鉴权的「工作区不可用」
+  （`WORKSPACE_TERMINAL_UNAVAILABLE` 或 `status: 400`）是静默态且**不**计入
+  policy 阻塞（否则目录恢复后永不重订阅）；401/403 仍按 policy error 告警。

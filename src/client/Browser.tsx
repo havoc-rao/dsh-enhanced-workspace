@@ -479,7 +479,21 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // The core catalog row for the search command: absent while unbound (the
   // shipped default), so the in-field hint draws nothing.
   const searchShortcut = useShortcuts(entries => workspaceSearchShortcutEntry(entries))
-  const terminalEntries = useWorkspaceTerminals(props.workspaceTerminals, activeList, wide && workspaces.phase === 'ready')
+  // Cold-load gate for the background probes (terminal watch + git): the
+  // automatic "directory is gone" account is runtime-only, so the first frame
+  // after a reload still lists a Workspace whose directory has vanished — the
+  // exact row the availability probe below is about to archive. Subscribing
+  // there opens a terminal watch (and logs a policy warn) for a directory that
+  // does not exist. The probe is one local stat round trip, so the gate opens
+  // on its FIRST settle — a failed probe settles too (it keeps the previous
+  // account) — and never closes again, so a later probe cannot tear down live
+  // subscriptions. A composition without the probe has nothing to wait for.
+  const [availabilitySettled, setAvailabilitySettled] = useState(probeWorkspaceAvailability === undefined)
+  const watchedList = useMemo(
+    () => (availabilitySettled ? activeList : []),
+    [activeList, availabilitySettled],
+  )
+  const terminalEntries = useWorkspaceTerminals(props.workspaceTerminals, watchedList, wide && workspaces.phase === 'ready')
 
   // ── Git probe (derived cache, never persisted) ──────────────────────────
   // The repo index lives in browser state, not the envelope: it is a
@@ -496,8 +510,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // Probe inputs depend on path membership, not row titles, status or ordering.
   // Preserve path spelling: browser normalization can change filesystem meaning.
   const gitPathsKey = useMemo(() => JSON.stringify(
-    collectRegisteredGitPaths(activeList, sessions.byId).sort(),
-  ), [activeList, sessions.byId])
+    collectRegisteredGitPaths(watchedList, sessions.byId).sort(),
+  ), [watchedList, sessions.byId])
   const gitPaths = useMemo<string[]>(() => JSON.parse(gitPathsKey), [gitPathsKey])
   const gitRequestRef = useRef<AbortController | null>(null)
   const remoteRetryTimerRef = useRef<number | null>(null)
@@ -568,17 +582,26 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     if (workspaces.phase !== 'ready' || probeWorkspaceAvailability === undefined) return
     let cancelled = false
     const paths = JSON.parse(availabilityKey) as string[]
-    if (paths.length === 0) return
+    // Open the cold-load gate (see `watchedList`) on EVERY settle path —
+    // including an empty registry and a failed probe — so it can never outlive
+    // one round trip. A failed probe (null) keeps the previous account and
+    // still opens the gate: a dead probe must not freeze every other row.
+    if (paths.length === 0) { setAvailabilitySettled(true); return }
     void probeWorkspaceAvailability(paths).then((missing) => {
-      if (cancelled || missing === null) return
-      const gone = new Set(missing)
-      // Registry order keeps the stored account stable across probes.
-      actions.setMissingWorkspaces(
-        workspaces.items
-          .filter(workspace => gone.has(workspace.path))
-          .map(workspace => workspace.workspaceId),
-      )
-    })
+      if (cancelled) return
+      if (missing !== null) {
+        const gone = new Set(missing)
+        // Registry order keeps the stored account stable across probes.
+        actions.setMissingWorkspaces(
+          workspaces.items
+            .filter(workspace => gone.has(workspace.path))
+            .map(workspace => workspace.workspaceId),
+        )
+      }
+      // Settle only after the automatic account is applied, so the first
+      // watched frame already excludes the vanished rows.
+      setAvailabilitySettled(true)
+    }, () => { if (!cancelled) setAvailabilitySettled(true) })
     return () => { cancelled = true }
   }, [availabilityKey, availabilityTick, workspaces.phase, probeWorkspaceAvailability, actions])
   // The git seat every surface reads: the LOCAL probe + the remote markers
@@ -726,6 +749,14 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
           throw new Error('tree changed before restore completed')
         }
         actions.restoreEnvelope(loaded.envelope, workspaces.items.map(workspace => workspace.workspaceId))
+        // Hydration replaces the durable fields but keeps the runtime
+        // availability account (the envelope never carries it). Re-run the
+        // probe once so a verdict from before the load — a directory that
+        // vanished or came back while the envelope was in flight — is
+        // refreshed against the restored state. `hydratedRef` makes this
+        // effect one-shot and the probe never calls back into hydration, so
+        // the bump cannot feed itself.
+        setAvailabilityTick(value => value + 1)
       }
       hydratedStores.add(actions)
       setRestoreStatus(loaded.envelope === null ? 'empty' : 'restored')

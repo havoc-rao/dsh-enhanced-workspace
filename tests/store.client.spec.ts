@@ -186,6 +186,27 @@ describe('enhanced workspace store', () => {
     expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([])
   })
 
+  it('keeps the runtime directory-missing account across hydration instead of clearing it', () => {
+    const instance = createEnhancedWorkspaceStore().create()
+    instance.actions.setMissingWorkspaces([W('w2'), W('dead')])
+    instance.actions.setWorkspaceArchived(W('w1'), true)
+    // The persistence layer strips the runtime account from every save, so the
+    // durable envelope never carries it. Hydration must keep the live verdict.
+    const envelope = structuredClone(instance.getSnapshot()) as unknown as Record<string, unknown>
+    delete envelope.missingWorkspaceIds
+    instance.actions.restoreEnvelope(envelope, [W('w1'), W('w2')])
+    expect(instance.getSnapshot().missingWorkspaceIds).toEqual([W('w2')])
+    // The explicit user archive is a separate durable account and is untouched.
+    expect(instance.getSnapshot().archivedWorkspaceIds).toEqual([W('w1')])
+
+    // A legacy envelope that still holds ids may only ADD to the runtime
+    // account (dead ids pruned against the Host baseline), never clear it.
+    const legacy = structuredClone(instance.getSnapshot()) as unknown as Record<string, unknown>
+    legacy.missingWorkspaceIds = [W('w1'), W('dead')]
+    instance.actions.restoreEnvelope(legacy, [W('w1'), W('w2')])
+    expect(instance.getSnapshot().missingWorkspaceIds).toEqual([W('w2'), W('w1')])
+  })
+
   it('favorites and unfavorites idempotently without changing other viewing state', () => {
     const instance = createEnhancedWorkspaceStore().create()
     const before = instance.getSnapshot()

@@ -36,6 +36,7 @@ import {
   type EnhancedWorkspaceGlobal,
 } from '../src/client/contract.ts'
 import { ROOT_FOLDER_ID, recentGroupKey, workspaceChild, type FolderId, type FolderRecord, type SessionNode } from '../src/client/model.ts'
+import { archivedWorkspaceIdSet } from '../src/client/archive.ts'
 import { zh } from '../src/client/locales.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
@@ -178,6 +179,7 @@ async function renderBrowser(
   persistence: EnhancedWorkspaceBrowserProps['persistence'] = defaultPersistence(),
   strict = false,
   wide = true,
+  overrides: Partial<EnhancedWorkspaceBrowserProps> = {},
 ): Promise<EnhancedWorkspaceBrowserProps> {
   container = document.createElement('div')
   document.body.appendChild(container)
@@ -232,6 +234,7 @@ async function renderBrowser(
     },
     continueInWorkspace: vi.fn(async () => undefined),
     persistence,
+    ...overrides,
   } as unknown as EnhancedWorkspaceBrowserProps
   await act(async () => {
     const browser = <EnhancedWorkspaceBrowser {...latestProps} />
@@ -299,6 +302,25 @@ async function rerenderWith(overrides: Partial<EnhancedWorkspaceBrowserProps>): 
 /** Inert persistence face: nothing durable stored, saves no-op. */
 function defaultPersistence(): EnhancedWorkspaceBrowserProps['persistence'] {
   return { load: vi.fn(async () => null), save: vi.fn(async () => undefined) }
+}
+
+/** Push terminal service: one subscription per watched Workspace scope. */
+function pushTerminals() {
+  const subscribeWorkspaceTerminalSummary = vi.fn((_scope: { sessionId: string; cwd?: string }) => () => {})
+  const getWorkspaceTerminalSummary = vi.fn(async () => ({ total: 0, busy: 0, idle: 0, unknown: 0, exited: 0 }))
+  return {
+    subscribeWorkspaceTerminalSummary,
+    getWorkspaceTerminalSummary,
+    source: {
+      getService: () => ({
+        features: ['workspaceTerminalSummary', 'workspaceTerminalSummarySubscription'],
+        getWorkspaceTerminalSummary,
+        subscribeWorkspaceTerminalSummary,
+        openTab: vi.fn(),
+      }),
+      subscribe: () => () => {},
+    },
+  }
 }
 
 /** One row (treeitem) whose text contains `text`, or undefined. */
@@ -3322,6 +3344,197 @@ describe('workspace archive', () => {
     click(rowMenu('文档'))
     const entry = menuItemByText(zh.unarchiveWorkspaceMissing) as HTMLButtonElement | undefined
     expect(entry?.disabled).toBe(true)
+  })
+})
+
+describe('workspace availability cold-load gate', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('holds the watch until the first probe settles, then skips the vanished directory', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const terminals = pushTerminals()
+    let resolveProbe!: (missing: readonly string[] | null) => void
+    const probe = vi.fn(() => new Promise<readonly string[] | null>((resolve) => { resolveProbe = resolve }))
+    await renderBrowser(defaultPersistence(), false, true, {
+      probeWorkspaceAvailability: probe,
+      workspaceTerminals: terminals.source,
+    })
+    // Cold load: the automatic archive account is runtime-only, so the vanished
+    // directory is still listed — it must not be watched, and nothing else may
+    // be watched either before the probe has spoken.
+    expect(probe).toHaveBeenCalledTimes(1)
+    expect(terminals.subscribeWorkspaceTerminalSummary).not.toHaveBeenCalled()
+    expect(vi.mocked(latestProps.probeGit)).not.toHaveBeenCalled()
+    expect(warn).not.toHaveBeenCalled()
+
+    await act(async () => { resolveProbe(['/projects/w-docs']) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .toEqual([{ sessionId: 's1', cwd: '/projects/w-art' }])
+    expect(terminals.getWorkspaceTerminalSummary).not.toHaveBeenCalled()
+    expect(vi.mocked(latestProps.probeGit).mock.calls.at(-1)?.[0]).toEqual(['/projects/w-art'])
+    expect(treeRowByText('文档')).toBeUndefined()
+    expect(warn).not.toHaveBeenCalled()
+
+    // Directory restored: the next probe lifts the automatic archive and the
+    // watch resumes without a reload.
+    await rerenderWith({ probeWorkspaceAvailability: vi.fn(async () => []) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .toContainEqual({ sessionId: 's7', cwd: '/projects/w-docs' })
+    expect(treeRowByText('文档')).toBeDefined()
+    expect(warn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { label: 'an unknown result', probe: async () => null },
+    { label: 'a rejected probe', probe: async (): Promise<readonly string[] | null> => { throw new Error('probe down') } },
+  ])('opens the gate on $label so a dead probe never freezes the other rows', async ({ probe: implementation }) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const terminals = pushTerminals()
+    await renderBrowser(defaultPersistence(), false, true, {
+      probeWorkspaceAvailability: vi.fn(implementation),
+      workspaceTerminals: terminals.source,
+    })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    // A failed probe keeps the previous (empty) archive account, so both
+    // Workspaces stay listed and both are watched — exactly the pre-existing
+    // posture, just not frozen by the gate.
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .toEqual([
+        { sessionId: 's1', cwd: '/projects/w-art' },
+        { sessionId: 's7', cwd: '/projects/w-docs' },
+      ])
+    expect(warn).not.toHaveBeenCalled()
+  })
+})
+
+describe('workspace availability across persistence hydration', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  /** A durable envelope exactly as the persistence layer writes it: the
+   *  runtime directory-missing account is stripped before the save. */
+  function durableEnvelope(): EnhancedWorkspaceState {
+    const seed = createEnhancedWorkspaceStore().create()
+    const envelope = structuredClone(seed.getSnapshot())
+    delete envelope.missingWorkspaceIds
+    return envelope
+  }
+
+  const flush = async (): Promise<void> => {
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+  }
+
+  it('keeps the automatic archive when the envelope lands after the probe settled', async () => {
+    let resolveLoad!: (value: EnhancedWorkspaceState | null) => void
+    const persistence = {
+      load: vi.fn(() => new Promise<EnhancedWorkspaceState | null>(resolve => { resolveLoad = resolve })),
+      save: vi.fn(async () => undefined),
+    }
+    const terminals = pushTerminals()
+    const probe = vi.fn(async () => ['/projects/w-docs'] as readonly string[])
+    await renderBrowser(persistence, false, true, {
+      probeWorkspaceAvailability: probe,
+      workspaceTerminals: terminals.source,
+    })
+    await flush()
+    // The probe settled first: the vanished Workspace is auto-archived and the
+    // terminal watch skips it.
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual([W('w-docs')])
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .not.toContainEqual({ sessionId: 's7', cwd: '/projects/w-docs' })
+
+    // Hydration replaces the durable fields and must keep the runtime account
+    // instead of clearing it back to the active list.
+    await act(async () => { resolveLoad(durableEnvelope()) })
+    await flush()
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual([W('w-docs')])
+    expect(archivedWorkspaceIdSet(instance.store.getSnapshot()).has('w-docs')).toBe(true)
+    expect(treeRowByText('文档')).toBeUndefined()
+    expect(treeRowByText('绘画收集')).toBeDefined()
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .not.toContainEqual({ sessionId: 's7', cwd: '/projects/w-docs' })
+    // Hydration re-ran the probe once; the verdict matched, so nothing churns.
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('archives correctly when hydration lands before the probe settles', async () => {
+    const terminals = pushTerminals()
+    const resolvers: Array<(missing: readonly string[] | null) => void> = []
+    const probe = vi.fn(() => new Promise<readonly string[] | null>(resolve => { resolvers.push(resolve) }))
+    const persistence = { load: vi.fn(async () => durableEnvelope()), save: vi.fn(async () => undefined) }
+    await renderBrowser(persistence, false, true, {
+      probeWorkspaceAvailability: probe,
+      workspaceTerminals: terminals.source,
+    })
+    await flush()
+    // Hydration completed while the probe was still in flight: the mount call
+    // was superseded by the post-hydration refresh, and no stale verdict may
+    // land from the cancelled one.
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual([])
+    await act(async () => { for (const resolve of resolvers) resolve(['/projects/w-docs']) })
+    await flush()
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual([W('w-docs')])
+    expect(archivedWorkspaceIdSet(instance.store.getSnapshot()).has('w-docs')).toBe(true)
+    expect(treeRowByText('文档')).toBeUndefined()
+    expect(treeRowByText('绘画收集')).toBeDefined()
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .not.toContainEqual({ sessionId: 's7', cwd: '/projects/w-docs' })
+  })
+
+  it('re-probes exactly once after hydration without forming a loop', async () => {
+    const probe = vi.fn(async () => [] as readonly string[])
+    const persistence = { load: vi.fn(async () => durableEnvelope()), save: vi.fn(async () => undefined) }
+    await renderBrowser(persistence, false, true, { probeWorkspaceAvailability: probe })
+    await flush()
+    // One mount probe + one refresh after hydration.
+    expect(probe).toHaveBeenCalledTimes(2)
+    await flush()
+    await flush()
+    expect(probe).toHaveBeenCalledTimes(2)
+  })
+
+  it('lifts the automatic archive and resumes the watch when the post-hydration probe finds the directory', async () => {
+    let resolveLoad!: (value: EnhancedWorkspaceState | null) => void
+    let missing: readonly string[] = ['/projects/w-docs']
+    const terminals = pushTerminals()
+    const probe = vi.fn(async () => missing)
+    const persistence = {
+      load: vi.fn(() => new Promise<EnhancedWorkspaceState | null>(resolve => { resolveLoad = resolve })),
+      save: vi.fn(async () => undefined),
+    }
+    await renderBrowser(persistence, false, true, {
+      probeWorkspaceAvailability: probe,
+      workspaceTerminals: terminals.source,
+    })
+    await flush()
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual([W('w-docs')])
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .not.toContainEqual({ sessionId: 's7', cwd: '/projects/w-docs' })
+
+    // The directory came back while the envelope was loading: the refresh
+    // triggered by hydration clears the automatic archive and resumes watching.
+    missing = []
+    await act(async () => { resolveLoad(durableEnvelope()) })
+    await flush()
+    expect(probe).toHaveBeenCalledTimes(2)
+    expect(instance.store.getSnapshot().missingWorkspaceIds).toEqual([])
+    expect(treeRowByText('文档')).toBeDefined()
+    expect(terminals.subscribeWorkspaceTerminalSummary.mock.calls.map(call => call[0]))
+      .toContainEqual({ sessionId: 's7', cwd: '/projects/w-docs' })
   })
 })
 
