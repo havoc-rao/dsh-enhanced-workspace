@@ -442,6 +442,30 @@ describe('pinned Spaces', () => {
     expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-art')])
   })
 
+  it('compacts pinned sessions to three rows plus status-bearing ones, like recents', async () => {
+    await renderBrowser()
+    act(() => { instance.actions.setWorkspacePinned(W('w-art'), true) })
+    const pinned = container.querySelector('section[aria-label="顶置"]')!
+    click([...pinned.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      .find(row => row.textContent?.includes('绘画收集'))!)
+    const titles = () => [...pinned.querySelectorAll<HTMLElement>('[class*="sessionRow"]')].map(row => row.textContent)
+    expect(titles()).toHaveLength(3)
+    const more = pinned.querySelector<HTMLButtonElement>('[class*="overflowButton"]')!
+    expect(more.textContent).toBe(t('sessionsExpand', { n: 3 }))
+    statusState = new Map([
+      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false, completionFailed: false }],
+    ])
+    await rerenderWith({})
+    expect(titles()).toHaveLength(5)
+    expect(titles().some(title => title?.includes('参考图收集'))).toBe(true)
+    expect(titles().some(title => title?.includes('导出脚本'))).toBe(true)
+    expect(pinned.querySelector<HTMLButtonElement>('[class*="overflowButton"]')!.textContent)
+      .toBe(t('sessionsExpand', { n: 1 }))
+    click(pinned.querySelector<HTMLButtonElement>('[class*="overflowButton"]')!)
+    expect(titles()).toHaveLength(6)
+  })
+
   it('pins from the more menu above recents, preserves the tree, and unpins', async () => {
     await renderBrowser()
     expect(container.querySelector('section[aria-label="顶置"]')).toBeNull()

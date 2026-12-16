@@ -2831,8 +2831,8 @@ function LeafRow(props: {
   const archivedRow = hasAccount && callbacks.isWorkspaceArchived(leaf.workspaceId as WorkspaceId)
   const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
-  const recent = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX)
-  const compactSessions = compactWorkspaceSessions(leaf.sessions, recent)
+  const compactSection = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX) || leaf.key.startsWith(PINNED_GROUP_KEY_PREFIX)
+  const compactSessions = compactWorkspaceSessions(leaf.sessions, compactSection)
   const shownSessions = overflowExpanded ? leaf.sessions : compactSessions
   // Remote-mirror marker of THIS row (keyed by the normalized workspace
   // path — the dsh-remote fetch layer and the overlay share the spelling).
@@ -3155,7 +3155,7 @@ function LeafRow(props: {
                 const subKey = `${SUBWS_GROUP_KEY_PREFIX}${leaf.key}:${group.key}`
                 const groupOpen = props.expandedKeys?.has(subKey) ?? false
                 const groupSessions = leaf.sessions.filter(session => group.sessionIds.includes(session.id))
-                const compactGroup = compactWorkspaceSessions(groupSessions, recent)
+                const compactGroup = compactWorkspaceSessions(groupSessions, compactSection)
                 const shown = props.sessionsOverflow.includes(subKey) ? groupSessions : compactGroup
                 const label = group.own
                   ? callbacks.t('subwsOwn', { name: leaf.label })
@@ -4099,8 +4099,8 @@ function leafRowModel(props: {
   const archivedRow = hasAccount && callbacks.isWorkspaceArchived(leaf.workspaceId as WorkspaceId)
   const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
-  const recent = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX)
-  const compactSessions = compactWorkspaceSessions(leaf.sessions, recent)
+  const compactSection = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX) || leaf.key.startsWith(PINNED_GROUP_KEY_PREFIX)
+  const compactSessions = compactWorkspaceSessions(leaf.sessions, compactSection)
   const shownSessions = overflowExpanded ? leaf.sessions : compactSessions
   const remoteMarker = hasAccount && leaf.cwd !== undefined && props.gitMarkers !== undefined
     ? props.gitMarkers.get(normalizeProbePath(leaf.cwd))
@@ -4262,7 +4262,7 @@ function leafRowModel(props: {
           ? callbacks.t('subwsOwn', { name: leaf.label })
           : (group.tree?.branch ?? group.tree?.detached ?? callbacks.t('subwsNogit')),
         groupOpen,
-        recent,
+        compact: compactSection,
         groupSessions: leaf.sessions.filter(session => group.sessionIds.includes(session.id)),
         overflowExpanded: props.sessionsOverflow.includes(subKey),
         workspaceIndentPx: indentPx,
@@ -4421,7 +4421,7 @@ function subwsRowModel(props: {
   label: string
   groupOpen: boolean
   groupSessions: readonly SessionNode[]
-  recent: boolean
+  compact: boolean
   overflowExpanded: boolean
   workspaceIndentPx: number
   columns: readonly GuideColumn[]
@@ -4434,7 +4434,7 @@ function subwsRowModel(props: {
   menu: MenuSeat
   fileTreeUi: FileTreeUiServiceV2
 }): FileTreeRowModel {
-  const compactSessions = compactWorkspaceSessions(props.groupSessions, props.recent)
+  const compactSessions = compactWorkspaceSessions(props.groupSessions, props.compact)
   const shown = props.overflowExpanded ? props.groupSessions : compactSessions
   const children: FileTreeNode[] = []
   for (const session of shown) {

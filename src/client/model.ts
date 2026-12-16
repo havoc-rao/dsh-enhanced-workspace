@@ -1863,15 +1863,16 @@ export function observeSessionActivity(
   return { advanced, seen: nextSeen }
 }
 
-/** Compact session names in a workspace: recent rows use a three-row base
- * plus every status-bearing session; ordinary tree rows keep their five-row
- * budget. Filtering the original order avoids duplicates and status jumps. */
+/** Compact session names in a workspace: compact sections (recents and
+ * pinned) use a three-row base plus every status-bearing session; ordinary
+ * tree rows keep their five-row budget. Filtering the original order avoids
+ * duplicates and status jumps. */
 export function compactWorkspaceSessions(
   sessions: readonly SessionNode[],
-  recent: boolean,
+  compact: boolean,
 ): readonly SessionNode[] {
-  const limit = recent ? 3 : 5
-  return sessions.filter((session, index) => index < limit || (recent && sessionStatusDot({ ...session, pendingInteraction: session.pendingInteraction }) !== undefined))
+  const limit = compact ? 3 : 5
+  return sessions.filter((session, index) => index < limit || (compact && sessionStatusDot({ ...session, pendingInteraction: session.pendingInteraction }) !== undefined))
 }
 
 /** Grace period after a workspace's last status indicator clears. */

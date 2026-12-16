@@ -267,6 +267,46 @@ describe('framework workspace pin integration', () => {
     expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual([W('w-art')])
   })
 
+  it('compacts pinned sessions to three rows plus status-bearing ones, like recents', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    workspacesState = {
+      ...WORKSPACES_STATE,
+      items: [workspace('w-art', '绘画收集', ['s1', 's2', 's3', 's4', 's5', 's6'])],
+    } as typeof WORKSPACES_STATE
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1', 's2', 's3', 's4', 's5', 's6'],
+      byId: {
+        s1: session('s1', '画布草图', 1000),
+        s2: session('s2', '配色研究', 2000),
+        s3: session('s3', '构图笔记', 3000),
+        s4: session('s4', '笔刷测试', 4000),
+        s5: session('s5', '参考图收集', 5000),
+        s6: session('s6', '导出脚本', 6000),
+      },
+    }
+    await renderBrowser()
+    act(() => { instance.actions.setWorkspacePinned(W('w-art'), true) })
+    const pinned = container.querySelector(`section[aria-label="${zh.pinnedWorkspaces}"]`)!
+    click([...pinned.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      .find(row => row.textContent?.includes('绘画收集'))!)
+    const names = () => [...pinned.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      .filter(row => row.getAttribute('aria-expanded') === null)
+      .map(row => row.textContent)
+    expect(names()).toHaveLength(3)
+    expect(pinned.querySelector('[class*="overflowButton"]')?.textContent)
+      .toBe(zh.sessionsExpand.replace('{n}', '3'))
+    statusState = new Map([
+      ['s5' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+      ['s6' as SessionId, { running: false, pendingInteraction: { key: 'approval:s6', kind: 'approval', sessionId: 's6' as SessionId }, completionUnread: false, completionFailed: false }],
+    ])
+    await rerender()
+    expect(names().some(name => name?.includes('参考图收集'))).toBe(true)
+    expect(names().some(name => name?.includes('导出脚本'))).toBe(true)
+    expect(pinned.querySelector('[class*="overflowButton"]')?.textContent)
+      .toBe(zh.sessionsExpand.replace('{n}', '1'))
+  })
+
   it('pins through the real more menu above other sections and unpins without removing the ordinary tree row', async () => {
     fileTreeUiSeat = makeFileTreeUiService()
     await renderBrowser()
