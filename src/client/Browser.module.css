@@ -803,7 +803,10 @@
   gap: 6px;
   flex: none;
   min-width: 16px;
-  margin-right: 4px;
+  /* Match the terminal button's visual inset: its 14px glyph is centered
+     in a 22px button with margin-right 3px, so the glyph's right edge sits
+     7px from the row edge (3px margin + 4px inner padding). */
+  margin-right: 7px;
 }
 
 .sessionList {
