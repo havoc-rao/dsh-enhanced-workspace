@@ -351,6 +351,12 @@ export interface EnhancedWorkspaceInjected {
   forkSession: (sessionId: SessionId) => void
   /** Rename a Host Workspace (rejects on name conflict; resolves on durability). */
   renameWorkspace: (workspaceId: WorkspaceId, title: string) => Promise<void>
+  /**
+   * Move a Host Workspace's directory and migrate its DSH sessions to the new
+   * path (newer DSH `workspaceController.relocate`). Rejects with a localized
+   * error when the connected DSH version has no relocation capability.
+   */
+  relocateWorkspace: (workspaceId: WorkspaceId, path: string, title?: string) => Promise<void>
   /** Delete only a Host Workspace registration; directory and Session logs remain. */
   deleteWorkspace: (workspaceId: WorkspaceId) => Promise<void>
   /** Reorder a Workspace in the durable registry display order (omitted anchor appends). */

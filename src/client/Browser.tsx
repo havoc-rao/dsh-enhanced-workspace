@@ -49,6 +49,7 @@ import {
   IconPlusOutlineRegular,
   IconProjectAddOutlineRegular,
   IconQueueOutlineRegular,
+  IconRightUpOutlineRegular,
   IconSearchOutlineRegular,
   IconTrashOutlineRegular,
   IconTriangleRightFillRegular,
@@ -75,6 +76,7 @@ import {
   type EnhancedWorkspaceGlobal,
 } from './contract.ts'
 import { workspaceSearchShortcutEntry } from './search-hotkey.ts'
+import { WorkspaceRelocateUnavailableError, workspaceNameFromPath } from './workspace-relocate.ts'
 // Type-only (erased — never reaches the purity gate): the optional
 // fileTreeUi v2 client service provided by dsh-file-tree-ui (v2 = the
 // provider owns the tree FRAMEWORK — container/subtrees/guides/chevron
@@ -429,6 +431,33 @@ const hydratedStores = new WeakSet<EnhancedWorkspaceBrowserProps['actions']>()
  */
 let pendingSearchIntent = false
 
+/**
+ * Localize a workspace-relocation failure: the plugin's own "Host too old"
+ * sentinel, the newer Host's stable RPC codes, then the native message.
+ * @param error - rejection from the injected relocate action.
+ * @param t - the browser's locale seat.
+ * @returns user-facing error copy.
+ */
+function relocateErrorMessage(error: unknown, t: EnhancedWorkspaceBrowserProps['t']): string {
+  if (error instanceof WorkspaceRelocateUnavailableError) return t('relocateUnsupported')
+  const code = (error as { rpcError?: { code?: unknown } } | null)?.rpcError?.code
+  if (typeof code === 'string') {
+    switch (code) {
+      case 'workspace/name-conflict': return t('renameConflict')
+      case 'workspace/not-found': return t('relocateErrorNotFound')
+      case 'workspace/relocation-active': return t('relocateErrorActive')
+      case 'workspace/relocation-invalid-target': return t('relocatePathInvalid')
+      case 'workspace/relocation-source-missing': return t('relocateErrorSourceMissing')
+      case 'workspace/relocation-target-exists': return t('relocateErrorTargetExists')
+      case 'workspace/relocation-target-conflict': return t('relocateErrorTargetConflict')
+      case 'workspace/relocation-cross-device': return t('relocateErrorCrossDevice')
+      case 'workspace/relocation-unsupported': return t('relocateUnsupported')
+      default: break
+    }
+  }
+  return error instanceof Error ? error.message : String(error)
+}
+
 /** The enhanced browsing region. Folds with the shell: `wide` renders the
  *  full browser (header, search, tree); the collapsed 56px rail renders only
  *  the search (expands the shell and lands focus in the input) and add
@@ -444,7 +473,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     useDirectoryFlow, useFileTreeUi, useShortcuts, renderSlot,
     startSession, open,
     renameSession, forkSession, archiveSession, unarchiveSession,
-    renameWorkspace, deleteWorkspace,
+    renameWorkspace, relocateWorkspace, deleteWorkspace,
     insertWorkspaceBefore, createWorkspace, pickDirectory, probeGit, remoteGit, persistence,
     probeWorkspaceAvailability,
   } = props
@@ -1130,6 +1159,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   interface FolderDeleteTarget extends ConfirmDialogState { folderId: FolderId }
   interface FolderMoveTarget extends MoveToDialogState { folderId: FolderId }
   interface WorkspaceRenameTarget extends InputDialogState { workspaceId: WorkspaceId }
+  interface WorkspaceRelocateTarget extends InputDialogState { workspaceId: WorkspaceId }
   interface WorkspaceDeleteTarget extends ConfirmDialogState { workspaceId: WorkspaceId }
   interface WorkspaceMoveTarget extends MoveToDialogState { workspaceId: WorkspaceId }
   interface SessionRenameTarget extends InputDialogState { sessionId: SessionId }
@@ -1139,6 +1169,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const [deleteFolderTarget, setDeleteFolderTarget] = useState<FolderDeleteTarget | null>(null)
   const [moveFolderTarget, setMoveFolderTarget] = useState<FolderMoveTarget | null>(null)
   const [renameWorkspaceTarget, setRenameWorkspaceTarget] = useState<WorkspaceRenameTarget | null>(null)
+  const [relocateWorkspaceTarget, setRelocateWorkspaceTarget] = useState<WorkspaceRelocateTarget | null>(null)
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<WorkspaceDeleteTarget | null>(null)
   const [moveWorkspaceTarget, setMoveWorkspaceTarget] = useState<WorkspaceMoveTarget | null>(null)
   const [renameSessionTarget, setRenameSessionTarget] = useState<SessionRenameTarget | null>(null)
@@ -1161,6 +1192,20 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     if (trimmed === '' || trimmed === currentTitle.trim()) return undefined
     return workspaces.items.some(workspace => workspace.title === trimmed) ? t('renameConflict') : undefined
   }
+
+  /** Live path validation and derived-name conflict hint for workspace relocation. */
+  const workspaceRelocateConflict = (workspaceId: WorkspaceId, currentPath: string) =>
+    (draft: string): string | undefined => {
+      const trimmed = draft.trim()
+      if (trimmed === '') return undefined
+      const name = workspaceNameFromPath(trimmed)
+      if (name === undefined) return t('relocatePathInvalid')
+      if (trimmed === currentPath.trim()) return t('relocateSamePath')
+      return workspaces.items.some(workspace =>
+        workspace.workspaceId !== workspaceId && workspace.title === name)
+        ? t('renameConflict')
+        : undefined
+    }
 
   // Confirm handlers are id-parameterized and close over no dialog state
   // (the seats carry the ids; error updates use functional setState), so the
@@ -1226,6 +1271,27 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         setRenameWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
           ? current
           : { ...current, busy: false, error: error instanceof Error ? error.message : String(error) })
+      })
+  }
+  const confirmRelocateWorkspace = (workspaceId: WorkspaceId, draft: string): void => {
+    const path = draft.trim()
+    const name = workspaceNameFromPath(path)
+    if (name === undefined) return
+    // Same frame-capture posture as renameWorkspace: the seat's confirm
+    // closure predates the dialog render; functional updates own freshness.
+    setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
+      ? current
+      : { ...current, busy: true, error: null })
+    void relocateWorkspace(workspaceId, path, name)
+      .then(() => {
+        setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
+          ? current
+          : null)
+      })
+      .catch((error: unknown) => {
+        setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
+          ? current
+          : { ...current, busy: false, error: relocateErrorMessage(error, t) })
       })
   }
   const confirmDeleteWorkspace = (workspaceId: WorkspaceId): void => {
@@ -1305,6 +1371,17 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       placeholder: t('folderNamePlaceholder'), initial: currentTitle, confirmLabel: t('rename'),
       conflict: workspaceNameConflict(currentTitle), error: null, busy: false,
       confirm: draft => confirmRenameWorkspace(workspaceId, draft),
+    }),
+    onRelocateWorkspace: (workspaceId, currentPath) => setRelocateWorkspaceTarget({
+      workspaceId, title: t('relocateWorkspaceTitle'), label: t('relocatePathLabel'),
+      placeholder: t('relocatePathPlaceholder'), initial: currentPath, confirmLabel: t('relocateConfirm'),
+      conflict: workspaceRelocateConflict(workspaceId, currentPath),
+      hint: draft => {
+        const name = workspaceNameFromPath(draft.trim())
+        return name === undefined ? undefined : t('relocateNameHint', { name })
+      },
+      error: null, busy: false,
+      confirm: draft => confirmRelocateWorkspace(workspaceId, draft),
     }),
     onDeleteWorkspace: (workspaceId, title) => setDeleteWorkspaceTarget({
       workspaceId, title: t('deleteWorkspaceTitle'), description: t('deleteWorkspaceDescription'),
@@ -1623,6 +1700,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       {renameWorkspaceTarget !== null && (
         <InputDialog state={renameWorkspaceTarget} onCancel={() => setRenameWorkspaceTarget(null)} t={t} />
       )}
+      {relocateWorkspaceTarget !== null && (
+        <InputDialog state={relocateWorkspaceTarget} onCancel={() => setRelocateWorkspaceTarget(null)} t={t} />
+      )}
       {deleteWorkspaceTarget !== null && (
         <ConfirmDialog state={deleteWorkspaceTarget} onCancel={() => setDeleteWorkspaceTarget(null)} t={t} />
       )}
@@ -1719,6 +1799,7 @@ interface RowOpeners {
   onDeleteFolder: (folderId: FolderId, name: string, parentName: string) => void
   onMoveFolder: (folderId: FolderId, name: string) => void
   onRenameWorkspace: (workspaceId: WorkspaceId, title: string) => void
+  onRelocateWorkspace: (workspaceId: WorkspaceId, currentPath: string) => void
   onDeleteWorkspace: (workspaceId: WorkspaceId, title: string) => void
   onMoveWorkspace: (workspaceId: WorkspaceId, label: string) => void
   onRenameSession: (sessionId: SessionId, title: string) => void
@@ -2602,6 +2683,7 @@ function FolderRow(props: {
   const folderMenuEntries = [
     { id: 'new-subfolder', label: callbacks.t('newSubfolder'), icon: <IconPlusOutlineRegular /> },
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
+    { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
     { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
     { type: 'separator' as const, id: 'folder-actions-separator' },
     { id: 'delete', label: callbacks.t('deleteFolderTitle'), icon: <IconTrashOutlineRegular />, danger: true },
@@ -3029,6 +3111,7 @@ function LeafRow(props: {
                 { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
                 { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
                 { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
+                { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
                 { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
                 workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
                 ...(continueTrees.length > 0
@@ -3050,6 +3133,7 @@ function LeafRow(props: {
                 else if (id === 'mark-read') callbacks.onMarkWorkspaceRead([leaf.workspaceId as WorkspaceId])
                 else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
                 else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
+                else if (id === 'relocate') callbacks.openers.onRelocateWorkspace(leaf.workspaceId as WorkspaceId, leaf.cwd ?? '')
                 else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id === 'archive') callbacks.onToggleWorkspaceArchived(leaf.workspaceId as WorkspaceId)
                 else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
@@ -4194,6 +4278,7 @@ function leafRowModel(props: {
     else if (id === 'mark-read') callbacks.onMarkWorkspaceRead([leaf.workspaceId as WorkspaceId])
     else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
     else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
+    else if (id === 'relocate') callbacks.openers.onRelocateWorkspace(leaf.workspaceId as WorkspaceId, leaf.cwd ?? '')
     else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id === 'archive') callbacks.onToggleWorkspaceArchived(leaf.workspaceId as WorkspaceId)
     else if (id === 'delete') callbacks.openers.onDeleteWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)

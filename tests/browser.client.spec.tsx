@@ -216,6 +216,7 @@ async function renderBrowser(
     archiveSession: vi.fn(async () => undefined),
     unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
+    relocateWorkspace: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),
     createWorkspace: vi.fn(async () => {
@@ -1248,6 +1249,49 @@ describe('enhanced workspace browser', () => {
     // The resolved delete closes the dialog (microtask flush inside act).
     await act(async () => { await Promise.resolve() })
     expect(document.querySelector('[role="dialog"]'), 'dialog closes after the committed delete').toBeNull()
+  })
+
+  it('relocates a workspace from the row menu: path input, derived name, and localized failures', async () => {
+    const props = await renderBrowser()
+    const relocateInput = (): HTMLInputElement | undefined =>
+      [...document.body.querySelectorAll<HTMLInputElement>('input')]
+        .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    const relocateConfirm = (): HTMLButtonElement | undefined =>
+      [...document.body.querySelectorAll<HTMLButtonElement>('button')]
+        .find(button => button.textContent === zh.relocateConfirm)
+
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    const input = relocateInput()
+    expect(input, 'relocate dialog should open with the target-path input').toBeDefined()
+    expect(input!.value).toBe('/projects/w-docs')
+
+    // Relative paths are blocked with the localized warning.
+    typeText(input!, 'new-docs')
+    expect(document.body.textContent).toContain(zh.relocatePathInvalid)
+    expect(relocateConfirm()!.disabled).toBe(true)
+
+    // A fully qualified path shows the derived name and submits path + name.
+    typeText(input!, '/Users/havoc/projects/new-docs/')
+    expect(document.body.textContent).toContain(zh.relocateNameHint.replace('{name}', 'new-docs'))
+    expect(relocateConfirm()!.disabled).toBe(false)
+    click(relocateConfirm()!)
+    expect(props.relocateWorkspace).toHaveBeenCalledWith(
+      W('w-docs'), '/Users/havoc/projects/new-docs/', 'new-docs',
+    )
+    await act(async () => { await Promise.resolve() })
+    expect(document.querySelector('[role="dialog"]'), 'dialog closes after the committed relocation').toBeNull()
+
+    // A Host refusal keeps the dialog open and maps the stable RPC code.
+    vi.mocked(props.relocateWorkspace).mockRejectedValueOnce(Object.assign(new Error('busy'), {
+      rpcError: { code: 'workspace/relocation-active' },
+    }))
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    typeText(relocateInput()!, '/Users/havoc/projects/other-docs')
+    click(relocateConfirm()!)
+    await act(async () => { await Promise.resolve() })
+    expect(document.body.textContent).toContain(zh.relocateErrorActive)
   })
 
   it('renders five ordinary recent workspace rows with a section total, expandable and without per-row counts', async () => {

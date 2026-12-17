@@ -179,3 +179,10 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   探针冻住其它工作区的终端与 git。非鉴权的「工作区不可用」
   （`WORKSPACE_TERMINAL_UNAVAILABLE` 或 `status: 400`）是静默态且**不**计入
   policy 阻塞（否则目录恢复后永不重订阅）；401/403 仍按 policy error 告警。
+- 工作区迁移（行菜单「迁移工作区」）：输入目标路径，标题固定取路径最后一段
+  （`src/client/workspace-relocate.ts` 的 `workspaceNameFromPath`），经
+  `relocateWorkspace` 调用新宿主的 `ctx.workspaces.relocate`；旧宿主没有该
+  方法时抛 `WorkspaceRelocateUnavailableError` 并提示升级。目标路径/同名冲突
+  在客户端先校验，宿主拒绝码（活动会话、路径已存在、跨卷等）映射为本地文案。
+  实际目录 mv + DSH session 迁移、活动会话拒绝与回滚由宿主
+  `workspaceRegistry.relocate` 完成；外部 agy 等第三方会话不迁移。

@@ -172,6 +172,7 @@ function makeProps(
     archiveSession: vi.fn(async () => undefined),
     unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
+    relocateWorkspace: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),
     createWorkspace: vi.fn(async () => { throw new Error('unused') }),

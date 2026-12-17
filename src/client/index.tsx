@@ -65,6 +65,7 @@ import { createAvailabilityProbe, createGitProbe, createPersistence } from './pe
 import { createRemoteGitSource } from './remote-git.ts'
 import { createEnhancedWorkspaceStore } from './store.ts'
 import { createWorkspaceTerminalSource } from './workspace-terminals.tsx'
+import { relocateWorkspaceThroughService } from './workspace-relocate.ts'
 
 export type { EnhancedWorkspaceBrowserProps, EnhancedWorkspaceInjected } from './contract.ts'
 export type { EnhancedWorkspaceKey } from './locales.ts'
@@ -294,6 +295,9 @@ export function apply(ctx: ClientContext): void {
         })
     },
     renameWorkspace: async (workspaceId, title) => { await ctx.workspaces.rename(workspaceId, title) },
+    relocateWorkspace: async (workspaceId, path, title) => {
+      await relocateWorkspaceThroughService(ctx.workspaces, workspaceId, path, title)
+    },
     deleteWorkspace: async (workspaceId) => { await ctx.workspaces.delete(workspaceId) },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {
       await ctx.workspaces.insertBefore(workspaceId, beforeWorkspaceId)

@@ -60,6 +60,8 @@ export interface InputDialogState {
   confirmLabel: string
   /** Live conflict warning on the draft (empty draft never conflicts). */
   conflict?: DraftConflict | undefined
+  /** Live non-blocking hint on the draft (e.g. the derived workspace name). */
+  hint?: ((draft: string) => string | undefined) | undefined
   /** Latched rejection message from the underlying write, when any. */
   error: string | null
   /** Whether the underlying write is in flight (locks the dialog). */
@@ -80,6 +82,7 @@ export function InputDialog({ state, onCancel, t }: {
     setDraft(state.initial)
   }, [state.initial, state.title])
   const warning = state.conflict?.(draft)
+  const hint = state.hint?.(draft)
   const confirm = (): void => {
     if (state.busy || draft.trim() === '' || warning !== undefined) return
     state.confirm(draft)
@@ -121,6 +124,7 @@ export function InputDialog({ state, onCancel, t }: {
           }
         }}
       />
+      {hint !== undefined && <div className={css.dialogHint}>{hint}</div>}
       {warning !== undefined && <div className={css.dialogError} role="alert">{warning}</div>}
       {state.error !== null && <div className={css.dialogError} role="alert">{state.error}</div>}
     </Modal>
