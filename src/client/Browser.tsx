@@ -3277,11 +3277,11 @@ function SessionFavoriteStar({ label }: { label: string }): ReactNode {
   )
 }
 
-/** Blue 2×2 "TODO" lettermark, distinct from the favorite star and runtime status dot. */
+/** Blue 2×2 geometric "TODO" lettermark, distinct from the favorite star and runtime status dot. */
 function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void }): ReactNode {
   const [armed, setArmed] = useState(false)
   return (
-    <svg className={css.sessionTodoMark} width="14" height="14" viewBox="0 0 24 24"
+    <svg className={css.sessionTodoMark} width="14" height="14" viewBox="0 0 28 28"
       role={onRead ? 'button' : 'img'} aria-label={label} focusable={onRead ? 'true' : 'false'}
       tabIndex={onRead ? 0 : undefined} data-session-todo="true"
       onMouseDown={onRead ? event => {
@@ -3301,16 +3301,15 @@ function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void
         }
       } : undefined}>
       <title>{label}</title>
-      <g fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M3 3h7M6.5 3v7" />
-        <circle cx="17.5" cy="6.5" r="3.4" />
-        <path d="M3 14v7M3 14h3.4a3.5 3.5 0 0 1 0 7H3" />
-        <circle cx="17.5" cy="17.5" r="3.4" />
+      <g fill="currentColor" fillRule="evenodd">
+        <path d="M1 1H13V4.5H8.75V13H5.25V4.5H1ZM1 15H6.8C15.2 15 15.2 27 6.8 27H1ZM4.5 18.3V23.7H6.7C10.6 23.7 10.6 18.3 6.7 18.3Z" />
+        <path d="M21 1a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM21 4.35a2.65 2.65 0 1 0 0 5.3a2.65 2.65 0 1 0 0-5.3Z" />
+        <path d="M21 15a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM21 18.35a2.65 2.65 0 1 0 0 5.3a2.65 2.65 0 1 0 0-5.3Z" />
       </g>
       {onRead && armed && (
         <g data-session-todo-delete="true" pointerEvents="none">
-          <circle cx="23" cy="1" r="6" fill="#dc4446" stroke="var(--dsw-alias-background-l1, var(--background, #303030))" strokeWidth="1.8" />
-          <path d="m21.2-.8 3.6 3.6m0-3.6-3.6 3.6" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" />
+          <circle cx="27" cy="1" r="6" fill="#dc4446" stroke="var(--dsw-alias-background-l1, var(--background, #303030))" strokeWidth="1.8" />
+          <path d="m25.2-.8 3.6 3.6m0-3.6-3.6 3.6" fill="none" stroke="white" strokeWidth="1.5" strokeLinecap="round" />
         </g>
       )}
     </svg>
