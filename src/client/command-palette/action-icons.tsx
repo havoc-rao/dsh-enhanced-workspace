@@ -3,10 +3,10 @@ import type { PaletteService } from '@deepseek-ai/dsh-client-ui-command-palette/
 
 type Icon = (props: { size?: number; className?: string }) => ReactNode
 
-export const SessionStarIcon: Icon = ({ size = 16, className }) => (
+export const SessionHeartIcon: Icon = ({ size = 16, className }) => (
   <svg width={size} height={size} className={className} viewBox="0 0 24 24"
-    fill="currentColor" style={{ color: '#eab308' }} aria-hidden="true">
-    <path d="m12 2.5 2.94 5.96 6.58.96-4.76 4.64 1.12 6.55L12 17.52l-5.88 3.09 1.12-6.55L2.48 9.42l6.58-.96Z" />
+    fill="currentColor" style={{ color: '#ef4444' }} aria-hidden="true">
+    <path d="M12 20.8C10.9 19.8 3.2 13.2 3.2 8.4C3.2 5.5 5.4 3.2 8.2 3.2C9.8 3.2 11.2 4 12 5.4C12.8 4 14.2 3.2 15.8 3.2C18.6 3.2 20.8 5.5 20.8 8.4C20.8 13.2 13.1 19.8 12 20.8Z" />
   </svg>
 )
 export const actionIcons = {

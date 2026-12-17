@@ -129,7 +129,7 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   的通道字面量防漂移；改信封结构需同步 `src/host/storage.ts` 的
   `validateEnvelope` 与 `src/client/model.ts` 的 `isPersistedViewState`。
 - Session 收藏由信封的可选 `favoriteSessionIds: string[]` 保存（旧信封缺省为空）；
-  session 菜单切换收藏，行右侧显示黄色五角星，内置与 fileTreeUi、分组与平铺
+  session 菜单切换收藏，行右侧显示红色爱心，内置与 fileTreeUi、分组与平铺
   共用收藏状态。不按 workspace 基线修剪 session id，避免尚未载入或归档的会话
   丢失收藏；不改变原有排序或把会话移出所属工作区。客户端热更新而宿主尚未
   重启时，若旧宿主精确键校验拒绝收藏字段，RPC 层回退到既有 groupExpansion
@@ -137,7 +137,7 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   回归标准形状。真实写盘失败必须 reject 并在界面提示，禁止伪装成 localStorage
   保存成功（Host 优先读会使该兜底刷新即丢）。收藏操作立即发起保存。
 - Session TODO 由可选 `todoSessionIds: string[]` 保存（旧信封缺省为空），与收藏
-  独立且可共存；菜单「TODO」后行右侧显示蓝色清单图标，菜单「已阅」
+  独立且可共存；菜单「TODO」后行右侧显示黄色 2×2 几何 TODO lettermark，菜单「已阅」
   或双击行内图标仅移除 TODO（图标单击不打开会话；键盘 Enter/Space 也可已阅）。
   打开会话不自动清除，不与运行完成的已阅状态混用，不改变排序。
   内置 / fileTreeUi、分组 / 平铺共用状态；不按 workspace 基线修剪，操作立即

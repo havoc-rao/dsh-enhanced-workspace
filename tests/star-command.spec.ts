@@ -26,7 +26,7 @@ describe('star command', () => {
     const execute = () => command.target.kind === 'action' ? command.target.execute(args) : undefined
     try {
       expect(command.id).toBe(STAR_COMMAND_ID)
-      expect(command.describe(undefined).icon).toBe('★')
+      expect(command.describe(undefined).icon).toBe('♥')
       expect(command.describe(undefined).aliases).toContain('star')
       expect(command.describe(undefined).disabledReason).toBeTruthy()
       expect(execute()).toMatchObject({ kind: 'failed' })

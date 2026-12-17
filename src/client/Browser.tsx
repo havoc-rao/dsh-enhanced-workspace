@@ -1674,7 +1674,7 @@ function ViewOptionsMenu({ groupBy, orderBy, markFilter, archivedFilter, onMarkF
         { type: 'label' as const, id: 'mark-filter-label', text: t('markFilterLabel') },
         { id: 'mark-all', label: t('markFilterAll'), icon: <IconWorkspaceTreeOutlineRegular /> },
         { id: 'mark-todo', label: t('markFilterTodo'), icon: <SessionTodoMark label={t('sessionTodo')} /> },
-        { id: 'mark-favorite', label: t('markFilterFavorite'), icon: <SessionFavoriteStar label={t('sessionFavorited')} /> },
+        { id: 'mark-favorite', label: t('markFilterFavorite'), icon: <SessionFavoriteHeart label={t('sessionFavorited')} /> },
         { id: 'mark-archived', label: t('markFilterArchived'), icon: <IconArchiveOutlineRegular /> },
       ]}
       selectedIds={[groupBy, orderBy, `archived-${archivedFilter}`, `mark-${markFilter}`]}
@@ -3267,17 +3267,17 @@ function EscalationMark({ label }: { label: string }): ReactNode {
   )
 }
 
-/** A fixed-width yellow five-point star; shared by both session rendering paths. */
-function SessionFavoriteStar({ label }: { label: string }): ReactNode {
+/** A fixed-width red heart; shared by both session rendering paths. */
+function SessionFavoriteHeart({ label }: { label: string }): ReactNode {
   return (
-    <svg className={css.sessionFavoriteStar} width="14" height="14" viewBox="0 0 24 24"
+    <svg className={css.sessionFavoriteHeart} width="14" height="14" viewBox="0 0 24 24"
       role="img" aria-label={label} focusable="false" data-session-favorite="true">
-      <path fill="currentColor" d="m12 2.5 2.94 5.96 6.58.96-4.76 4.64 1.12 6.55L12 17.52l-5.88 3.09 1.12-6.55L2.48 9.42l6.58-.96Z" />
+      <path fill="currentColor" d="M12 20.8C10.9 19.8 3.2 13.2 3.2 8.4C3.2 5.5 5.4 3.2 8.2 3.2C9.8 3.2 11.2 4 12 5.4C12.8 4 14.2 3.2 15.8 3.2C18.6 3.2 20.8 5.5 20.8 8.4C20.8 13.2 13.1 19.8 12 20.8Z" />
     </svg>
   )
 }
 
-/** Blue 2×2 geometric "TODO" lettermark, distinct from the favorite star and runtime status dot. */
+/** Yellow 2×2 geometric "TODO" lettermark, distinct from the favorite heart and runtime status dot. */
 function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void }): ReactNode {
   const [armed, setArmed] = useState(false)
   return (
@@ -3360,7 +3360,7 @@ function SessionRow(props: {
   // list for both rendering paths (built-in Menu / service RowMenu).
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
-    { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
+    { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteHeart label={seat.t('sessionFavorited')} /> },
     { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
     session.archived
@@ -3424,7 +3424,7 @@ function SessionRow(props: {
         {statusSlot}
         <span className={css.rowLabel}>{session.blank ? seat.t('newSession') : session.title}</span>
         {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
-        {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteStar label={seat.t('sessionFavorited')} />}
+        {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
         {session.pendingInteraction === 'escalation' && (
           <EscalationMark label={seat.t('sessionStatusEscalation')} />
         )}
@@ -3960,7 +3960,7 @@ function sessionRowModel(props: {
   // the built-in path renders through its own Menu.
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
-    { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteStar label={seat.t('sessionFavorited')} /> },
+    { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteHeart label={seat.t('sessionFavorited')} /> },
     { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
     session.archived
@@ -4034,7 +4034,7 @@ function sessionRowModel(props: {
       ? { trailing: (
         <>
           {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
-          {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteStar label={seat.t('sessionFavorited')} />}
+          {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
           {session.pendingInteraction === 'escalation' && <EscalationMark label={seat.t('sessionStatusEscalation')} />}
         </>
       ) }

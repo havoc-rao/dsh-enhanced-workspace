@@ -623,17 +623,17 @@
   color: var(--dsw-alias-label-secondary, inherit);
 }
 
-.sessionFavoriteStar {
+.sessionFavoriteHeart {
   display: inline-block;
   flex: none;
-  color: #eab308;
+  color: #ef4444;
   vertical-align: middle;
 }
 
 .sessionTodoMark {
   display: inline-block;
   flex: none;
-  color: #3b82f6;
+  color: #eab308;
   vertical-align: middle;
   overflow: visible;
 }
