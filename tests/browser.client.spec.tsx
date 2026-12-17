@@ -3692,3 +3692,17 @@ describe('archived session filter (native three-way)', () => {
     expect(treeRowByText('文档')).toBeDefined()
   })
 })
+
+describe('row action hover chips', () => {
+  it('uses the solid hover token so the chip stays distinct from the row and the floating pill', () => {
+    // jsdom does not resolve :hover: assert the CSS contract directly, the
+    // same posture as the search-hint style contract above.
+    const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
+    const start = stylesheet.indexOf('.rowActions .iconButton:hover,')
+    expect(start).toBeGreaterThanOrEqual(0)
+    const rule = stylesheet.slice(start, stylesheet.indexOf('}', start) + 1)
+    expect(rule).toContain(".region [role='treeitem'] [class*='rowActions'] [class*='iconButton']:hover")
+    expect(rule).toContain('background: var(--dsw-alias-interactive-bg-hover-solid,')
+    expect(rule, 'the row hover token would merge into the surface underneath').not.toMatch(/background:\s*var\(--dsw-alias-interactive-bg-hover,/)
+  })
+})

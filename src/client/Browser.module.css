@@ -817,6 +817,22 @@
   opacity: 0;
 }
 
+/* A hovered row-action button must step off the surface it rides: the
+ * workspace rows' floating pill paints --dsw-alias-bg-layer-2, and session
+ * rows sit directly on the row hover fill. Reusing the row's own
+ * --dsw-alias-interactive-bg-hover token for the button chip lets themes
+ * map both to the same color (the endfield skin maps that token to its
+ * sunken surface, exactly the row hover fill), so the hovered button merges
+ * into the row underneath and reads as a cutout in the pill. The solid
+ * hover token is the theme's opaque chip fill (lighter on dark surfaces,
+ * darker on light ones) and stays distinct from both layers. The second
+ * selector covers the fileTreeUi framework's rowActions slot and its own
+ * icon buttons, whose hashed class names keep the local names. */
+.rowActions .iconButton:hover,
+.region [role='treeitem'] [class*='rowActions'] [class*='iconButton']:hover {
+  background: var(--dsw-alias-interactive-bg-hover-solid, rgba(128, 128, 128, 0.22));
+}
+
 .folderRow:hover .rowActions,
 .workspaceRow:hover .rowActions,
 .sessionRow:hover .rowActions,
