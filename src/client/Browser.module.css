@@ -809,6 +809,15 @@
   margin-right: 7px;
 }
 
+/* StateDot is an inline-block glyph; keep its wrapper a flex box so the
+   baseline/descender space of a line box cannot push the loading ring above
+   the adjacent TODO lettermark. */
+.rowBusyState {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
 .sessionList {
   display: flex;
   flex-direction: column;

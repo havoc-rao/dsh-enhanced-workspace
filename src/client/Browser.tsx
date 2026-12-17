@@ -3097,7 +3097,7 @@ function LeafRow(props: {
       {((busyLabelBuiltin !== undefined && busyState !== undefined) || (!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId))) && (
         <span className={css.rowBusy} title={busyLabelBuiltin}>
           {!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId) && <SessionTodoMark label={callbacks.t('sessionTodo')} />}
-          {busyLabelBuiltin !== undefined && busyState !== undefined && <span title={busyLabelBuiltin}>
+          {busyLabelBuiltin !== undefined && busyState !== undefined && <span className={css.rowBusyState} title={busyLabelBuiltin}>
             <StateDot state={busyState} />
             <span className={css.visuallyHidden}>{busyLabelBuiltin}</span>
           </span>}
@@ -4389,7 +4389,7 @@ function leafRowModel(props: {
         restingIndicator: (
           <span className={css.rowBusy}>
             {!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId) && <SessionTodoMark label={callbacks.t('sessionTodo')} />}
-            {busyLabel !== undefined && busyState !== undefined && <span title={busyLabel}>
+            {busyLabel !== undefined && busyState !== undefined && <span className={css.rowBusyState} title={busyLabel}>
               <StateDot state={busyState} />
               <span className={css.visuallyHidden}>{busyLabel}</span>
             </span>}
