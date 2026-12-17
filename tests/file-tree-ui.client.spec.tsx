@@ -358,6 +358,34 @@ describe('framework workspace pin integration', () => {
     expect(menuItemByText(zh.pinWorkspace), 'the ordinary menu returns to the pin action').toBeDefined()
     expect(menuItemByText(zh.unpinWorkspace)).toBeUndefined()
   })
+
+  it('offers relocate in the framework workspace menu and submits path + derived name', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    const props = await renderBrowser()
+    const row = treeRowByText('文档')
+    expect(row, 'framework workspace row renders').toBeDefined()
+    const menuButton = row!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${zh.rowMenuAria.replace('{name}', '文档')}"]`,
+    )
+    expect(menuButton, 'workspace exposes the framework row menu button').not.toBeNull()
+    click(menuButton!)
+    expect(menuItemByText(zh.relocateWorkspace), 'framework workspace menu carries relocate').toBeDefined()
+    click(menuItemByText(zh.relocateWorkspace)!)
+
+    const input = [...document.body.querySelectorAll<HTMLInputElement>('input')]
+      .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    expect(input, 'relocate dialog input').toBeDefined()
+    expect(input!.value).toBe('/projects/w-docs')
+    typeText(input!, '/Users/havoc/projects/renamed-docs')
+    expect(document.body.textContent).toContain(zh.relocateNameHint.replace('{name}', 'renamed-docs'))
+    const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.relocateConfirm)
+    expect(confirm, 'relocate confirm button').toBeDefined()
+    click(confirm!)
+    expect(props.relocateWorkspace).toHaveBeenCalledWith(
+      W('w-docs'), '/Users/havoc/projects/renamed-docs', 'renamed-docs',
+    )
+  })
 })
 
 describe('Space cross-section drag (framework rows)', () => {

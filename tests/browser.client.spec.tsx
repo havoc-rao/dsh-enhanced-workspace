@@ -1130,6 +1130,7 @@ describe('enhanced workspace browser', () => {
 
     // Folder menu → New subfolder nests a second level.
     openRowMenu('产品组')
+    expect(menuItemByText(zh.relocateWorkspace), 'folder menu must not offer workspace relocate').toBeUndefined()
     click(menuItemByText('新建子目录')!)
     const subInput = [...document.body.querySelectorAll<HTMLInputElement>('input')]
       .filter(input => input.getAttribute('aria-label') === '目录名称').at(-1)

@@ -2683,7 +2683,6 @@ function FolderRow(props: {
   const folderMenuEntries = [
     { id: 'new-subfolder', label: callbacks.t('newSubfolder'), icon: <IconPlusOutlineRegular /> },
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
-    { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
     { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
     { type: 'separator' as const, id: 'folder-actions-separator' },
     { id: 'delete', label: callbacks.t('deleteFolderTitle'), icon: <IconTrashOutlineRegular />, danger: true },
@@ -4255,8 +4254,9 @@ function leafRowModel(props: {
   const workspaceMenuEntries: readonly MenuEntry[] = [
     { id: 'compact-sessions', label: callbacks.t('collapseWorkspaceSessions'), icon: <IconChevronUpOutlineRegular />, disabled: !props.sessionsOverflow.some(key => key === leaf.key || key.startsWith(`${SUBWS_GROUP_KEY_PREFIX}${leaf.key}:`)) },
                 { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
-                { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
+    { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
+    { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
     { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
     workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
     ...(continueTrees.length > 0
