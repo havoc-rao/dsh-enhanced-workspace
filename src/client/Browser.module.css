@@ -638,6 +638,49 @@
   overflow: visible;
 }
 
+.sessionTodoLetters {
+  transform-origin: 14px 14px;
+  transition: transform 100ms ease-out, opacity 100ms ease-out;
+}
+
+.sessionTodoMark[data-session-todo-armed='true'] .sessionTodoLetters {
+  opacity: 0.18;
+  transform: scale(0.86);
+}
+
+.sessionTodoConfirm {
+  opacity: 0;
+  transition: opacity 1ms linear 160ms;
+}
+
+.sessionTodoMark[data-session-todo-armed='true'] .sessionTodoConfirm {
+  opacity: 1;
+  transition: opacity 1ms linear 0s;
+}
+
+.sessionTodoCheckHalo,
+.sessionTodoCheck {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 160ms ease-out;
+}
+
+.sessionTodoCheckHalo {
+  stroke-width: 7.2;
+}
+
+.sessionTodoCheck {
+  stroke-width: 3.8;
+}
+
+.sessionTodoMark[data-session-todo-armed='true'] .sessionTodoCheckHalo,
+.sessionTodoMark[data-session-todo-armed='true'] .sessionTodoCheck {
+  stroke-dashoffset: 0;
+}
+
 .sessionTodoMark[role='button'] {
   cursor: pointer;
   user-select: none;
@@ -648,6 +691,15 @@
   outline: 2px solid currentColor;
   outline-offset: 2px;
   border-radius: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sessionTodoLetters,
+  .sessionTodoConfirm,
+  .sessionTodoCheckHalo,
+  .sessionTodoCheck {
+    transition: none;
+  }
 }
 
 .rowLabel {

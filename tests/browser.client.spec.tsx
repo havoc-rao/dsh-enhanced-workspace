@@ -847,14 +847,20 @@ describe('session TODO tags', () => {
       })
       const row = () => sessionRowByText('画布草图')!
       const icon = row().querySelector('[data-session-todo]')!
-      expect(icon.querySelector('[data-session-todo-confirm]')).toBeNull()
+      const confirm = () => icon.querySelector('[data-session-todo-confirm]')!
+      expect(icon.hasAttribute('data-session-todo-armed')).toBe(false)
+      expect(confirm().getAttribute('aria-hidden')).toBe('true')
       const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
       act(() => { icon.dispatchEvent(down) })
       expect(down.defaultPrevented).toBe(true)
       act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
-      expect(icon.querySelector('[data-session-todo-confirm]')).not.toBeNull()
+      expect(icon.getAttribute('data-session-todo-armed')).toBe('true')
+      expect(confirm().getAttribute('aria-hidden')).toBe('false')
+      expect(confirm().querySelectorAll('path')[1].getAttribute('stroke')).toContain('state-success-primary')
+      expect(confirm().querySelectorAll('path')[1].getAttribute('pathLength')).toBe('1')
       act(() => { icon.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })) })
-      expect(icon.querySelector('[data-session-todo-confirm]')).toBeNull()
+      expect(icon.hasAttribute('data-session-todo-armed')).toBe(false)
+      expect(confirm().getAttribute('aria-hidden')).toBe('true')
       act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
       expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
       expect(props.open).not.toHaveBeenCalled()
@@ -870,6 +876,14 @@ describe('session TODO tags', () => {
       expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: [] }))
     })
   }
+
+  it('draws the green confirmation check in one stroke and respects reduced motion', () => {
+    const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
+    expect(stylesheet).toMatch(/\.sessionTodoConfirm\s*\{\s*opacity: 0;\s*transition: opacity 1ms linear 160ms;/)
+    expect(stylesheet).toMatch(/\.sessionTodoCheckHalo,\s*\.sessionTodoCheck\s*\{[^}]*stroke-dasharray: 1;\s*stroke-dashoffset: 1;\s*transition: stroke-dashoffset 160ms ease-out;/)
+    expect(stylesheet).toMatch(/\.sessionTodoMark\[data-session-todo-armed='true'\] \.sessionTodoCheckHalo,\s*\.sessionTodoMark\[data-session-todo-armed='true'\] \.sessionTodoCheck\s*\{\s*stroke-dashoffset: 0;/)
+    expect(stylesheet).toMatch(/@media \(prefers-reduced-motion: reduce\) \{[\s\S]*?\.sessionTodoCheck \{\s*transition: none;/)
+  })
 
   it('marks TODO, keeps it when opening or switching views, and explicitly acknowledges it without affecting favorites', async () => {
     const persistence = defaultPersistence()

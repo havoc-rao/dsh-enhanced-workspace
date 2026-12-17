@@ -3277,7 +3277,11 @@ function SessionFavoriteHeart({ label }: { label: string }): ReactNode {
   )
 }
 
-/** Yellow 2×2 geometric "TODO" lettermark, distinct from the favorite heart and runtime status dot. */
+/**
+ * Yellow 2×2 geometric "TODO" lettermark, distinct from the favorite heart and
+ * runtime status dot. Clicking once draws the green confirmation check; moving
+ * away retracts it, and a second click (double-click) acknowledges the TODO.
+ */
 function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void }): ReactNode {
   const [armed, setArmed] = useState(false)
   const armedVisual = onRead !== undefined && armed
@@ -3285,6 +3289,7 @@ function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void
     <svg className={css.sessionTodoMark} width="14" height="14" viewBox="0 0 28 28"
       role={onRead ? 'button' : 'img'} aria-label={label} focusable={onRead ? 'true' : 'false'}
       tabIndex={onRead ? 0 : undefined} data-session-todo="true"
+      data-session-todo-armed={armedVisual ? 'true' : undefined}
       onMouseDown={onRead ? event => {
         // Keep pointer clicks visually inert; keyboard Tab still exposes focus.
         event.preventDefault()
@@ -3302,17 +3307,20 @@ function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void
         }
       } : undefined}>
       <title>{label}</title>
-      <g fill="currentColor" fillRule="evenodd" opacity={armedVisual ? 0.32 : 1}>
+      <g className={css.sessionTodoLetters} fill="currentColor" fillRule="evenodd">
         <path d="M1 1H13V4.5H8.75V13H5.25V4.5H1ZM1 15H6.8C15.2 15 15.2 27 6.8 27H1ZM4.5 18.3V23.7H6.7C10.6 23.7 10.6 18.3 6.7 18.3Z" />
         <path d="M21 1a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM21 4.35a2.65 2.65 0 1 0 0 5.3a2.65 2.65 0 1 0 0-5.3Z" />
         <path d="M21 15a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM21 18.35a2.65 2.65 0 1 0 0 5.3a2.65 2.65 0 1 0 0-5.3Z" />
       </g>
-      {armedVisual && (
-        <g data-session-todo-confirm="true" pointerEvents="none">
-          <path d="M6.2 14.8l5.3 5.3 10.5-11.6" fill="none"
+      {onRead && (
+        <g className={css.sessionTodoConfirm} data-session-todo-confirm="true"
+          aria-hidden={!armedVisual} pointerEvents="none">
+          <path className={css.sessionTodoCheckHalo} pathLength={1}
+            d="M6.2 14.8l5.3 5.3 10.5-11.6" fill="none"
             stroke="var(--dsw-alias-background-l1, var(--background, #303030))"
             strokeWidth="7.2" strokeLinecap="round" strokeLinejoin="round" />
-          <path d="M6.2 14.8l5.3 5.3 10.5-11.6" fill="none"
+          <path className={css.sessionTodoCheck} pathLength={1}
+            d="M6.2 14.8l5.3 5.3 10.5-11.6" fill="none"
             stroke="var(--dsw-alias-state-success-primary, #22c55e)"
             strokeWidth="3.8" strokeLinecap="round" strokeLinejoin="round" />
         </g>
