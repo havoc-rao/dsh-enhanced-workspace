@@ -1,0 +1,237 @@
+// @vitest-environment jsdom
+/**
+ * Component spec of the complete recents panel (main slot occupant): real
+ * store engine instance, fixture Workspace/Session snapshots, and vi.fn()
+ * navigation actions; asserts the user-visible behavior — all Workspaces
+ * beyond the five-row sidebar budget, calendar grouping, search, expansion,
+ * opening, markers, and closing.
+ */
+import { useSyncExternalStore } from 'react'
+import { createRoot } from 'react-dom/client'
+import { act } from 'react-dom/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import { RecentsPanel, type RecentsPanelProps } from '../src/client/RecentsPanel.tsx'
+import { zh } from '../src/client/locales.ts'
+import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
+import type { EnhancedWorkspaceState } from '../src/client/store.ts'
+
+const W = (id: string): WorkspaceId => id as WorkspaceId
+const S = (id: string): SessionId => id as SessionId
+const NOW = new Date(2026, 11, 17, 12, 0, 0).getTime()
+
+function workspace(id: string, title: string, sessionIds: readonly string[], createdAt: number): WorkspaceView {
+  return {
+    workspaceId: W(id),
+    path: `/projects/${id}`,
+    title,
+    sessionIds: sessionIds.map(S),
+    createdAt: new Date(createdAt).toISOString(),
+    updatedAt: new Date(createdAt).toISOString(),
+  }
+}
+
+function summary(id: string, title: string, updatedAt: number): SessionSummary {
+  return {
+    id: S(id),
+    displayTitle: title,
+    running: false,
+    blank: false,
+    retainedBy: {},
+    updatedAt,
+  }
+}
+
+const WORKSPACES: WorkspaceView[] = [
+  workspace('w-today', '今日项目', ['s-today-1', 's-today-2'], NOW - 10 * 86_400_000),
+  workspace('w-yesterday', '昨日项目', ['s-yesterday'], NOW - 11 * 86_400_000),
+  workspace('w-week', '本周项目', ['s-week'], NOW - 12 * 86_400_000),
+  workspace('w-old-1', '更早项目 A', ['s-arch'], NOW - 20 * 86_400_000),
+  workspace('w-old-2', '更早项目 B', [], NOW - 30 * 86_400_000),
+  workspace('w-old-3', '更早项目 C', [], NOW - 40 * 86_400_000),
+  workspace('w-old-4', '更早项目 D', [], NOW - 50 * 86_400_000),
+  workspace('w-old-5', '更早项目 E', [], NOW - 60 * 86_400_000),
+]
+const SESSIONS: SessionSummary[] = [
+  summary('s-today-1', '今日会话', NOW - 5 * 60_000),
+  summary('s-today-2', 'Alpha 计划', NOW - 15 * 60_000),
+  summary('s-yesterday', '昨日会话', new Date(2026, 11, 16, 9, 0, 0).getTime()),
+  summary('s-week', '本周会话', new Date(2026, 11, 14, 9, 0, 0).getTime()),
+  summary('s-arch', '归档会话', new Date(2026, 10, 27, 9, 0, 0).getTime()),
+]
+const WORKSPACES_STATE = {
+  items: WORKSPACES,
+  archivedSessionIds: ['s-arch'] as SessionId[],
+  phase: 'ready',
+  state: 'ready',
+  baselinesReady: true,
+}
+const SESSIONS_STATE: SessionListState = {
+  ids: SESSIONS.map(session => session.id),
+  byId: Object.fromEntries(SESSIONS.map(session => [session.id, session])),
+  phase: 'ready',
+  projectionsBySession: {},
+}
+const EMPTY_STATUS: SessionStatusSnapshot = new Map()
+
+const t = ((key: string, params?: Record<string, string | number>): string => {
+  const template = zh[key as keyof typeof zh]
+  if (template === undefined) return key
+  return params === undefined
+    ? template
+    : template.replace(/\{(\w+)\}/g, (whole, name: string) =>
+      params[name] === undefined ? whole : String(params[name]))
+}) as unknown as RecentsPanelProps['t']
+
+let container: HTMLDivElement
+let root: ReturnType<typeof createRoot>
+let instance: ReturnType<ReturnType<typeof createEnhancedWorkspaceStore>['create']>
+
+function click(target: Element): void {
+  act(() => { target.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
+}
+
+function typeText(input: HTMLInputElement, value: string): void {
+  act(() => {
+    const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
+    setter?.call(input, value)
+    input.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+}
+
+function buttonByLabel(label: string): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.getAttribute('aria-label') === label)
+}
+
+function buttonByText(text: string): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent?.includes(text) === true)
+}
+
+async function renderPanel(): Promise<{
+  open: ReturnType<typeof vi.fn>
+  startSession: ReturnType<typeof vi.fn>
+  closeRecents: ReturnType<typeof vi.fn>
+}> {
+  container = document.createElement('div')
+  document.body.appendChild(container)
+  root = createRoot(container)
+  instance = createEnhancedWorkspaceStore().create()
+  const open = vi.fn()
+  const startSession = vi.fn()
+  const closeRecents = vi.fn()
+  const props = {
+    useWorkspaces: (selector: (snapshot: typeof WORKSPACES_STATE) => unknown) => selector(WORKSPACES_STATE),
+    useSessions: (selector: (snapshot: SessionListState) => unknown) => selector(SESSIONS_STATE),
+    useSessionStatus: (selector: (snapshot: SessionStatusSnapshot) => unknown) => selector(EMPTY_STATUS),
+    useStore: (selector: (snapshot: EnhancedWorkspaceState) => unknown) =>
+      useSyncExternalStore(instance.store.subscribe, () => selector(instance.store.getSnapshot())),
+    actions: instance.actions,
+    t,
+    open,
+    startSession,
+    closeRecents,
+  } as unknown as RecentsPanelProps
+  await act(async () => {
+    root.render(<RecentsPanel {...props} />)
+  })
+  return { open, startSession, closeRecents }
+}
+
+beforeEach(() => {
+  vi.spyOn(Date, 'now').mockReturnValue(NOW)
+})
+
+afterEach(() => {
+  act(() => { root?.unmount() })
+  container?.remove()
+  vi.restoreAllMocks()
+})
+
+describe('RecentsPanel', () => {
+  it('renders every active workspace grouped by calendar day, beyond the sidebar budget', async () => {
+    await renderPanel()
+    for (const name of ['今日项目', '昨日项目', '本周项目', '更早项目 A', '更早项目 B', '更早项目 C', '更早项目 D', '更早项目 E']) {
+      expect(container.textContent).toContain(name)
+    }
+    expect([...container.querySelectorAll('h2')].map(heading => heading.textContent))
+      .toEqual(['今天1', '昨天1', '过去 7 天1', '更早5'])
+    expect(container.textContent).toContain('共 8 个工作区')
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')
+    expect(input).not.toBeNull()
+    expect(document.activeElement).toBe(input)
+  })
+
+  it('expands sessions, shows markers, and opens sessions/workspaces/new sessions', async () => {
+    const { open, startSession } = await renderPanel()
+    act(() => {
+      instance.actions.setSessionFavorite('s-today-1', true)
+      instance.actions.setSessionTodo('s-today-2', true)
+    })
+    click(buttonByLabel('展开「今日项目」的会话')!)
+    expect(container.textContent).toContain('今日会话')
+    expect(container.textContent).toContain('Alpha 计划')
+    expect(container.querySelector('[data-session-favorite="true"]')).not.toBeNull()
+    expect(container.querySelector('[data-session-todo="true"]')).not.toBeNull()
+
+    click(buttonByText('Alpha 计划')!)
+    expect(open).toHaveBeenCalledWith('s-today-2')
+
+    click(buttonByLabel('打开「今日项目」最近的会话')!)
+    expect(open).toHaveBeenCalledWith('s-today-1')
+
+    click(buttonByLabel('在「今日项目」中新建会话')!)
+    expect(startSession).toHaveBeenCalledWith('w-today')
+  })
+
+  it('searches workspace titles/paths and session titles, auto-expanding matches', async () => {
+    await renderPanel()
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+
+    typeText(input, 'Alpha')
+    expect(container.textContent).toContain('今日项目')
+    expect(container.textContent).toContain('Alpha 计划')
+    expect(container.textContent).not.toContain('今日会话')
+    expect(container.textContent).not.toContain('昨日项目')
+    expect(container.textContent).toContain('共 1 个工作区')
+
+    typeText(input, '昨日项目')
+    expect(container.textContent).toContain('昨日项目')
+    expect(container.textContent).toContain('昨日会话')
+    expect(container.textContent).not.toContain('今日项目')
+
+    typeText(input, '不存在')
+    expect(container.textContent).toContain('没有匹配的工作区或会话')
+
+    click(buttonByLabel('清除搜索')!)
+    expect(input.value).toBe('')
+    expect(container.textContent).toContain('更早项目 E')
+    expect(container.textContent).toContain('共 8 个工作区')
+  })
+
+  it('closes through the back button and Escape', async () => {
+    const { closeRecents } = await renderPanel()
+    click(buttonByText('返回对话')!)
+    expect(closeRecents).toHaveBeenCalledTimes(1)
+    act(() => {
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    })
+    expect(closeRecents).toHaveBeenCalledTimes(2)
+  })
+
+  it('renders archived sessions as non-openable rows', async () => {
+    const { open } = await renderPanel()
+    act(() => { instance.actions.setArchivedFilter('only') })
+    click(buttonByLabel('展开「更早项目 A」的会话')!)
+    expect(container.textContent).toContain('归档会话')
+    const archived = container.querySelector<HTMLElement>('[aria-disabled="true"]')
+    expect(archived).not.toBeNull()
+    expect(archived?.getAttribute('title')).toBe('已归档的会话暂时无法查看，请取消归档后查看')
+    click(archived!)
+    expect(open).not.toHaveBeenCalled()
+  })
+})

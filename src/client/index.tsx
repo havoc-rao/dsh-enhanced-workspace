@@ -41,6 +41,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 // LocaleRuntime registering this plugin's dictionary) is declared there.
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { EnhancedWorkspaceBrowser } from './Browser.tsx'
+import { RecentsPanel } from './RecentsPanel.tsx'
 import installWorkspacePalette from './command-palette/install.ts'
 import { createShortcutCatalogSource, installWorkspaceSearchHotkey } from './search-hotkey.ts'
 import { createSessionHistory, installSessionHistoryShortcuts } from './session-history.ts'
@@ -54,10 +55,13 @@ import {
   DIRECTORY_FLOW_SLOT,
   FILE_TREE_UI_SERVICE,
   FILE_TREE_UI_PROTOCOL_VERSION,
+  RECENTS_MORE_SELECTOR,
+  RECENTS_PANEL_KEY,
   resolveFileTreeUiServiceV2,
   WORKSPACE_ICON_BADGE_SLOT,
   type EnhancedWorkspaceInjected,
   type EnhancedWorkspacePersistence,
+  type RecentsPanelInjected,
 } from './contract.ts'
 import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
 import { NS, en, zh, type EnhancedWorkspaceKey } from './locales.ts'
@@ -167,7 +171,34 @@ async function waitForNewSessionId(
  * in-harness consumer of the service follows (ui-sidebar, ui-conversation,
  * ui-directory-picker-browse).
  */
-export const inject = ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'locale', 'connection']
+export const inject = ['slots', 'sessions', 'workspaces', 'uiWorkspace', 'locale', 'connection', 'layout']
+
+/** Minimal layout-panel face used for the plugin-owned main panel. The layout
+ * package is not a direct dependency (only the live host provides it), so the
+ * service is read through `ctx.get('layout')` and narrowed locally. */
+interface LayoutPanelService {
+  selectPanel(panelId: string | null): void
+}
+
+/** The slice of the slot service needed to register a `main` panel key. The
+ * `main` slot declaration lives in the host's layout package, which is not a
+ * local dependency; the runtime contract is the same `register`/`inject` pair
+ * every keyed slot uses. */
+interface MainSlotService {
+  inject(key: string, callback: () => () => void): () => void
+  register(
+    options: {
+      name: 'main'
+      key: string
+      store: ReturnType<typeof createEnhancedWorkspaceStore>
+      inject: () => RecentsPanelInjected
+      locale: typeof NS
+      registrant: string
+    },
+    component: typeof RecentsPanel,
+  ): () => void
+  entries(key: string): readonly { options: { key?: string } }[]
+}
 
 /**
  * Register the enhanced browser once the slot declaration is on the ledger
@@ -254,6 +285,45 @@ export function apply(ctx: ClientContext): void {
 
   const workspaceTerminals = createWorkspaceTerminalSource(ctx)
 
+  // One store instance per plugin lifecycle, shared by the sidebar browser
+  // and the complete recents panel (both root-scope seats). Hydration and
+  // persistence remain owned by the browser; the panel reads the same live
+  // state (archive filters, recency touches, favorite/TODO sets).
+  const store = createEnhancedWorkspaceStore()
+  const mainSlots = ctx.slots as unknown as MainSlotService
+  const layoutOf = (): LayoutPanelService | undefined =>
+    ctx.get('layout') as unknown as LayoutPanelService | undefined
+
+  const openRecents = (): void => {
+    const layout = layoutOf()
+    if (layout === undefined) return
+    if (!mainSlots.entries('main').some(entry => entry.options.key === RECENTS_PANEL_KEY)) return
+    try {
+      layout.selectPanel(RECENTS_PANEL_KEY)
+    } catch (error) {
+      console.warn('dsh-enhanced-workspace: open recents panel failed', error)
+    }
+  }
+
+  const closeRecents = (): void => {
+    const layout = layoutOf()
+    if (layout !== undefined) {
+      try {
+        layout.selectPanel(null)
+      } catch (error) {
+        console.warn('dsh-enhanced-workspace: close recents panel failed', error)
+      }
+    }
+    // Best-effort focus restoration to the sidebar trigger after the panel
+    // unmounts. A session open reveals the Conversation instead and skips
+    // this path.
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        document.querySelector<HTMLElement>(RECENTS_MORE_SELECTOR)?.focus({ preventScroll: true })
+      })
+    }
+  }
+
   const injected = (): EnhancedWorkspaceInjected => ({
     workspaceTerminals,
     // Picking-share hooks compartment: the renderer binds `directoryFlow`
@@ -281,6 +351,7 @@ export function apply(ctx: ClientContext): void {
     },
     startSession: (workspaceId) => { ctx.uiWorkspace.startSession(workspaceId) },
     open: (sessionId) => { ctx.uiWorkspace.openSession(sessionId) },
+    ...(layoutOf() === undefined ? {} : { openRecents }),
     renameSession: async (sessionId, title) => {
       const session = ctx.sessions.binding(sessionId)?.session
       if (session === undefined) throw new Error(`unknown session "${sessionId}"`)
@@ -347,11 +418,32 @@ export function apply(ctx: ClientContext): void {
         [DIRECTORY_FLOW_SLOT]: { kind: 'single', scope: 'root' },
         [WORKSPACE_ICON_BADGE_SLOT]: { kind: 'single', scope: 'root' },
       },
-      store: createEnhancedWorkspaceStore(),
+      store,
       inject: injected,
       locale: NS,
       registrant: 'dsh-enhanced-workspace',
     },
     EnhancedWorkspaceBrowser,
+  ))
+
+  // Complete recency list in the central (chat) area. Opening a Session or
+  // Workspace from it uses uiWorkspace, which itself reveals the Conversation
+  // panel (selectPanel(null)); closing returns to the preserved current
+  // Session. Registered under a plugin-namespaced key so it cannot shadow a
+  // global panel owned by another plugin.
+  mainSlots.inject('main', () => mainSlots.register(
+    {
+      name: 'main',
+      key: RECENTS_PANEL_KEY,
+      store,
+      inject: (): RecentsPanelInjected => ({
+        open: (sessionId) => { ctx.uiWorkspace.openSession(sessionId) },
+        startSession: (workspaceId) => { ctx.uiWorkspace.startSession(workspaceId) },
+        closeRecents,
+      }),
+      locale: NS,
+      registrant: 'dsh-enhanced-workspace',
+    },
+    RecentsPanel,
   ))
 }

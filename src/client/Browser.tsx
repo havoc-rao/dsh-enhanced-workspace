@@ -45,6 +45,7 @@ import {
   IconFolderCloseRegular,
   IconFolderOpenRegular,
   IconFolderOpenOutlineRegular,
+  IconFullscreenOutlineRegular,
   IconPersonalizationOutlineRegular,
   IconPlusOutlineRegular,
   IconProjectAddOutlineRegular,
@@ -66,6 +67,7 @@ import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-sess
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import {
   DIRECTORY_FLOW_SLOT,
+  RECENTS_MORE_ATTR_VALUE,
   SEARCH_GLOBAL_KEY,
   SEARCH_INPUT_SELECTOR,
   SEARCH_RAIL_BUTTON_SELECTOR,
@@ -112,6 +114,7 @@ import {
 } from './Dialogs.tsx'
 import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
+import { SessionFavoriteHeart, SessionTodoMark } from './SessionMarks.tsx'
 import { SpacePinIcon } from './SpacePinIcon.tsx'
 import { currentPathRemaining, currentPathStyle } from './current-path.ts'
 import { deriveMarkedWorkspaceIds, filterForestByWorkspaceIds, type MarkFilter } from './mark-filter.ts'
@@ -394,6 +397,28 @@ function MarkRecentSpacesRead(props: { recents: readonly WorkspaceLeaf[]; callba
       disabled={!props.callbacks.hasUnreadCompletions(ids)}
       onClick={() => props.callbacks.onMarkWorkspaceRead(ids)}><MarkReadIcon /></button>
   </Tooltip>
+}
+
+/** "Show all recently used" entry in the recents section header. */
+function ShowAllRecentsButton(props: {
+  total: number
+  onOpen: () => void
+  t: EnhancedWorkspaceBrowserProps['t']
+}): ReactNode {
+  const label = props.t('recentsShowAll', { n: props.total })
+  return (
+    <Tooltip label={label} side="bottom" delayMs={500}>
+      <button
+        type="button"
+        className={css.iconButton}
+        data-dsh-enhanced-workspace={RECENTS_MORE_ATTR_VALUE}
+        aria-label={label}
+        onClick={props.onOpen}
+      >
+        <IconFullscreenOutlineRegular />
+      </button>
+    </Tooltip>
+  )
 }
 
 /** Immutable membership toggle for local expand arrays. */
@@ -1635,6 +1660,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 // While filtering, the recency module is omitted: the user
                 // sees only the matching dirs of the original list.
                 recents={[]}
+                recentsTotal={retentionRows.length}
                 ungrouped={filteredForest.ungrouped}
                 openers={openers}
                 sessionsOverflow={sessionsOverflow}
@@ -1653,6 +1679,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               props={props}
               topRows={scopedForest.topRows}
               recents={recents}
+              recentsTotal={retentionRows.length}
               ungrouped={scopedForest.ungrouped}
               openers={openers}
               sessionsOverflow={sessionsOverflow}
@@ -1912,6 +1939,8 @@ function GroupedView(props: {
   topRows: readonly FolderRowNode[]
   markedWorkspaceIds?: ReadonlySet<string> | undefined
   recents: ReturnType<typeof deriveRecentWorkspaces>
+  /** Total active Workspaces the complete recents panel would list. */
+  recentsTotal: number
   ungrouped: WorkspaceLeaf | undefined
   openers: RowOpeners
   sessionsOverflow: readonly string[]
@@ -2397,6 +2426,13 @@ function GroupedView(props: {
               </div>
               <div className={css.headerActions}>
               <MarkRecentSpacesRead recents={props.recents} callbacks={callbacks} />
+              {props.props.openRecents !== undefined && props.recentsTotal > props.recents.length && (
+                <ShowAllRecentsButton
+                  total={props.recentsTotal}
+                  onOpen={props.props.openRecents}
+                  t={t}
+                />
+              )}
               <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
                 <button
                   type="button"
@@ -2569,6 +2605,7 @@ function GroupedView(props: {
             markedWorkspaceIds={props.markedWorkspaceIds}
             pinnedRows={visiblePinnedRows}
             recents={props.recents}
+            recentsTotal={props.recentsTotal}
             ungrouped={props.ungrouped}
             openers={props.openers}
             sessionsOverflow={props.sessionsOverflow}
@@ -3347,68 +3384,6 @@ function EscalationMark({ label }: { label: string }): ReactNode {
         />
       </svg>
     </span>
-  )
-}
-
-/** A fixed-width red heart; shared by both session rendering paths. */
-function SessionFavoriteHeart({ label }: { label: string }): ReactNode {
-  return (
-    <svg className={css.sessionFavoriteHeart} width="14" height="14" viewBox="0 0 24 24"
-      role="img" aria-label={label} focusable="false" data-session-favorite="true">
-      <path fill="currentColor" d="M12 20.8C10.9 19.8 3.2 13.2 3.2 8.4C3.2 5.5 5.4 3.2 8.2 3.2C9.8 3.2 11.2 4 12 5.4C12.8 4 14.2 3.2 15.8 3.2C18.6 3.2 20.8 5.5 20.8 8.4C20.8 13.2 13.1 19.8 12 20.8Z" />
-    </svg>
-  )
-}
-
-/**
- * Yellow 2×2 geometric "TODO" lettermark, distinct from the favorite heart and
- * runtime status dot. Clicking once draws the green confirmation check; moving
- * away retracts it, and a second click (double-click) acknowledges the TODO.
- */
-function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void }): ReactNode {
-  const [armed, setArmed] = useState(false)
-  const armedVisual = onRead !== undefined && armed
-  return (
-    <svg className={css.sessionTodoMark} width="14" height="14" viewBox="0 0 28 28"
-      role={onRead ? 'button' : 'img'} aria-label={label} focusable={onRead ? 'true' : 'false'}
-      tabIndex={onRead ? 0 : undefined} data-session-todo="true"
-      data-session-todo-armed={armedVisual ? 'true' : undefined}
-      onMouseDown={onRead ? event => {
-        // Keep pointer clicks visually inert; keyboard Tab still exposes focus.
-        event.preventDefault()
-        event.stopPropagation()
-      } : undefined}
-      onClick={onRead ? event => { event.stopPropagation(); setArmed(true) } : undefined}
-      onMouseLeave={onRead ? () => setArmed(false) : undefined}
-      onBlur={onRead ? () => setArmed(false) : undefined}
-      onDoubleClick={onRead ? event => { event.stopPropagation(); onRead() } : undefined}
-      onKeyDown={onRead ? event => {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault()
-          event.stopPropagation()
-          onRead()
-        }
-      } : undefined}>
-      <title>{label}</title>
-      <g className={css.sessionTodoLetters} fill="currentColor" fillRule="evenodd">
-        <path d="M1 1H13V4.5H8.75V13H5.25V4.5H1ZM1 15H6.8C15.2 15 15.2 27 6.8 27H1ZM4.5 18.3V23.7H6.7C10.6 23.7 10.6 18.3 6.7 18.3Z" />
-        <path d="M21 1a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM21 4.35a2.65 2.65 0 1 0 0 5.3a2.65 2.65 0 1 0 0-5.3Z" />
-        <path d="M21 15a6 6 0 1 0 0 12a6 6 0 1 0 0-12ZM21 18.35a2.65 2.65 0 1 0 0 5.3a2.65 2.65 0 1 0 0-5.3Z" />
-      </g>
-      {onRead && (
-        <g className={css.sessionTodoConfirm} data-session-todo-confirm="true"
-          aria-hidden={!armedVisual} pointerEvents="none">
-          <path className={css.sessionTodoCheckHalo} pathLength={1}
-            d="M6.2 14.8l5.3 5.3 10.5-11.6" fill="none"
-            stroke="var(--dsw-alias-background-l1, var(--background, #303030))"
-            strokeWidth="7.2" strokeLinecap="round" strokeLinejoin="round" />
-          <path className={css.sessionTodoCheck} pathLength={1}
-            d="M6.2 14.8l5.3 5.3 10.5-11.6" fill="none"
-            stroke="var(--dsw-alias-state-success-primary, #22c55e)"
-            strokeWidth="3.8" strokeLinecap="round" strokeLinejoin="round" />
-        </g>
-      )}
-    </svg>
   )
 }
 
@@ -4905,6 +4880,8 @@ function ServiceGroupedView(props: {
   topRows: readonly FolderRowNode[]
   markedWorkspaceIds?: ReadonlySet<string> | undefined
   recents: ReturnType<typeof deriveRecentWorkspaces>
+  /** Total active Workspaces the complete recents panel would list. */
+  recentsTotal: number
   ungrouped: WorkspaceLeaf | undefined
   openers: RowOpeners
   sessionsOverflow: readonly string[]
@@ -5152,6 +5129,13 @@ function ServiceGroupedView(props: {
               </div>
             <div className={css.headerActions}>
             <MarkRecentSpacesRead recents={props.recents} callbacks={props.callbacks} />
+            {props.props.openRecents !== undefined && props.recentsTotal > props.recents.length && (
+              <ShowAllRecentsButton
+                total={props.recentsTotal}
+                onOpen={props.props.openRecents}
+                t={t}
+              />
+            )}
             <Tooltip label={t('collapseAll')} side="bottom" delayMs={500}>
               <button
                 type="button"

@@ -1990,6 +1990,104 @@ export function deriveRecentWorkspaces(
     .map(entry => entry.node)
 }
 
+/** Calendar bucket of a recency score on the complete recents panel. */
+export type RecentsTimeBucket = 'today' | 'yesterday' | 'week' | 'earlier'
+
+/** Fixed display order of the recents panel's calendar buckets. */
+export const RECENTS_TIME_BUCKETS: readonly RecentsTimeBucket[] = ['today', 'yesterday', 'week', 'earlier']
+
+/**
+ * Bucket a recency score by local calendar day relative to `now`: today,
+ * yesterday, the previous six days ("past 7 days" including today), or
+ * earlier. Future scores stay in today's bucket.
+ * @param updatedAt - epoch ms of the workspace's recency score.
+ * @param now - current epoch ms (injected for pure rendering).
+ * @returns the bucket for the score.
+ */
+export function recentsTimeBucket(updatedAt: number, now: number): RecentsTimeBucket {
+  const today = new Date(now)
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const startOfYesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).getTime()
+  const startOfWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime()
+  if (updatedAt >= startOfToday) return 'today'
+  if (updatedAt >= startOfYesterday) return 'yesterday'
+  if (updatedAt >= startOfWeek) return 'week'
+  return 'earlier'
+}
+
+/** One calendar group of the complete recents panel. */
+export interface RecentGroup {
+  bucket: RecentsTimeBucket
+  rows: readonly RecentsNode[]
+}
+
+/**
+ * Group recency rows into the panel's calendar buckets, preserving the input
+ * order inside each bucket and the fixed bucket order (empty buckets are
+ * omitted).
+ * @param rows - recency rows in display order.
+ * @param now - current epoch ms (injected for pure rendering).
+ * @returns the non-empty buckets in display order.
+ */
+export function groupRecentWorkspaces(
+  rows: readonly RecentsNode[],
+  now: number,
+): readonly RecentGroup[] {
+  const grouped = new Map<RecentsTimeBucket, RecentsNode[]>()
+  for (const row of rows) {
+    const bucket = recentsTimeBucket(row.updatedAt, now)
+    const existing = grouped.get(bucket)
+    if (existing === undefined) grouped.set(bucket, [row])
+    else existing.push(row)
+  }
+  const result: RecentGroup[] = []
+  for (const bucket of RECENTS_TIME_BUCKETS) {
+    const bucketRows = grouped.get(bucket)
+    if (bucketRows !== undefined) result.push({ bucket, rows: bucketRows })
+  }
+  return result
+}
+
+/** One workspace row of the complete recents panel after search filtering. */
+export interface RecentSearchRow {
+  node: RecentsNode
+  /** Sessions the row shows: all visible ones for a workspace hit, matching ones for a session-only hit. */
+  sessions: readonly SessionNode[]
+  /** True when the query matched the workspace title or path (sessions stay unfiltered). */
+  workspaceMatch: boolean
+}
+
+/**
+ * Filter the complete recents rows by a case-insensitive query over the
+ * workspace title, its path, and its visible session titles. A workspace hit
+ * keeps every visible session; a session-only hit keeps only the matching
+ * sessions. An empty/blank query returns every row unchanged.
+ * @param rows - recency rows (their `sessions` must already be populated).
+ * @param query - raw search input.
+ * @returns matching rows in input order.
+ */
+export function searchRecentWorkspaces(
+  rows: readonly RecentsNode[],
+  query: string,
+): readonly RecentSearchRow[] {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') {
+    return rows.map(node => ({ node, sessions: node.sessions, workspaceMatch: true }))
+  }
+  const result: RecentSearchRow[] = []
+  for (const node of rows) {
+    const workspaceMatch = node.label.toLowerCase().includes(needle)
+      || (node.cwd ?? '').toLowerCase().includes(needle)
+    if (workspaceMatch) {
+      result.push({ node, sessions: node.sessions, workspaceMatch: true })
+      continue
+    }
+    const sessions = node.sessions.filter(session => session.title.toLowerCase().includes(needle))
+    if (sessions.length > 0) result.push({ node, sessions, workspaceMatch: false })
+  }
+  return result
+}
+
 /** One rendered row of the recent-files directory tree: a path segment at its depth. */
 export interface RecentFileTreeRow {
   /** Segment depth below the path root; the renderer indents by it. */

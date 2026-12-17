@@ -3706,3 +3706,39 @@ describe('row action hover chips', () => {
     expect(rule, 'the row hover token would merge into the surface underneath').not.toMatch(/background:\s*var\(--dsw-alias-interactive-bg-hover,/)
   })
 })
+
+describe('complete recents entry', () => {
+  const manyWorkspaces = Array.from({ length: 7 }, (_, index) =>
+    workspace(`w-many-${index}`, `项目 ${index}`, []))
+  const manyState = { ...WORKSPACES_STATE, items: manyWorkspaces }
+  const emptySessions = { ...SESSIONS_STATE, ids: [], byId: {} }
+  const useManyWorkspaces = ((selector: (snapshot: unknown) => unknown) => selector(manyState)) as unknown as EnhancedWorkspaceBrowserProps['useWorkspaces']
+  const useEmptySessions = ((selector: (snapshot: unknown) => unknown) => selector(emptySessions)) as unknown as EnhancedWorkspaceBrowserProps['useSessions']
+
+  it('shows the show-all button only when older workspaces are hidden and opens the panel', async () => {
+    const openRecents = vi.fn()
+    await renderBrowser(defaultPersistence(), false, true, {
+      openRecents,
+      useWorkspaces: useManyWorkspaces,
+      useSessions: useEmptySessions,
+    })
+    const button = container.querySelector<HTMLButtonElement>('[data-dsh-enhanced-workspace="recents-more"]')
+    expect(button).not.toBeNull()
+    expect(button?.getAttribute('aria-label')).toBe(zh.recentsShowAll.replace('{n}', '7'))
+    click(button!)
+    expect(openRecents).toHaveBeenCalledTimes(1)
+  })
+
+  it('hides the button when there are no hidden recents', async () => {
+    await renderBrowser(defaultPersistence(), false, true, { openRecents: vi.fn() })
+    expect(container.querySelector('[data-dsh-enhanced-workspace="recents-more"]')).toBeNull()
+  })
+
+  it('hides the button when no panel action is provided', async () => {
+    await renderBrowser(defaultPersistence(), false, true, {
+      useWorkspaces: useManyWorkspaces,
+      useSessions: useEmptySessions,
+    })
+    expect(container.querySelector('[data-dsh-enhanced-workspace="recents-more"]')).toBeNull()
+  })
+})

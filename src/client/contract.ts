@@ -99,6 +99,15 @@ export function resolveFileTreeUiServiceV2(value: unknown): FileTreeUiServiceV2 
  * String protocol shared with dsh-remote (no cross-plugin runtime imports). */
 export const WORKSPACE_ICON_BADGE_SLOT = 'enhanced-workspace.workspace.iconBadge' as const
 
+/**
+ * Key of the plugin-owned `main` panel that renders the complete recency list
+ * in the central (chat) area. `ctx.layout.selectPanel(key)` opens it without
+ * changing the current Session; `selectPanel(null)` returns to the
+ * Conversation. The key is namespaced so it cannot collide with a global
+ * panel another plugin registers.
+ */
+export const RECENTS_PANEL_KEY = 'dsh-enhanced-workspace/recents' as const
+
 export interface EnhancedWorkspaceIconBadgeOwnerProps {
   workspaceId: WorkspaceId
   path: string
@@ -157,6 +166,9 @@ export const SEARCH_INPUT_ATTR_VALUE = 'search' as const
 /** {@link SEARCH_ATTR} value of the collapsed rail's search button. */
 export const SEARCH_RAIL_BUTTON_ATTR_VALUE = 'search-button' as const
 
+/** {@link SEARCH_ATTR} value of the recents section's "show all" button. */
+export const RECENTS_MORE_ATTR_VALUE = 'recents-more' as const
+
 /**
  * Stable DOM marker of the search input, for the DOM fallback path of an
  * external trigger that runs before the region mounts or deliberately avoids
@@ -169,6 +181,19 @@ export const SEARCH_INPUT_SELECTOR = `[${SEARCH_ATTR}="${SEARCH_INPUT_ATTR_VALUE
 
 /** The rail search button's stable DOM marker (collapsed shell only). */
 export const SEARCH_RAIL_BUTTON_SELECTOR = `[${SEARCH_ATTR}="${SEARCH_RAIL_BUTTON_ATTR_VALUE}"]` as const
+
+/** Stable DOM marker of the recents section's "show all" button. */
+export const RECENTS_MORE_SELECTOR = `[${SEARCH_ATTR}="${RECENTS_MORE_ATTR_VALUE}"]` as const
+
+/** Business face of the complete recents panel (main slot occupant). */
+export interface RecentsPanelInjected {
+  /** Open a real Session; the layout reveals the Conversation panel. */
+  open: (sessionId: SessionId) => void
+  /** Start/reuse a New Session in a Workspace; the layout reveals the Conversation panel. */
+  startSession: (workspaceId?: WorkspaceId) => void
+  /** Leave the recents panel and return to the current Conversation. */
+  closeRecents: () => void
+}
 
 /**
  * Legacy imperative search mirror for programmatic compatibility. The owner's
@@ -408,6 +433,12 @@ export interface EnhancedWorkspaceInjected {
   continueInWorkspace: (workspaceId: WorkspaceId, title?: string) => Promise<void>
   /** Durable envelope load/store (Host file first, localStorage fallback). */
   persistence: EnhancedWorkspacePersistence
+  /**
+   * Open the complete recents panel in the central area (main slot). Absent
+   * only on hosts without the layout panel service; the sidebar entry hides
+   * itself when missing.
+   */
+  openRecents?: () => void
 }
 
 /** Full browser props: sidebar owner share + child-render share (the two
