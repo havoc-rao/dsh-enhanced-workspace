@@ -847,14 +847,14 @@ describe('session TODO tags', () => {
       })
       const row = () => sessionRowByText('画布草图')!
       const icon = row().querySelector('[data-session-todo]')!
-      expect(icon.querySelector('[data-session-todo-delete]')).toBeNull()
+      expect(icon.querySelector('[data-session-todo-confirm]')).toBeNull()
       const down = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
       act(() => { icon.dispatchEvent(down) })
       expect(down.defaultPrevented).toBe(true)
       act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
-      expect(icon.querySelector('[data-session-todo-delete]')).not.toBeNull()
+      expect(icon.querySelector('[data-session-todo-confirm]')).not.toBeNull()
       act(() => { icon.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: document.body })) })
-      expect(icon.querySelector('[data-session-todo-delete]')).toBeNull()
+      expect(icon.querySelector('[data-session-todo-confirm]')).toBeNull()
       act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
       expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
       expect(props.open).not.toHaveBeenCalled()

@@ -823,9 +823,9 @@ describe('fileTreeUi service path (tree session rows)', () => {
       })
       const row = () => sessionRowByText('画布草图')!
       const icon = row().querySelector('[data-session-todo]')!
-      expect(icon.querySelector('[data-session-todo-delete]')).toBeNull()
+      expect(icon.querySelector('[data-session-todo-confirm]')).toBeNull()
       act(() => { icon.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 })) })
-      expect(icon.querySelector('[data-session-todo-delete]')).not.toBeNull()
+      expect(icon.querySelector('[data-session-todo-confirm]')).not.toBeNull()
       expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
       expect(props.open).not.toHaveBeenCalled()
       act(() => {
