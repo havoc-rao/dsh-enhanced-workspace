@@ -3277,7 +3277,7 @@ function SessionFavoriteStar({ label }: { label: string }): ReactNode {
   )
 }
 
-/** Blue checklist tag, distinct from the favorite star and runtime status dot. */
+/** Blue 2×2 checklist tag, distinct from the favorite star and runtime status dot. */
 function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void }): ReactNode {
   const [armed, setArmed] = useState(false)
   return (
@@ -3301,9 +3301,12 @@ function SessionTodoMark({ label, onRead }: { label: string; onRead?: () => void
         }
       } : undefined}>
       <title>{label}</title>
-      <g fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-        <rect x="4" y="3" width="16" height="18" rx="3" />
-        <path d="m7 9 1.5 1.5L11 8M13 9h4M7 15h3M13 15h4" />
+      <g fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="3" y="3" width="8" height="8" rx="2.2" />
+        <rect x="13" y="3" width="8" height="8" rx="2.2" />
+        <rect x="3" y="13" width="8" height="8" rx="2.2" />
+        <rect x="13" y="13" width="8" height="8" rx="2.2" />
+        <path d="m5.1 7.3 1.6 1.6 2.7-3M15.1 7.3l1.6 1.6 2.7-3M5.1 17.3l1.6 1.6 2.7-3M15.1 17.3l1.6 1.6 2.7-3" />
       </g>
       {onRead && armed && (
         <g data-session-todo-delete="true" pointerEvents="none">
