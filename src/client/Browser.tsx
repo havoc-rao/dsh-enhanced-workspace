@@ -42,10 +42,10 @@ import {
   IconCloseOutlineRegular,
   IconEditOutlineRegular,
   IconEllipsisOutlineRegular,
+  IconFlatListOutlineRegular,
   IconFolderCloseRegular,
   IconFolderOpenRegular,
   IconFolderOpenOutlineRegular,
-  IconFullscreenOutlineRegular,
   IconPersonalizationOutlineRegular,
   IconPlusOutlineRegular,
   IconProjectAddOutlineRegular,
@@ -437,7 +437,7 @@ function ShowAllRecentsButton(props: {
         aria-label={label}
         onClick={props.onOpen}
       >
-        <IconFullscreenOutlineRegular />
+        <IconFlatListOutlineRegular />
       </button>
     </Tooltip>
   )

@@ -186,7 +186,7 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   在客户端先校验，宿主拒绝码（活动会话、路径已存在、跨卷等）映射为本地文案。
   实际目录 mv + DSH session 迁移、活动会话拒绝与回滚由宿主
   `workspaceRegistry.relocate` 完成；外部 agy 等第三方会话不迁移。
-- 完整最近使用列表：recents 标题栏的展开/全屏按钮
+- 完整最近使用列表：recents 标题栏的展开全部按钮（`IconFlatListOutlineRegular` 列表图标）
   （`data-dsh-enhanced-workspace="recents-more"`，仅在活跃工作区数大于侧栏显示
   行数时出现）通过 `ctx.layout.selectPanel('dsh-enhanced-workspace/recents')`
   打开插件自有 `main` 面板（不占左侧、不改当前会话）。面板与
