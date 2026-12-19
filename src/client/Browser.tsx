@@ -3169,8 +3169,8 @@ function LeafRow(props: {
                 { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
                 { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
                 { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
-                { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
                 { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
+                { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
                 workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
                 ...(continueTrees.length > 0
                   ? [
@@ -4248,8 +4248,8 @@ function leafRowModel(props: {
                 { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
     { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
-    { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
     { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
+    { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
     workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
     ...(continueTrees.length > 0
       ? [
