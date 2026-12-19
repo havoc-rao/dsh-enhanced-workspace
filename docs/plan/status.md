@@ -265,6 +265,65 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   （±1px，内置 parity）。`pnpm build` 双通道 + 纯度门通过；mount lane
   4/4。README Known Limitations 同步锚点说明。
 
+### Hover 卡片锚点动态重测（2026-12-17）
+
+- **问题**：用户反馈工作区 hover 卡片「有时候左右会偏移一些」。对照
+  `dsh-inputbar-replacement` 的右侧浮层（每次按 trigger/menu 的
+  `getBoundingClientRect` 显式算 fixed left/top，随状态/滚动/resize 重算），
+  本插件依赖 `HoverCard` 原语的 compact CSS anchor 定位，锚点是
+  `HoverRowAnchorSync` 用负外边距扩出来的根 span。该扩展只在挂载与
+  window resize 时量一次；而 fileTreeUi 的 `rowLabel` 是 `flex:1` 槽，
+  hover 时框架把静息指示器 `display:none`（槽变宽），尾随 TODO / 收藏 /
+  提权徽标、工作区终端 / git pill、行操作区出现或消失也会改变槽宽——锚点
+  右缘随之失准，卡片左缘（anchor.right + 8）按差值左右漂移。
+- **实装**：`HoverRowAnchorSync` 在行与 label 槽上挂 `ResizeObserver`，
+  行上 `pointerover` 捕获阶段同步（先于原语 React 打开卡片，热组即时开卡
+  也不使用旧几何），保留 window resize 兜底；其余负外边距 / padding /
+  pointer-events 方案不变。新增组件 spec 覆盖槽 resize 与 pointerover 重测。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **804/804**。
+
+### 会话行加载环移至行尾并排优先级（2026-12-19）
+
+- **问题**：用户反馈会话行左侧的加载中 loading 环应改到 item 行右侧，并
+  与其他图标整理优先级——loading 显示最高（最右位置）。
+- **实装**：内置 `SessionRow` 与 fileTreeUi `sessionRowModel` 两条路径
+  一致处理：`ongoing` 加载环不再进行首 16px 状态槽（槽位保留以对齐标题），
+  改落行尾图标组最右侧，顺序为 TODO → 收藏 → 提权盾 → loading（最高
+  优先级，最右）；hover 才显现的行菜单仍在其后。等待 / 完成 / 失败状态点
+  保持行首状态槽不变。`rowBusyState` 补 `flex: none` 防止行尾被压缩。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **805/805**（内置与
+  fileTreeUi 两条路径均新增 loading 位置与 TODO/收藏/loading 顺序断言）；
+  `pnpm build:dev` 通过。
+
+### 会话行标题与溢出按钮左对齐（2026-12-19）
+
+- **问题**：用户反馈会话行标题比下方「显示其余 N 个」更靠右，要求会话 item
+  左移与溢出按钮文字左对齐。
+- **实装**：树内会话行左内边距改为溢出按钮文字列减去行内状态槽（16px）
+  与 flex gap（6px）并加上按钮自身 8px 左内边距：常规行减 14px、子工作区
+  分组行减 6px（该分组溢出按钮多缩进 8px）；内置与 fileTreeUi 两条路径共用
+  `sessionRowPaddingLeft`。行首状态槽、引导线列与标题对齐保持不变，平铺
+  列表沿用 CSS 回退缩进。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **805/805**（新增内置 /
+  fileTreeUi / 子工作区三处 padding 与溢出按钮文字列对齐断言）；
+  `pnpm build:dev` 通过。
+
+### 会话行去掉行首状态槽、整体再左移（2026-12-19）
+
+- **问题**：对齐溢出按钮后用户仍觉得会话块整体偏右；根因是行首仍保留
+  16px 空状态槽 + 6px gap（22px），即便 loading 已移到行尾也持续占位。
+- **实装**：所有会话状态点（等待 / 完成 / 失败 / loading）统一移到行尾
+  图标组最右侧（TODO → 收藏 → 提权盾 → 状态点，loading 仍最高最右），
+  删除行首 `.sessionStatusSlot` 与 `leading`/`leadingSlotWidth`；会话行
+  左内边距改为父行标题列（workspace 标题列 = indent + 16px 图标 + 6px
+  gap = +22px；subws 会话沿用 +16px 分组缩进后同样 +22px），溢出按钮
+  margin 同步减去自身 8px 左内边距（`overflowButtonMarginLeft`）。标题
+  与「显示其余 N 个」文字左对齐，平铺列表回退 32px 也随之更靠左。
+  取代前两节的「行首状态槽保留 / 对齐」方案。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **805/805**（更新内置 /
+  fileTreeUi / subws 的 padding、无行首槽与右侧状态点断言）；
+  `pnpm build:dev` 通过。
+
 ### 目录行子工作区状态聚合标记（2026-09-29）
 
 - **问题**：用户反馈「子 workspace 的工作状态没有同步到 father dir」。

@@ -186,12 +186,34 @@ const EXPAND_SLIDE_MS = 300
 /** Folder-tree indent: 8px base (built-in 8px row-cell parity) + 8px per level. */
 const FOLDER_INDENT_BASE_PX = 8
 const FOLDER_INDENT_STEP_PX = 8
-/** Session rows under a workspace: workspace indent + this offset (title-column delta, 32px vs 12px before unification). */
+/** Subworkspace group header indent under a workspace (workspace indent +
+ *  this offset; session rows under the group inherit +16px, which places
+ *  them on the group label's column). */
 const SESSION_INDENT_OFFSET_PX = 20
+/** Session-row title inset: aligns with the parent row's label column (the
+ *  16px folder icon + 6px flex gap; the +16px subws indent already lands on
+ *  the group label's column). Status dots ride the trailing icon row, so no
+ *  leading slot sits inside the row. */
+const SESSION_TITLE_INSET_PX = 22
+/** `.overflowButton`'s left padding; its margin subtracts this so the
+ *  button's text edge aligns with the session title column. */
+const OVERFLOW_BUTTON_PADDING_LEFT_PX = 8
 
 /** Left inset for one tree row: 8px base + 8px per ancestor folder level. */
 function rowIndent(ancestorFolderCount: number): number {
   return FOLDER_INDENT_BASE_PX + ancestorFolderCount * FOLDER_INDENT_STEP_PX
+}
+
+/** Left padding for a session row: its title text aligns with the parent
+ *  row's label column and with the overflow button's text edge below it. */
+function sessionRowPaddingLeft(indent: number): number {
+  return indent + SESSION_TITLE_INSET_PX
+}
+
+/** Overflow button left margin: its text edge matches the session title
+ *  column (the button adds its own left padding). */
+function overflowButtonMarginLeft(sessionIndent: number): number {
+  return sessionRowPaddingLeft(sessionIndent) - OVERFLOW_BUTTON_PADDING_LEFT_PX
 }
 
 /** The indent-guide stroke: the app's border token slightly faded (the
@@ -3319,7 +3341,7 @@ function LeafRow(props: {
                           <button
                             type="button"
                             className={css.overflowButton}
-                            style={{ marginLeft: `${indentPx + SESSION_INDENT_OFFSET_PX + 24}px` }}
+                            style={{ marginLeft: `${overflowButtonMarginLeft(indentPx + 16)}px` }}
                             aria-expanded={props.sessionsOverflow.includes(subKey)}
                             onClick={() => { props.onToggleOverflow(subKey) }}
                           >
@@ -3346,7 +3368,7 @@ function LeafRow(props: {
                 <button
                   type="button"
                   className={css.overflowButton}
-                  style={{ marginLeft: `${indentPx + SESSION_INDENT_OFFSET_PX}px` }}
+                  style={{ marginLeft: `${overflowButtonMarginLeft(indentPx)}px` }}
                   aria-expanded={overflowExpanded}
                   onClick={() => { props.onToggleOverflow(leaf.key) }}
                 >
@@ -3464,17 +3486,15 @@ function SessionRow(props: {
     event.dataTransfer.setData(WORKSPACE_REFERENCE_MIME, encodeDragReference(payload))
     event.dataTransfer.setData('text/plain', payload.mention)
   }
-  // The status-dot leading slot (16px fixed, with a visually hidden label).
-  const statusSlot = (
-    <span className={css.sessionStatusSlot}>
-      {dot !== undefined && (
-        <>
-          <StateDot state={dot} />
-          <span className={css.visuallyHidden}>{dotLabel}</span>
-        </>
-      )}
-    </span>
-  )
+  // The status dot rides the trailing icon row, rightmost (loading highest).
+  const dotMark = dot !== undefined
+    ? (
+      <span className={css.rowBusyState} title={dotLabel}>
+        <StateDot state={dot} />
+        <span className={css.visuallyHidden}>{dotLabel}</span>
+      </span>
+    )
+    : undefined
   const ownRow = (
       <div
         className={`${css.sessionRow}${session.current ? ` ${css.sessionRowCurrent}` : ''}${session.archived ? ` ${css.sessionRowArchived}` : ''}`}
@@ -3482,7 +3502,7 @@ function SessionRow(props: {
         aria-description={session.archived ? seat.t('archivedSessionNotOpenable') : undefined}
         title={session.archived ? seat.t('archivedSessionNotOpenable') : undefined}
         style={{
-          ...(props.indent === undefined ? undefined : { paddingLeft: `${props.indent + SESSION_INDENT_OFFSET_PX}px` }),
+          ...(props.indent === undefined ? undefined : { paddingLeft: `${sessionRowPaddingLeft(props.indent)}px` }),
           ...(props.columns === undefined ? undefined : guideBackground(props.columns.length, false, highlightCol)),
         }}
         draggable={!session.blank && !session.archived}
@@ -3492,13 +3512,13 @@ function SessionRow(props: {
         {props.columns !== undefined && props.guide !== undefined && props.columns.length > 0
           ? guideHitBands(session.id, props.columns, props.guide.onHover)
           : null}
-        {statusSlot}
         <span className={css.rowLabel}>{session.blank ? seat.t('newSession') : session.title}</span>
         {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
         {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
         {session.pendingInteraction === 'escalation' && (
           <EscalationMark label={seat.t('sessionStatusEscalation')} />
         )}
+        {dotMark}
         {!session.blank && (
           <span className={css.rowActions}>
             <Menu
@@ -4061,17 +4081,15 @@ function sessionRowModel(props: {
     event.dataTransfer.setData(WORKSPACE_REFERENCE_MIME, encodeDragReference(payload))
     event.dataTransfer.setData('text/plain', payload.mention)
   }
-  // The status-dot leading slot (16px fixed, with a visually hidden label).
-  const statusSlot = (
-    <span className={css.sessionStatusSlot}>
-      {dot !== undefined && (
-        <>
-          <StateDot state={dot} />
-          <span className={css.visuallyHidden}>{dotLabel}</span>
-        </>
-      )}
-    </span>
-  )
+  // The status dot rides the trailing icon row, rightmost (loading highest).
+  const dotMark = dot !== undefined
+    ? (
+      <span className={css.rowBusyState} title={dotLabel}>
+        <StateDot state={dot} />
+        <span className={css.visuallyHidden}>{dotLabel}</span>
+      </span>
+    )
+    : undefined
   const menuOpen = props.menu.open(menuKey)
   return {
     key: session.id,
@@ -4099,20 +4117,19 @@ function sessionRowModel(props: {
         copiedLabel={seat.t('copied')}
       />
     ),
-    leading: statusSlot,
-    leadingSlotWidth: 16,
-    ...((!session.blank && (seat.isFavorite(session.id) || seat.isTodo(session.id))) || session.pendingInteraction === 'escalation'
+    ...((!session.blank && (seat.isFavorite(session.id) || seat.isTodo(session.id))) || session.pendingInteraction === 'escalation' || dotMark !== undefined
       ? { trailing: (
         <>
           {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
           {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
           {session.pendingInteraction === 'escalation' && <EscalationMark label={seat.t('sessionStatusEscalation')} />}
+          {dotMark}
         </>
       ) }
       : {}),
     compact: true,
     active: session.current,
-    ...(props.indent === undefined ? {} : { indentPx: props.indent + SESSION_INDENT_OFFSET_PX }),
+    ...(props.indent === undefined ? {} : { indentPx: sessionRowPaddingLeft(props.indent) }),
     ...(props.columns !== undefined && props.columns.length > 0
       ? { guideColumns: props.columns, junction: false }
       : {}),
@@ -4368,7 +4385,7 @@ function leafRowModel(props: {
       total: leaf.sessions.length,
       compactCount: compactSessions.length,
       expanded: overflowExpanded,
-      marginLeft: indentPx + SESSION_INDENT_OFFSET_PX,
+      marginLeft: overflowButtonMarginLeft(indentPx),
       t: callbacks.t,
       onToggle: () => props.onToggleOverflow(leaf.key),
     })
@@ -4404,6 +4421,8 @@ function leafRowModel(props: {
       : leaf.label,
     leading: <WorkspaceFolderIcon workspaceId={leaf.workspaceId} path={leaf.cwd} expanded={leaf.expanded} />,
     expanded: leaf.expanded,
+    // Native sidebar posture: folder icon at rest, triangle chevron on hover.
+    swapChevronOnHover: true,
     // The framework chevron toggles through this (no event, stopPropagation
     // inside): plain expand/collapse, selection untouched — cmd+click on the
     // HEAD of the row (the onClick below) is the select gesture.
@@ -4528,7 +4547,7 @@ function subwsRowModel(props: {
     total: props.groupSessions.length,
     compactCount: compactSessions.length,
     expanded: props.overflowExpanded,
-    marginLeft: props.workspaceIndentPx + SESSION_INDENT_OFFSET_PX + 24,
+    marginLeft: overflowButtonMarginLeft(props.workspaceIndentPx + 16),
     t: props.seat.t,
     onToggle: () => props.onToggleOverflow(props.subKey),
   })
@@ -4714,6 +4733,7 @@ function folderRowModel(props: {
     label: node.name,
     leading: node.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />,
     expanded: node.expanded,
+    swapChevronOnHover: true,
     onToggle: () => callbacks.onToggleFolder(node.folderId),
     guideColumns,
     junction: node.expanded,
@@ -4836,6 +4856,7 @@ function repoGroupRowModel(props: {
     label: props.repo.name,
     leading: repoGlyph,
     expanded: open,
+    swapChevronOnHover: true,
     onToggle: props.onToggle,
     trailing: (
       <>

@@ -82,7 +82,9 @@ Harness 本体**：以 `priority: -1` 遮蔽 `sidebar.workspaces` 槽位，替�
   kind/id 验证目标；本插件只提供拖动源，不监听窗口级对话 drop，不直接写 composer。
   侧栏树内移动、排序和整组拖动保持原行为。
 - **内置状态复刻**：会话行状态点（running = 像素追逐 loading 动画 /
-  等待处理 / 已完成），所在目录与工作区行（含最近使用行）同步点亮图标；
+  等待处理 / 已完成）统一落在行尾图标组最右侧（TODO / 收藏 / 提权之后，
+  loading 优先级最高）；会话行无行首状态槽，标题与父行标题列及下方溢出
+  按钮文字左对齐。所在目录与工作区行（含最近使用行）同步点亮图标；
   **目录行聚合状态点**：收起时有会话在工作/等待/完成的目录行（含逐层
   father dir 链）在行尾显示整棵子树的最高优先级状态点（等待 > 工作中 >
   已完成，tooltip「n 个会话…」），子工作区的工作状态逐层同步到父目录
@@ -227,7 +229,11 @@ pnpm build && pnpm pack && pnpm test:mount
   `HoverRowAnchorSync`（包在 anchor prop 外）把原语根 span 按实测负外边距
   扩展到整行盒子（文字用等值 padding 钉回原视觉位置），根 span 转
   hit-test 透明（标签内容重新可命中）——卡片与内置 ui-workspace 一致：
-  top 对齐行顶、距行右缘 8px；本地回退行（锚点即整行）不受影响。
+  top 对齐行顶、距行右缘 8px；本地回退行（锚点即整行）不受影响。label 槽
+  宽度会随尾随徽标（TODO / 收藏 / 提权）、工作区终端与 git pill、行操作区
+  及 hover 时隐藏的静息指示器变化而不换行实例，锚点扩展因此在行 / label 槽
+  resize（ResizeObserver）、指针进入行（pointerover 捕获）与窗口 resize 时
+  重测，避免卡片左缘随行状态左右漂移。
 - 目录树为插件本地权威：跨标签页并发编辑 last-writer-wins，不做冲突合并；
   reconcile 失败仅 `console.warn`（插件树仍是显示权威）。
 - 目录与工作区的**拖拽已实现**（目录行正中 = 移入末尾；行上/下边、工作区

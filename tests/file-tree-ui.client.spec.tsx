@@ -941,11 +941,10 @@ describe('fileTreeUi service path (tree session rows)', () => {
       child instanceof HTMLElement && child.className.includes('rowActions'))
     expect(actionsSlot, 'session actions slot is a direct child of the compact row').toBeDefined()
     expect(actionsSlot!.querySelector('button[aria-label]'), 'menu button rides that slot').not.toBeNull()
-    expect(row.querySelector('[class*="sessionStatusSlot"]'), 'status-dot leading slot keeps the 16px caption').not.toBeNull()
-    // The status slot wrapper is fixed at 16px (leadingSlotWidth).
-    const leadingWrapper = [...row.children].find(child =>
-      child instanceof HTMLElement && child.style.width === '16px')
-    expect(leadingWrapper, 'leading slot reserves 16px').toBeDefined()
+    expect(row.querySelector('[class*="sessionStatusSlot"]'), 'session rows carry no leading status slot').toBeNull()
+    expect([...row.children].some(child =>
+      child instanceof HTMLElement && child.style.width === '16px'), 'no 16px leading slot reserves width').toBe(false)
+    expect(row.querySelector('[data-state="done"]'), 'the done dot rides the trailing icon row').not.toBeNull()
     // The visually hidden status label rides the dot.
     expect(row.querySelector('[class*="visuallyHidden"]')?.textContent, 'hidden status caption').toBe(zh.sessionStatusDone)
 
@@ -982,6 +981,36 @@ describe('fileTreeUi service path (tree session rows)', () => {
     expect(drag.payloads['application/x-dsh-reference+json'])
       .toBe(JSON.stringify({ version: 1, kind: 'session', id: 's1', label: '画布草图', mention: sessionMention('s1', '画布草图') }))
     expect(drag.payloads['text/plain']).toBe(sessionMention('s1', '画布草图'))
+  })
+
+  it('moves the running loading ring to the trailing icon row, rightmost after TODO and favorite', async () => {
+    sessionsState = {
+      ...SESSIONS_STATE,
+      byId: {
+        ...SESSIONS_BY_ID,
+        s1: { ...SESSIONS_BY_ID['s1']!, running: true },
+      },
+    } as typeof SESSIONS_STATE
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    click(treeRowByText('绘画收集')!)
+    act(() => {
+      instance.actions.setSessionFavorite('s1', true)
+      instance.actions.setSessionTodo('s1', true)
+    })
+    const row = sessionRowByText('画布草图')!
+    expect(row.querySelector('[data-state="ongoing"]'), 'running session keeps the loading ring').not.toBeNull()
+    expect(row.querySelector('[class*="sessionStatusSlot"]'), 'session rows carry no leading status slot').toBeNull()
+    const trailingIcons = [...row.querySelectorAll('[data-session-todo], [data-session-favorite], [data-state="ongoing"]')]
+    expect(trailingIcons.map(icon => icon.hasAttribute('data-session-todo')
+      ? 'todo'
+      : icon.hasAttribute('data-session-favorite') ? 'favorite' : 'loading'))
+      .toEqual(['todo', 'favorite', 'loading'])
+    const loadingMark = row.querySelector('[data-state="ongoing"]')!
+    const actionsSlot = [...row.children].find(child =>
+      child instanceof HTMLElement && child.className.includes('rowActions'))!
+    expect(loadingMark.compareDocumentPosition(actionsSlot) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the loading ring stays rightmost among the resting icons, before the hover actions').toBeTruthy()
   })
 
   it('carries the current-session wash (active) and stays draggable=false for blank rows', async () => {
@@ -1524,6 +1553,11 @@ describe('fileTreeUi service path (container continuity + subws headers)', () =>
     click(treeRowByText('绘画收集')!)
     const overflow = container.querySelector<HTMLButtonElement>('[class*="overflowButton"]')
     expect(overflow, 'the overflow control renders under the service path').not.toBeNull()
+    const sessionRow = sessionRowByText('画布草图')!
+    expect(sessionRow.style.paddingLeft).toBe('30px')
+    expect(overflow!.style.marginLeft).toBe('22px')
+    expect(parseFloat(sessionRow.style.paddingLeft))
+      .toBe(parseFloat(overflow!.style.marginLeft) + 8)
     const layer = overflow!.closest('[class*="layer"]') as HTMLElement | null
     expect(layer, 'the button sits inside the framework layer container').not.toBeNull()
     expect(layer!.style.backgroundImage, 'the layer keeps painting the full stroke set').toContain('linear-gradient')
@@ -1570,6 +1604,9 @@ describe('fileTreeUi service path (container continuity + subws headers)', () =>
     expect(header!.className, 'header rides the framework compact variant').toContain('rowCompact')
     // indentPx = workspace indent (8, top level) + the 20px session offset.
     expect(header!.style.paddingLeft).toBe('28px')
+    click(header!)
+    const subSession = sessionRowByText('hotfix 排查')!
+    expect(subSession.style.paddingLeft, 'subworkspace session titles align with the group label column').toBe('46px')
     // The workspace's children list is the framework layer — the header
     // itself paints NOTHING until a band is hovered (no double draw).
     expect(header!.style.backgroundImage, 'header draws no baseline strokes').toBe('')
@@ -1652,6 +1689,7 @@ describe('fileTreeUi v2 model building (renderFileTree props)', () => {
     expect(folder!.label).toBe('alpha')
     expect(folder!.expanded).toBe(true)
     expect(typeof folder!.onToggle).toBe('function')
+    expect(folder!.swapChevronOnHover, 'folder row opts into hover chevron swap').toBe(true)
     expect(folder!.guideColumns, 'top-level folder owns no guide columns').toHaveLength(0)
     expect(folder!.junction).toBe(true)
     expect(folder!.indentPx).toBe(8)
@@ -1674,6 +1712,7 @@ describe('fileTreeUi v2 model building (renderFileTree props)', () => {
     expect(leaf, 'workspace leaf model').toBeDefined()
     expect(leaf!.expanded).toBe(true)
     expect(typeof leaf!.onToggle).toBe('function')
+    expect(leaf!.swapChevronOnHover, 'workspace row opts into hover chevron swap').toBe(true)
     expect(leaf!.childrenList).toBe('layer')
     expect(leaf!.junction).toBe(true)
     expect(leaf!.indentPx).toBe(16)
@@ -1687,8 +1726,11 @@ describe('fileTreeUi v2 model building (renderFileTree props)', () => {
     const sessionModel = (leaf!.children as FileTreeNode[]).find(node => isRowModel(node) && node.key === 's1') as FileTreeRowModel
     expect(sessionModel, 'session row model').toBeDefined()
     expect(sessionModel.expanded).toBeUndefined()
+    expect(sessionModel.swapChevronOnHover, 'session rows keep the default chevron behavior').toBeUndefined()
     expect(sessionModel.compact).toBe(true)
-    expect(sessionModel.leadingSlotWidth).toBe(16)
+    expect(sessionModel.leading, 'session rows carry no leading status slot').toBeUndefined()
+    expect(sessionModel.leadingSlotWidth).toBeUndefined()
+    expect(sessionModel.indentPx, 'session title aligns with the parent workspace label column').toBe(38)
     expect(sessionModel.active).toBe(false)
     expect(sessionModel.guideColumns, 'folder column + the workspace own column').toHaveLength(2)
     expect(sessionModel.guideColumns![1]!.id).toBe('w-art')

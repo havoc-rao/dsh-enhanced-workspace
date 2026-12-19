@@ -1032,6 +1032,14 @@ describe('enhanced workspace browser', () => {
     const overflowMore = [...container.querySelectorAll<HTMLElement>('.overflowButton, [class*="overflowButton"]')]
       .find(node => node.textContent?.includes('1'))
     expect(overflowMore, 'overflow row should offer the remaining 1 session').toBeDefined()
+    // The session title's text edge aligns with the overflow button's text
+    // edge: the row has no leading status slot, so its padding equals the
+    // overflow button's margin + 8px text padding.
+    const sessionRow = sessionRowByText('画布草图')!
+    expect(sessionRow.style.paddingLeft).toBe('30px')
+    expect(overflowMore!.style.marginLeft).toBe('22px')
+    expect(parseFloat(sessionRow.style.paddingLeft))
+      .toBe(parseFloat(overflowMore!.style.marginLeft) + 8)
     click(overflowMore!)
     expect(rowByText('导出脚本')).toBeDefined()
     const overflowLess = [...container.querySelectorAll<HTMLElement>('[class*="overflowButton"]')]
@@ -1614,11 +1622,28 @@ describe('enhanced workspace browser', () => {
           && row.textContent?.includes(text))!
     const runningRow = sessionRowOf('画布草图') // s1
     expect(runningRow.querySelector('[data-state="ongoing"]'), 'running session shows the loading dot').not.toBeNull()
+    expect(runningRow.querySelector('[class*="sessionStatusSlot"]'), 'session rows carry no leading status slot').toBeNull()
     expect(runningRow.className, 'the viewer-open session row carries the wash').toContain('sessionRowCurrent')
     expect(runningRow.textContent).toContain('运行中')
     expect(sessionRowOf('配色研究').querySelector('[data-state="done"]'), 'completed session shows the done dot').not.toBeNull()
     expect(sessionRowOf('配色研究').className, 'other session rows keep their plain surface').not.toContain('sessionRowCurrent')
     expect(sessionRowOf('空闲会话').querySelector('[data-state]'), 'idle sessions show no dot').toBeNull()
+    // Trailing icon priority: TODO, favorite, escalation, loading (highest /
+    // rightmost), then the hover-revealed row menu.
+    act(() => {
+      instance.actions.setSessionFavorite('s1', true)
+      instance.actions.setSessionTodo('s1', true)
+    })
+    const markedRow = sessionRowOf('画布草图')
+    const trailingIcons = [...markedRow.querySelectorAll('[data-session-todo], [data-session-favorite], [data-state="ongoing"]')]
+    expect(trailingIcons.map(icon => icon.hasAttribute('data-session-todo')
+      ? 'todo'
+      : icon.hasAttribute('data-session-favorite') ? 'favorite' : 'loading'))
+      .toEqual(['todo', 'favorite', 'loading'])
+    const loadingMark = markedRow.querySelector('[data-state="ongoing"]')!
+    const rowActions = markedRow.querySelector('[class*="rowActions"]')!
+    expect(loadingMark.compareDocumentPosition(rowActions) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the loading ring stays rightmost among the resting icons, before the hover actions').toBeTruthy()
   })
 
   it('annotates a sandbox-escalation approval on the session row: amber dot + shield mark + its own status text; plain approvals keep the unadorned row', async () => {
@@ -1990,6 +2015,63 @@ describe('enhanced workspace browser', () => {
     expect(root.style.marginRight).toBe('-26px')
     await act(async () => { hoverRoot.unmount() })
     holder.remove()
+  })
+
+  it('re-syncs the row anchor extension when the label slot resizes or the pointer enters the row', async () => {
+    const callbacks: Array<() => void> = []
+    const observed: Element[] = []
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(callback: () => void) { callbacks.push(callback) }
+      observe(target: Element) { observed.push(target) }
+      unobserve() {}
+      disconnect() {}
+    })
+    const row = document.createElement('div')
+    row.setAttribute('role', 'treeitem')
+    const bed = document.createElement('span')
+    const root = document.createElement('span')
+    row.appendChild(bed)
+    bed.appendChild(root)
+    const holder = document.createElement('div')
+    document.body.appendChild(holder)
+    holder.appendChild(row)
+    const rowRect = { left: 12, top: 293, right: 268, bottom: 323, width: 256, height: 30 } as DOMRect
+    // Plain mutable object: the test moves the label slot between syncs
+    // (trailing badge added, resting indicator hidden on hover, etc.).
+    const bedRect: { left: number; top: number; right: number; bottom: number; width: number; height: number } = { left: 60, top: 300, right: 212, bottom: 316, width: 152, height: 16 }
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue(rowRect)
+    vi.spyOn(bed, 'getBoundingClientRect').mockReturnValue(bedRect as DOMRect)
+    const hoverRoot = createRoot(root)
+    try {
+      await act(async () => {
+        hoverRoot.render(
+          <HoverRowAnchorSync><span>标签</span></HoverRowAnchorSync>,
+        )
+      })
+      expect(root.style.marginRight).toBe('-56px')
+      expect(observed, 'observes both the row and the label slot').toContain(row)
+      expect(observed).toContain(bed)
+      // The label slot widens (e.g. a trailing badge disappears / the
+      // resting indicator is hidden on hover): the anchor extension must
+      // shrink with it, otherwise the card's left edge drifts.
+      bedRect.right = 228
+      bedRect.width = 168
+      await act(async () => { callbacks.forEach(callback => { callback() }) })
+      expect(root.style.marginRight, 'right extension follows the resized label slot').toBe('-40px')
+      expect(root.style.paddingRight).toBe('40px')
+      // The pointer enters the row before the next observer delivery:
+      // sync synchronously so a warm-group open uses the current box.
+      bedRect.right = 212
+      bedRect.width = 152
+      await act(async () => {
+        row.dispatchEvent(new Event('pointerover', { bubbles: true }))
+      })
+      expect(root.style.marginRight, 'pointerover syncs the anchor before the card opens').toBe('-56px')
+    } finally {
+      await act(async () => { hoverRoot.unmount() })
+      holder.remove()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('marks every collapsed ancestor dir on the path to the current session, level by level', async () => {

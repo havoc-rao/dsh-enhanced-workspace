@@ -82,25 +82,33 @@ type HoverTranslate = EnhancedWorkspaceBrowserProps['t']
  * card still opens from the label — the primitive's pointer handlers sit
  * on the root span and fire via bubbling from its descendants. Local
  * fallback rows anchor the row itself: the guard finds no nested
- * `[role="treeitem"]` and leaves them untouched. Re-measures on window
- * resize (sidebar expand/collapse); the inline styles are applied to an
- * element whose `style` React never diffs, so they survive re-renders.
+ * `[role="treeitem"]` and leaves them untouched. The label slot is NOT a
+ * fixed box: trailing badges (TODO / favorite / escalation), the workspace
+ * terminal + git pills, row actions, and the resting indicator (which the
+ * framework hides with `display: none` on row hover) all change its width
+ * without remounting the row. The extension is therefore re-measured when
+ * the row or label slot resizes (ResizeObserver), when the pointer enters
+ * the row (before the card can open on a hover), and on window resize;
+ * measuring only at mount left the anchor right edge stale by the width of
+ * whatever changed, shifting the card left or right between rows. The
+ * inline styles are applied to an element whose `style` React never diffs,
+ * so they survive re-renders.
  */
 export function HoverRowAnchorSync({ children }: { children: ReactNode }): ReactNode {
   const anchorRef = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
+    const root = anchorRef.current?.parentElement
+    if (root === null || root === undefined) return
+    const parent = root.parentElement
+    const bed = parent?.hasAttribute('data-dsw-enh-hover-boundary') ? parent.parentElement : parent
+    const row = bed?.parentElement
+    if (bed === null || bed === undefined || row === null || row === undefined) return
+    // fileTreeUi rows only: the label slot sits inside the framework's
+    // row (the single `[role="treeitem"]`); the fallback rows anchor the
+    // row itself (bed IS the treeitem and its parent is a plain
+    // container, not another treeitem).
+    if (!row.matches('[role="treeitem"]')) return
     const sync = (): void => {
-      const root = anchorRef.current?.parentElement
-      if (root === null || root === undefined) return
-      const parent = root.parentElement
-      const bed = parent?.hasAttribute('data-dsw-enh-hover-boundary') ? parent.parentElement : parent
-      const row = bed?.parentElement
-      if (bed === null || bed === undefined || row === null || row === undefined) return
-      // fileTreeUi rows only: the label slot sits inside the framework's
-      // row (the single `[role="treeitem"]`); the fallback rows anchor the
-      // row itself (bed IS the treeitem and its parent is a plain
-      // container, not another treeitem).
-      if (!row.matches('[role="treeitem"]')) return
       const bedRect = bed.getBoundingClientRect()
       const rowRect = row.getBoundingClientRect()
       if (bedRect.width === 0 && bedRect.height === 0) return
@@ -128,10 +136,23 @@ export function HoverRowAnchorSync({ children }: { children: ReactNode }): React
       root.style.pointerEvents = 'none'
     }
     sync()
-    // The row box changes when the sidebar expands/collapses; keep the
-    // extension current while the row is mounted.
+    // The label slot resizes when trailing badges / actions / the resting
+    // indicator (hidden on hover) or the sidebar width change; the row
+    // itself resizes on layout changes. Re-measure before the next paint
+    // whenever either box moves.
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync)
+    observer?.observe(row)
+    observer?.observe(bed)
+    // Hover reveals the actions / hides the resting indicator in the same
+    // frame the pointer enters; sync before the primitive's React handler
+    // opens the card so a warm-group open never paints a stale anchor.
+    row.addEventListener('pointerover', sync, true)
     window.addEventListener('resize', sync)
-    return () => { window.removeEventListener('resize', sync) }
+    return () => {
+      observer?.disconnect()
+      row.removeEventListener('pointerover', sync, true)
+      window.removeEventListener('resize', sync)
+    }
   }, [])
   // A real block box over the anchor's padded content area: the card opens
   // from anywhere on the row (not just the label glyphs), and the box is

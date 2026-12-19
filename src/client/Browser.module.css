@@ -608,6 +608,31 @@
   flex: none;
 }
 
+/* Native sidebar posture for expandable folder/workspace/repo rows in the
+   built-in fallback path: the leading folder icon is the resting indicator;
+   the triangle chevron replaces it only while the row is hovered. The
+   fileTreeUi framework path gets the same swap through
+   `swapChevronOnHover` on the row model. */
+.folderRow > .chevron,
+.workspaceRow > .chevron,
+.repoRow > .chevron {
+  display: none;
+}
+
+@media (hover: hover) {
+  .folderRow:hover > .chevron,
+  .workspaceRow:hover > .chevron,
+  .repoRow:hover > .chevron {
+    display: inline-flex;
+  }
+
+  .folderRow:hover > .rowGlyph,
+  .workspaceRow:hover > .rowGlyph,
+  .repoRow:hover > .rowGlyph {
+    display: none;
+  }
+}
+
 .arrow {
   color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9));
   transition: transform 120ms ease;
@@ -879,28 +904,19 @@
 
 /* StateDot is an inline-block glyph; keep its wrapper a flex box so the
    baseline/descender space of a line box cannot push the loading ring above
-   the adjacent TODO lettermark. */
+   the adjacent TODO lettermark. flex:none keeps it from shrinking in the
+   trailing icon rows. */
 .rowBusyState {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex: none;
 }
 
 .sessionList {
   display: flex;
   flex-direction: column;
   gap: 1px;
-}
-
-/* Session rows: a fixed 16px status slot at the row head holds the built-in
- * StateDot (pixel-chase loading animation for ongoing sessions); idle rows
- * keep the empty slot so titles stay aligned. */
-.sessionStatusSlot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  flex: none;
 }
 
 /* Dir-level activity sync: a dir holding the current session — expanded or
