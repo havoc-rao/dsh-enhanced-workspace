@@ -166,7 +166,7 @@ describe('RecentsPanel', () => {
     expect(document.activeElement).toBe(input)
   })
 
-  it('expands sessions, shows markers, and opens sessions/workspaces/new sessions', async () => {
+  it('expands/collapses sessions from the workspace row, shows markers, and opens sessions/new sessions', async () => {
     const { open, startSession } = await renderPanel()
     act(() => {
       instance.actions.setSessionFavorite('s-today-1', true)
@@ -177,15 +177,26 @@ describe('RecentsPanel', () => {
     expect(container.textContent).toContain('Alpha 计划')
     expect(container.querySelector('[data-session-favorite="true"]')).not.toBeNull()
     expect(container.querySelector('[data-session-todo="true"]')).not.toBeNull()
+    expect(open).not.toHaveBeenCalled()
+
+    click(buttonByLabel('收起「今日项目」的会话')!)
+    expect(container.textContent).not.toContain('今日会话')
+    expect(open).not.toHaveBeenCalled()
+
+    click(buttonByLabel('展开「今日项目」的会话')!)
+    expect(container.textContent).toContain('Alpha 计划')
 
     click(buttonByText('Alpha 计划')!)
     expect(open).toHaveBeenCalledWith('s-today-2')
-
-    click(buttonByLabel('打开「今日项目」最近的会话')!)
-    expect(open).toHaveBeenCalledWith('s-today-1')
+    expect(open).toHaveBeenCalledTimes(1)
 
     click(buttonByLabel('在「今日项目」中新建会话')!)
     expect(startSession).toHaveBeenCalledWith('w-today')
+
+    click(buttonByLabel('展开「更早项目 B」的会话')!)
+    expect(container.textContent).toContain('暂无会话')
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(startSession).toHaveBeenCalledTimes(1)
   })
 
   it('searches workspace titles/paths and session titles, auto-expanding matches', async () => {

@@ -216,7 +216,6 @@
   background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 10%, transparent);
 }
 
-.expandButton,
 .rowAction {
   display: inline-flex;
   align-items: center;
@@ -232,13 +231,12 @@
   cursor: pointer;
 }
 
-.expandButton:hover,
 .rowAction:hover {
   background: var(--dsw-alias-interactive-bg-hover, rgba(128, 128, 128, 0.15));
   color: var(--dsw-alias-label-primary, inherit);
 }
 
-.workspaceOpen {
+.workspaceToggle {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -251,6 +249,20 @@
   font: inherit;
   text-align: left;
   cursor: pointer;
+}
+
+.toggleChevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  color: var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9));
+}
+
+.workspaceRow:hover .toggleChevron,
+.workspaceRow:focus-within .toggleChevron {
+  color: var(--dsw-alias-label-primary, inherit);
 }
 
 .folderIcon {

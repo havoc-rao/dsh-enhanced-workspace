@@ -39,7 +39,6 @@ import {
   searchRecentWorkspaces,
   sessionStatusDot,
   sessionStatusTableOf,
-  type RecentsNode,
   type RecentsTimeBucket,
   type SessionNode,
   type SessionStatusDot,
@@ -286,20 +285,6 @@ export function RecentsPanel({
       return next
     })
   }
-  const openWorkspace = (node: RecentsNode, visibleSessions: readonly SessionNode[]): void => {
-    // "Latest session" is by activity, independent of the manual-order view
-    // setting that may order the visible session list.
-    const target = visibleSessions.reduce<SessionNode | undefined>((latest, session) => {
-      if (session.archived) return latest
-      if (latest === undefined || session.updatedAt > latest.updatedAt) return session
-      return latest
-    }, undefined)
-    if (target !== undefined) {
-      open(target.id)
-      return
-    }
-    if (node.workspaceId !== undefined) startSession(node.workspaceId)
-  }
   const openSession = (session: SessionNode): void => {
     if (!session.archived) open(session.id)
   }
@@ -382,7 +367,7 @@ export function RecentsPanel({
                           <div className={`${css.workspaceRow} ${node.containsCurrent ? css.current : ''}`}>
                             <button
                               type="button"
-                              className={css.expandButton}
+                              className={css.workspaceToggle}
                               aria-expanded={expanded}
                               aria-label={t(
                                 expanded ? 'recentsPanelCollapse' : 'recentsPanelExpand',
@@ -390,16 +375,11 @@ export function RecentsPanel({
                               )}
                               onClick={() => { toggleExpanded(node.key) }}
                             >
-                              {expanded
-                                ? <IconChevronDownOutlineRegular size={14} />
-                                : <IconChevronRightOutlineRegular size={14} />}
-                            </button>
-                            <button
-                              type="button"
-                              className={css.workspaceOpen}
-                              aria-label={t('recentsPanelOpenWorkspace', { name: node.label })}
-                              onClick={() => { openWorkspace(node, visibleSessions) }}
-                            >
+                              <span className={css.toggleChevron} aria-hidden="true">
+                                {expanded
+                                  ? <IconChevronDownOutlineRegular size={14} />
+                                  : <IconChevronRightOutlineRegular size={14} />}
+                              </span>
                               <IconFolderOpenRegular size={16} className={css.folderIcon} />
                               <span className={css.workspaceName}>{node.label}</span>
                               {node.cwd !== undefined && (
