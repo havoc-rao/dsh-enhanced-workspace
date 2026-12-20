@@ -360,7 +360,13 @@ describe('RecentsPanel', () => {
       instance.actions.moveWorkspaceIn(W('w-today'), folder.folderId)
       instance.actions.setFolderExpanded(folder.folderId, true)
     })
-    click(buttonByText(zh.markFilterAll)!)
+    const recentsView = buttonByText(zh.recents)!
+    const allView = buttonByText(zh.markFilterAll)!
+    expect(recentsView.getAttribute('aria-pressed')).toBe('true')
+    expect(allView.getAttribute('aria-pressed')).toBe('false')
+    click(allView)
+    expect(recentsView.getAttribute('aria-pressed')).toBe('false')
+    expect(allView.getAttribute('aria-pressed')).toBe('true')
     expect(container.querySelector('h1')?.textContent).toBe(zh.markFilterAll)
     expect(container.textContent).toContain('产品组')
     expect(container.textContent).toContain('今日项目')

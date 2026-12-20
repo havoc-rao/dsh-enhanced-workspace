@@ -247,19 +247,22 @@ export function RecentsPanel({
     <section className={css.panel} aria-label={t('recents')}>
       <div className={css.inner}>
         <header className={css.header}>
-          <button
-            type="button"
-            className={css.backButton}
-            onClick={closeRecents}
-            title={t('recentsPanelBackHint')}
-          >
-            <IconChevronLeftOutlineRegular size={16} />
-            <span>{t('recentsPanelBack')}</span>
-          </button>
-          <div className={css.titleRow}>
-            <div className={css.heading}>
-              <h1 className={css.title}>{title}</h1>
-              <p className={css.subtitle}>{subtitle}</p>
+          <div className={css.headerRow}>
+            <div className={css.lead}>
+              <button
+                type="button"
+                className={css.backButton}
+                onClick={closeRecents}
+                title={t('recentsPanelBackHint')}
+              >
+                <IconChevronLeftOutlineRegular size={16} />
+                <span>{t('recentsPanelBack')}</span>
+              </button>
+              <span className={css.headerDivider} aria-hidden="true" />
+              <div className={css.heading}>
+                <h1 className={css.title}>{title}</h1>
+                <p className={css.subtitle}>{subtitle}</p>
+              </div>
             </div>
             <div className={css.controls}>
               <div className={css.viewSwitch} role="group" aria-label={t('recentsPanelViewAria')}>
@@ -280,49 +283,53 @@ export function RecentsPanel({
                   {t('markFilterAll')}
                 </button>
               </div>
-              <div className={css.searchField}>
-                <IconSearchOutlineRegular className={css.searchIcon} size={16} />
-                <input
-                  ref={searchRef}
-                  className={css.searchInput}
-                  type="search"
-                  value={query}
-                  onChange={event => {
-                    // A new query re-expands every matching row (collapse state is per query).
-                    setQuery(event.target.value)
-                    setSearchCollapsedIds(new Set())
-                  }}
-                  placeholder={t('recentsPanelSearchPlaceholder')}
-                  aria-label={t('recentsPanelSearchAria')}
-                  autoComplete="off"
-                  spellCheck={false}
-                />
-                <button
-                  type="button"
-                  className={`${css.searchClear} ${query === '' ? css.searchClearHidden : ''}`}
-                  aria-label={t('recentsPanelClearSearch')}
-                  tabIndex={query === '' ? -1 : 0}
-                  onClick={() => {
-                    setQuery('')
-                    setSearchCollapsedIds(new Set())
-                    searchRef.current?.focus()
-                  }}
-                >
-                  <IconCloseOutlineRegular size={12} />
-                </button>
+              <div className={css.searchGroup}>
+                <div className={css.searchField}>
+                  <IconSearchOutlineRegular className={css.searchIcon} size={16} />
+                  <input
+                    ref={searchRef}
+                    className={css.searchInput}
+                    type="search"
+                    value={query}
+                    onChange={event => {
+                      // A new query re-expands every matching row (collapse state is per query).
+                      setQuery(event.target.value)
+                      setSearchCollapsedIds(new Set())
+                    }}
+                    placeholder={t('recentsPanelSearchPlaceholder')}
+                    aria-label={t('recentsPanelSearchAria')}
+                    autoComplete="off"
+                    spellCheck={false}
+                  />
+                  <button
+                    type="button"
+                    className={`${css.searchClear} ${query === '' ? css.searchClearHidden : ''}`}
+                    aria-label={t('recentsPanelClearSearch')}
+                    tabIndex={query === '' ? -1 : 0}
+                    onClick={() => {
+                      setQuery('')
+                      setSearchCollapsedIds(new Set())
+                      searchRef.current?.focus()
+                    }}
+                  >
+                    <IconCloseOutlineRegular size={12} />
+                  </button>
+                </div>
+                <div className={css.viewOptionsSlot}>
+                  <ViewOptionsMenu
+                    groupBy={state.groupBy}
+                    orderBy={state.orderBy}
+                    markFilter={markFilter}
+                    archivedFilter={archivedFilter}
+                    onMarkFilterPick={viewState.setMarkFilter}
+                    onArchivedFilterPick={filter => actions.setArchivedFilter(filter)}
+                    onGroupPick={mode => actions.setGroupBy(mode)}
+                    onOrderPick={mode => actions.setOrderBy(mode)}
+                    showLayout={panelView === 'all'}
+                    t={t}
+                  />
+                </div>
               </div>
-              <ViewOptionsMenu
-                groupBy={state.groupBy}
-                orderBy={state.orderBy}
-                markFilter={markFilter}
-                archivedFilter={archivedFilter}
-                onMarkFilterPick={viewState.setMarkFilter}
-                onArchivedFilterPick={filter => actions.setArchivedFilter(filter)}
-                onGroupPick={mode => actions.setGroupBy(mode)}
-                onOrderPick={mode => actions.setOrderBy(mode)}
-                showLayout={panelView === 'all'}
-                t={t}
-              />
             </div>
           </div>
           {(markFilter !== 'all' || archivedFilter !== 'default') && (
