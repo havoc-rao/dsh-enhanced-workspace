@@ -13,7 +13,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
-import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import { RecentsPanel, type RecentsPanelProps } from '../src/client/RecentsPanel.tsx'
 import { zh } from '../src/client/locales.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
@@ -112,11 +112,24 @@ function buttonByText(text: string): HTMLButtonElement | undefined {
     .find(button => button.textContent?.includes(text) === true)
 }
 
-async function renderPanel(): Promise<{
+async function renderPanel(options: {
+  sessions?: readonly SessionSummary[]
+  statuses?: SessionStatusSnapshot
+} = {}): Promise<{
   open: ReturnType<typeof vi.fn>
   startSession: ReturnType<typeof vi.fn>
   closeRecents: ReturnType<typeof vi.fn>
 }> {
+  const sessions = options.sessions ?? SESSIONS
+  const sessionsState: SessionListState = options.sessions === undefined
+    ? SESSIONS_STATE
+    : {
+      ids: sessions.map(session => session.id),
+      byId: Object.fromEntries(sessions.map(session => [session.id, session])),
+      phase: 'ready',
+      projectionsBySession: {},
+    }
+  const statuses = options.statuses ?? EMPTY_STATUS
   container = document.createElement('div')
   document.body.appendChild(container)
   root = createRoot(container)
@@ -126,8 +139,8 @@ async function renderPanel(): Promise<{
   const closeRecents = vi.fn()
   const props = {
     useWorkspaces: (selector: (snapshot: typeof WORKSPACES_STATE) => unknown) => selector(WORKSPACES_STATE),
-    useSessions: (selector: (snapshot: SessionListState) => unknown) => selector(SESSIONS_STATE),
-    useSessionStatus: (selector: (snapshot: SessionStatusSnapshot) => unknown) => selector(EMPTY_STATUS),
+    useSessions: (selector: (snapshot: SessionListState) => unknown) => selector(sessionsState),
+    useSessionStatus: (selector: (snapshot: SessionStatusSnapshot) => unknown) => selector(statuses),
     useStore: (selector: (snapshot: EnhancedWorkspaceState) => unknown) =>
       useSyncExternalStore(instance.store.subscribe, () => selector(instance.store.getSnapshot())),
     actions: instance.actions,
@@ -244,5 +257,50 @@ describe('RecentsPanel', () => {
     expect(archived?.getAttribute('title')).toBe('已归档的会话暂时无法查看，请取消归档后查看')
     click(archived!)
     expect(open).not.toHaveBeenCalled()
+  })
+
+  it('renders nonzero status chips per workspace row, splitting approvals from other pending states', async () => {
+    const sessions = SESSIONS.map(session => session.id === S('s-yesterday')
+      ? { ...session, running: true }
+      : session)
+    const statuses: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
+      [S('s-today-1'), {
+        running: false,
+        pendingInteraction: { key: 'approval:1', kind: 'approval', sessionId: S('s-today-1') },
+        completionUnread: false,
+        completionFailed: false,
+      }],
+      [S('s-today-2'), {
+        running: false,
+        pendingInteraction: undefined,
+        completionUnread: true,
+        completionFailed: false,
+      }],
+      [S('s-week'), {
+        running: false,
+        pendingInteraction: undefined,
+        completionUnread: true,
+        completionFailed: true,
+      }],
+      [S('s-arch'), {
+        running: false,
+        pendingInteraction: undefined,
+        completionUnread: true,
+        completionFailed: false,
+      }],
+    ])
+    await renderPanel({ sessions, statuses })
+    const chipsOf = (name: string): HTMLElement[] => [
+      ...buttonByLabel(`展开「${name}」的会话`)!.querySelectorAll<HTMLElement>('[data-status-chip]'),
+    ]
+    const today = chipsOf('今日项目')
+    expect(today.map(chip => chip.dataset.statusChip)).toEqual(['approval', 'done'])
+    expect(today.map(chip => chip.textContent)).toEqual(['待审批1', '已完成1'])
+    expect(today[0]?.getAttribute('title')).toBe('1 个会话等待审批')
+    expect(today[1]?.getAttribute('title')).toBe('1 个会话已完成')
+    expect(chipsOf('昨日项目').map(chip => chip.dataset.statusChip)).toEqual(['running'])
+    expect(chipsOf('本周项目').map(chip => chip.dataset.statusChip)).toEqual(['error'])
+    expect(chipsOf('更早项目 A'), 'archived sessions hidden by the default filter carry no chip').toEqual([])
+    expect(chipsOf('更早项目 B'), 'workspaces with no sessions carry no chip').toEqual([])
   })
 })

@@ -198,6 +198,11 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `selectPanel(null)` 回到对话，行尾 `+` 走 `startSession` 新建会话；返回按钮 /
   Esc 也 `selectPanel(null)` 并尽力把焦点还给触发按钮。展开后滚动会话列表时
   工作区行 sticky 吸顶（不透明底色），下一个工作区行顶走它。
+  工作区行右侧用平台 `Tag` 渲染非零状态 chip（待审批 / 待处理 / 运行中 /
+  出错 / 已完成，按优先级排列）：待审批覆盖 approval/escalation、待处理覆盖
+  plan-review/question，已完成/出错沿用未读完成提醒语义；数据由
+  `workspaceStatusChips(node.sessions)` 从面板预填充的可见会话计算，无状态
+  工作区不渲染 chip。侧边栏紧凑行仍保留单状态点，不改成 chip。
   `layout` 已加入插件 `inject`；`main` 槽位注册通过局部最小接口读取
   `ctx.get('layout')` / `ctx.slots`（layout 包不是本仓库直接依赖）。不要改成
   `shell.overlay` 或修改 DSH 源码。设计见

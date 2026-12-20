@@ -312,9 +312,24 @@
   font-size: 11px;
 }
 
-.statusDot {
+.statusChips {
   display: inline-flex;
   align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+.statusChip {
+  display: inline-flex;
+}
+
+.statusChipTag {
+  gap: 4px;
+}
+
+.statusChipCount {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 
 .sessionCount,

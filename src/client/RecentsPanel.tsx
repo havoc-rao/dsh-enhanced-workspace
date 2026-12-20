@@ -18,9 +18,10 @@ import {
   IconPlusOutlineRegular,
   IconSearchOutlineRegular,
   StateDot,
+  Tag,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import type { StateDotState, TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   GlobalStandardProps,
   InjectFace,
@@ -39,10 +40,10 @@ import {
   searchRecentWorkspaces,
   sessionStatusDot,
   sessionStatusTableOf,
+  workspaceStatusChips,
   type RecentsTimeBucket,
   type SessionNode,
-  type SessionStatusDot,
-  type WorkspaceLeaf,
+  type WorkspaceStatusChipKind,
 } from './model.ts'
 import { SessionFavoriteHeart, SessionTodoMark } from './SessionMarks.tsx'
 import type { createEnhancedWorkspaceStore } from './store.ts'
@@ -66,6 +67,24 @@ const BUCKET_KEYS: Readonly<Record<RecentsTimeBucket, EnhancedWorkspaceKey>> = {
   earlier: 'recentsPanelEarlier',
 }
 
+/** Platform Tag tone per workspace status chip. */
+const CHIP_TONES: Readonly<Record<WorkspaceStatusChipKind, TagTone>> = {
+  approval: 'warning',
+  pending: 'warning',
+  running: 'info',
+  error: 'danger',
+  done: 'success',
+}
+
+/** Locale key of each workspace status chip's short label. */
+const CHIP_LABEL_KEYS: Readonly<Record<WorkspaceStatusChipKind, EnhancedWorkspaceKey>> = {
+  approval: 'recentsChipApproval',
+  pending: 'recentsChipPending',
+  running: 'recentsChipRunning',
+  error: 'recentsChipError',
+  done: 'recentsChipDone',
+}
+
 /** Relative-time label using the same buckets as the sidebar's row timestamps. */
 function relativeTimeLabel(
   updatedAt: number,
@@ -83,13 +102,13 @@ function relativeTimeLabel(
   }
 }
 
-/** Highest-priority workspace status dot, mirroring the sidebar rows. */
-function workspaceDotState(status: WorkspaceLeaf['status']): SessionStatusDot | undefined {
-  if ((status.warning ?? 0) > 0) return 'warning'
-  if ((status.ongoing ?? 0) > 0) return 'ongoing'
-  if ((status.error ?? 0) > 0) return 'error'
-  if ((status.done ?? 0) > 0) return 'done'
-  return undefined
+/** Full hover description of one workspace status chip. */
+function statusChipTitle(kind: WorkspaceStatusChipKind, count: number, t: RecentsPanelProps['t']): string {
+  if (kind === 'approval') {
+    return t(count === 1 ? 'workspaceSessionsApprovalOne' : 'workspaceSessionsApprovalOther', { n: count })
+  }
+  const dot: StateDotState = kind === 'running' ? 'ongoing' : kind === 'pending' ? 'warning' : kind
+  return workspaceStatusLabel(dot, count, t)
 }
 
 /** Session-row status dot label (same mapping as the sidebar's session rows). */
@@ -358,8 +377,7 @@ export function RecentsPanel({
                       const expanded = searching
                         ? !searchCollapsedIds.has(node.key)
                         : expandedIds.has(node.key)
-                      const dot = workspaceDotState(node.status)
-                      const dotCount = dot === undefined ? 0 : node.status[dot] ?? 0
+                      const chips = workspaceStatusChips(node.sessions)
                       const hasTodo = visibleSessions.some(session => todoSet.has(session.id))
                       const workspaceId = node.workspaceId
                       return (
@@ -387,15 +405,21 @@ export function RecentsPanel({
                               )}
                               <span className={css.workspaceMeta}>
                                 {hasTodo && <SessionTodoMark label={t('sessionTodo')} />}
-                                {dot !== undefined && (
-                                  <span
-                                    className={css.statusDot}
-                                    title={workspaceStatusLabel(dot, dotCount, t)}
-                                  >
-                                    <StateDot state={dot} />
-                                    <span className={css.visuallyHidden}>
-                                      {workspaceStatusLabel(dot, dotCount, t)}
-                                    </span>
+                                {chips.length > 0 && (
+                                  <span className={css.statusChips}>
+                                    {chips.map(chip => (
+                                      <span
+                                        key={chip.kind}
+                                        className={css.statusChip}
+                                        data-status-chip={chip.kind}
+                                        title={statusChipTitle(chip.kind, chip.count, t)}
+                                      >
+                                        <Tag tone={CHIP_TONES[chip.kind]} className={css.statusChipTag}>
+                                          {t(CHIP_LABEL_KEYS[chip.kind])}
+                                          <span className={css.statusChipCount}>{chip.count}</span>
+                                        </Tag>
+                                      </span>
+                                    ))}
                                   </span>
                                 )}
                                 <span className={css.sessionCount}>

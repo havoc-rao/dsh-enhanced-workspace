@@ -2,12 +2,15 @@ import { describe, expect, it } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import {
   deriveRecentWorkspaces,
   groupRecentWorkspaces,
   recentGroupKey,
   recentsTimeBucket,
   searchRecentWorkspaces,
+  sessionStatusTableOf,
+  workspaceStatusChips,
   type ForestView,
 } from '../src/client/model.ts'
 
@@ -124,5 +127,101 @@ describe('searchRecentWorkspaces', () => {
     expect(searchRecentWorkspaces(rows, '/projects/beta').map(item => item.node.workspaceId))
       .toEqual([W('beta')])
     expect(searchRecentWorkspaces(rows, '不存在')).toEqual([])
+  })
+})
+
+describe('workspaceStatusChips', () => {
+  it('buckets visible sessions into ordered nonzero chips', () => {
+    const base = new Date(2026, 11, 17, 10, 0, 0).getTime()
+    const sessions = sessionState([
+      summary('s-approval', '审批', base),
+      summary('s-escalation', '提权', base),
+      summary('s-question', '提问', base),
+      summary('s-plan', '计划', base),
+      { ...summary('s-running', '运行', base), running: true },
+      summary('s-done', '完成', base),
+      summary('s-failed', '失败', base),
+      summary('s-idle', '空闲', base),
+      { ...summary('s-blank', '空白', base), blank: true, running: true },
+    ])
+    const snapshot: SessionStatusSnapshot = new Map<SessionId, SessionStatus>([
+      [S('s-approval'), {
+        running: false,
+        pendingInteraction: { key: 'approval:1', kind: 'approval', sessionId: S('s-approval') },
+        completionUnread: false,
+        completionFailed: false,
+      }],
+      [S('s-escalation'), {
+        running: false,
+        pendingInteraction: {
+          key: 'approval:2',
+          kind: 'approval',
+          sessionId: S('s-escalation'),
+          reason: 'escalate sandbox to workspace-write: fixture',
+        },
+        completionUnread: false,
+        completionFailed: false,
+      }],
+      [S('s-question'), {
+        running: false,
+        pendingInteraction: { key: 'question:1', kind: 'question', sessionId: S('s-question') },
+        completionUnread: true,
+        completionFailed: false,
+      }],
+      [S('s-plan'), {
+        running: false,
+        // The installed roster declaration only names approval/question;
+        // plan-review is published by the plan package at runtime.
+        pendingInteraction: {
+          key: 'plan:1',
+          kind: 'plan-review',
+          sessionId: S('s-plan'),
+        } as unknown as NonNullable<SessionStatus['pendingInteraction']>,
+        completionUnread: false,
+        completionFailed: false,
+      }],
+      [S('s-done'), {
+        running: false,
+        pendingInteraction: undefined,
+        completionUnread: true,
+        completionFailed: false,
+      }],
+      [S('s-failed'), {
+        running: false,
+        pendingInteraction: undefined,
+        completionUnread: true,
+        completionFailed: true,
+      }],
+    ])
+    const rows = deriveRecentWorkspaces(
+      [workspace('w', '项目', sessions.ids, base)],
+      sessions,
+      {},
+      Infinity,
+      expandedView(['w']),
+      [],
+      sessionStatusTableOf(snapshot),
+    )
+    expect(workspaceStatusChips(rows[0]!.sessions)).toEqual([
+      { kind: 'approval', count: 2 },
+      { kind: 'pending', count: 2 },
+      { kind: 'running', count: 1 },
+      { kind: 'error', count: 1 },
+      { kind: 'done', count: 1 },
+    ])
+  })
+
+  it('returns no chips for idle or empty workspaces', () => {
+    expect(workspaceStatusChips([])).toEqual([])
+    const base = new Date(2026, 11, 17, 10, 0, 0).getTime()
+    const sessions = sessionState([summary('s-idle', '空闲', base)])
+    const rows = deriveRecentWorkspaces(
+      [workspace('w', '项目', sessions.ids, base)],
+      sessions,
+      {},
+      Infinity,
+      expandedView(['w']),
+    )
+    expect(workspaceStatusChips(rows[0]!.sessions)).toEqual([])
   })
 })

@@ -5,6 +5,10 @@
 >
 > 2026-12-19 调整：工作区行（含 chevron、名称与路径）点击改为展开/收起会话，
 > 不再跳转；跳转只由展开后的会话行触发，`+` 仍直接新建会话。
+>
+> 2026-12-20 调整：工作区行右侧的单一状态点改为平台 `Tag` 状态 chip
+> （待审批 / 待处理 / 运行中 / 出错 / 已完成，仅显示非零项，hover 给出完整
+> 计数文案）。
 
 ## 1. 目标
 
@@ -53,8 +57,15 @@
   tooltip `查看全部最近使用（共 N 个）`）、收起全部。按钮带稳定 DOM 标记
   `data-dsh-enhanced-workspace="recents-more"`，供关闭后恢复焦点。
 - 中央页：返回对话按钮（Esc 也可关闭）、标题 + 总数、搜索框（打开时自动聚焦）。
-- 分组按今天 / 昨天 / 过去 7 天 / 更早；每行显示工作区名、路径、状态点、
+- 分组按今天 / 昨天 / 过去 7 天 / 更早；每行显示工作区名、路径、状态 chip、
   TODO 标记、会话数、相对时间（hover 绝对时间）。
+- 状态 chip 用平台 `Tag` 按 tone 着色（运行中 info / 待审批与待处理 warning /
+  出错 danger / 已完成 success），每项显示短标签 + 计数，按 待审批 > 待处理 >
+  运行中 > 出错 > 已完成 排列，只渲染非零项。待审批覆盖
+  approval/escalation，待处理覆盖 plan-review/question，运行中/出错/已完成
+  沿用 `sessionStatusDot` 的语义（已完成与出错仅计未读完成提醒）。chip 数据由
+  `workspaceStatusChips(node.sessions)` 计算，使用面板预填充的可见会话，不随
+  搜索过滤变化；无状态工作区不渲染 chip。
 - 工作区行整行（chevron、图标、名称、路径与元信息）是一个按钮，点击展开/收起
   该工作区的会话列表，不跳转；chevron 只作展开状态指示。行尾 `+` 新建会话；
   没有可见会话的工作区展开后显示「暂无会话」，不会自动新建会话。
@@ -75,7 +86,7 @@
 - `src/client/index.tsx`：共享 store、`layout` 注入、`openRecents`/`closeRecents`、
   `main` 槽位注册。
 - `src/client/Browser.tsx`：两套 recents header（内置行与 fileTreeUi 路径）接入入口。
-- `src/client/model.ts`：时间分组/搜索纯函数。
+- `src/client/model.ts`：时间分组/搜索纯函数与 `workspaceStatusChips` 状态聚合。
 - `src/client/locales.ts`：中英文案。
 - `tests/recents-panel.spec.ts`、`tests/recents-panel.client.spec.tsx`、
   `tests/browser.client.spec.tsx`：纯函数、组件行为、侧边栏入口。
@@ -85,3 +96,4 @@
 - 不把完整列表放进左侧栏，也不使用 `shell.overlay` 模态框。
 - 不继承侧边栏的瞬态搜索词 / 标记筛选（它们生效时侧边栏 recents 本来就不渲染）。
 - 不新增 command palette 入口；不改变 recents 的排序/时间戳更新语义。
+- 不改侧边栏紧凑行的单状态点（仍为单点 + hover 计数），chip 只用于完整页。

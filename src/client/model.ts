@@ -1473,6 +1473,68 @@ export function workspaceSessionStatus(
   return counts
 }
 
+/** One nonzero status bucket of the complete recents panel's workspace chips. */
+export interface WorkspaceStatusChip {
+  kind: WorkspaceStatusChipKind
+  count: number
+}
+
+/**
+ * Chip buckets shown on a complete-recents workspace row: pending
+ * interactions split into approvals/escalations and plan reviews/questions,
+ * then live activity, failed completion reminders, and unread completion
+ * reminders.
+ */
+export type WorkspaceStatusChipKind = 'approval' | 'pending' | 'running' | 'error' | 'done'
+
+/** Fixed display order of the recents panel's status chips: attention first. */
+export const WORKSPACE_STATUS_CHIP_ORDER: readonly WorkspaceStatusChipKind[] = [
+  'approval', 'pending', 'running', 'error', 'done',
+]
+
+/**
+ * Bucket a workspace's visible sessions into the complete recents panel's
+ * status chips. Each session lands in exactly one bucket following
+ * `sessionStatusDot`'s outranking — pending interaction (approvals/escalations
+ * as `approval`, plan reviews/questions as `pending`) > own/subagent activity
+ * (`running`) > completion reminder (`error` when failed, else `done`); idle
+ * and blank sessions count nowhere, and zero-count buckets are omitted.
+ * @param sessions - the workspace's visible session rows (the panel pre-fills
+ *   them for every active workspace even while the group renders collapsed).
+ * @returns nonzero chips in display order.
+ */
+export function workspaceStatusChips(sessions: readonly SessionNode[]): WorkspaceStatusChip[] {
+  const counts: Record<WorkspaceStatusChipKind, number> = {
+    approval: 0,
+    pending: 0,
+    running: 0,
+    error: 0,
+    done: 0,
+  }
+  for (const session of sessions) {
+    if (session.blank) continue
+    if (session.pendingInteraction !== undefined) {
+      if (session.pendingInteraction === 'approval' || session.pendingInteraction === 'escalation') {
+        counts.approval += 1
+      } else {
+        counts.pending += 1
+      }
+      continue
+    }
+    if (session.running || session.runningSubagentCount > 0) {
+      counts.running += 1
+      continue
+    }
+    if (session.completed) {
+      if (session.failed === true) counts.error += 1
+      else counts.done += 1
+    }
+  }
+  return WORKSPACE_STATUS_CHIP_ORDER
+    .filter(kind => counts[kind] > 0)
+    .map(kind => ({ kind, count: counts[kind] }))
+}
+
 /**
  * Build one workspace leaf row: its visible members (archived / blank /
  * subagent rows filtered), the group expansion from the view, the stored
