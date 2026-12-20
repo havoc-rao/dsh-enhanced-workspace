@@ -40,6 +40,7 @@ import { DIRECTORY_FLOW_SLOT, type EnhancedDirectoryFlowOwnerProps } from '../sr
 import { zh } from '../src/client/locales.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
+import { createSharedViewState } from '../src/client/view-state.ts'
 
 // ── 从真实 client bundle 里装载真正的 UiSession ────────────────────────
 interface LoaderRecord {
@@ -156,6 +157,7 @@ function makeProps(
     useStore: (selector: (snapshot: EnhancedWorkspaceState) => unknown) =>
       useSyncExternalStore(instance.store.subscribe, () => selector(instance.getSnapshot() as EnhancedWorkspaceState)),
     actions: instance.actions,
+    viewState: createSharedViewState(),
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(false),
     useFileTreeUi: (selector: (value: unknown) => unknown) => selector(undefined),

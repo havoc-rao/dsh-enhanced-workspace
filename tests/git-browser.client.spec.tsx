@@ -19,6 +19,7 @@ import { WorkspaceHoverContent } from '../src/client/HoverCards.tsx'
 import { DIRECTORY_FLOW_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
 import { zh } from '../src/client/locales.ts'
 import { createEnhancedWorkspaceStore, type EnhancedWorkspaceState } from '../src/client/store.ts'
+import { createSharedViewState } from '../src/client/view-state.ts'
 import type { GitProbeResultJSON, RemoteGitMarker } from '../src/shared/git.ts'
 // Type-only: the fileTreeUi v2 seat (this spec keeps the missing-provider
 // posture — built-in session rows; the service-path spec lives in
@@ -155,6 +156,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = PROBE, markers: 
     useStore: (selector: (snapshot: EnhancedWorkspaceState) => unknown) =>
       useSyncExternalStore(instance.store.subscribe, () => selector(instance.store.getSnapshot())),
     actions: instance.actions,
+    viewState: createSharedViewState(),
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(false),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(undefined),

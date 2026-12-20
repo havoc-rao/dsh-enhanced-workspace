@@ -68,6 +68,7 @@ import { NS, en, zh, type EnhancedWorkspaceKey } from './locales.ts'
 import { createAvailabilityProbe, createGitProbe, createPersistence } from './persistence.ts'
 import { createRemoteGitSource } from './remote-git.ts'
 import { createEnhancedWorkspaceStore } from './store.ts'
+import { createSharedViewState } from './view-state.ts'
 import { createWorkspaceTerminalSource } from './workspace-terminals.tsx'
 import { relocateWorkspaceThroughService } from './workspace-relocate.ts'
 
@@ -284,6 +285,11 @@ export function apply(ctx: ClientContext): void {
   const readFileTreeUi = createFileTreeUiResolver(() => ctx.get(FILE_TREE_UI_SERVICE))
 
   const workspaceTerminals = createWorkspaceTerminalSource(ctx)
+  // Transient view state shared by the sidebar browser and the complete
+  // recents panel: the mark filter stays session-scoped (never persisted)
+  // while both seats read and write the same selection, and the panel's
+  // list mode survives close/reopen until reload.
+  const viewState = createSharedViewState()
 
   // One store instance per plugin lifecycle, shared by the sidebar browser
   // and the complete recents panel (both root-scope seats). Hydration and
@@ -326,6 +332,7 @@ export function apply(ctx: ClientContext): void {
 
   const injected = (): EnhancedWorkspaceInjected => ({
     workspaceTerminals,
+    viewState,
     // Picking-share hooks compartment: the renderer binds `directoryFlow`
     // into the `useDirectoryFlow` selector hook on the browser props, so the
     // add entry reacts to the hole's occupancy (hide nothing, but switch
@@ -440,6 +447,9 @@ export function apply(ctx: ClientContext): void {
         open: (sessionId) => { ctx.uiWorkspace.openSession(sessionId) },
         startSession: (workspaceId) => { ctx.uiWorkspace.startSession(workspaceId) },
         closeRecents,
+        viewState,
+        probeGit,
+        remoteGit,
       }),
       locale: NS,
       registrant: 'dsh-enhanced-workspace',

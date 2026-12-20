@@ -3,12 +3,15 @@
  * plugin-owned `main` panel key. It reuses the sidebar's recency derivation
  * without the five-row budget: every active Workspace sorted by the same
  * score, grouped by calendar day, with a local search over Workspace titles,
- * paths, and visible Session titles. Opening a Session/Workspace uses the
- * shared navigation actions, which reveal the Conversation panel again.
+ * paths, and visible Session titles. The header shares the sidebar's view
+ * options (grouping / ordering / archived filter / mark filter) and can
+ * switch to the sidebar's "All" workspace tree. Opening a Session/Workspace
+ * uses the shared navigation actions, which reveal the Conversation panel
+ * again.
  * @module dsh-enhanced-workspace/client/RecentsPanel
  */
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import {
   IconChevronDownOutlineRegular,
   IconChevronLeftOutlineRegular,
@@ -17,36 +20,32 @@ import {
   IconFolderOpenRegular,
   IconPlusOutlineRegular,
   IconSearchOutlineRegular,
-  StateDot,
-  Tag,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
-import type { StateDotState, TagTone } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {
   GlobalStandardProps,
   InjectFace,
   PropsLocale,
   PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots/client'
-import { activeWorkspaces, archivedWorkspaceIdSet } from './archive.ts'
+import { AllWorkspacesView } from './AllWorkspacesView.tsx'
+import { activeWorkspaces, archivedWorkspaceIdSet, scopedWorkspaces } from './archive.ts'
 import type { RecentsPanelInjected } from './contract.ts'
-import { workspaceStatusLabel } from './HoverCards.tsx'
 import { NS, type EnhancedWorkspaceKey } from './locales.ts'
+import { deriveMarkedWorkspaceIds, type MarkFilter } from './mark-filter.ts'
 import {
   deriveRecentWorkspaces,
   groupRecentWorkspaces,
   recentGroupKey,
-  relativeTime,
   searchRecentWorkspaces,
-  sessionStatusDot,
   sessionStatusTableOf,
-  workspaceStatusChips,
   type RecentsTimeBucket,
   type SessionNode,
-  type WorkspaceStatusChipKind,
 } from './model.ts'
-import { SessionFavoriteHeart, SessionTodoMark } from './SessionMarks.tsx'
+import { relativeTimeLabel, SessionItem, StatusChips } from './RecentsRows.tsx'
+import { SessionTodoMark } from './SessionMarks.tsx'
 import type { createEnhancedWorkspaceStore } from './store.ts'
+import { ViewOptionsMenu } from './ViewOptionsMenu.tsx'
 import css from './RecentsPanel.module.css'
 
 /** Full props of the complete recents panel (main slot occupant). */
@@ -67,140 +66,35 @@ const BUCKET_KEYS: Readonly<Record<RecentsTimeBucket, EnhancedWorkspaceKey>> = {
   earlier: 'recentsPanelEarlier',
 }
 
-/** Platform Tag tone per workspace status chip. */
-const CHIP_TONES: Readonly<Record<WorkspaceStatusChipKind, TagTone>> = {
-  approval: 'warning',
-  pending: 'warning',
-  running: 'info',
-  error: 'danger',
-  done: 'success',
-}
-
-/** Locale key of each workspace status chip's short label. */
-const CHIP_LABEL_KEYS: Readonly<Record<WorkspaceStatusChipKind, EnhancedWorkspaceKey>> = {
-  approval: 'recentsChipApproval',
-  pending: 'recentsChipPending',
-  running: 'recentsChipRunning',
-  error: 'recentsChipError',
-  done: 'recentsChipDone',
-}
-
-/** Relative-time label using the same buckets as the sidebar's row timestamps. */
-function relativeTimeLabel(
-  updatedAt: number,
-  now: number,
-  t: RecentsPanelProps['t'],
-): string {
-  const { unit, n } = relativeTime(updatedAt, now)
-  switch (unit) {
-    case 'now': return t('timeNow')
-    case 'minutes': return t('timeMinutes', { n })
-    case 'hours': return t('timeHours', { n })
-    case 'days': return t('timeDays', { n })
-    case 'months': return t('timeMonths', { n })
-    case 'years': return t('timeYears', { n })
+/** Short label of the active workspace mark filter. */
+function markFilterLabel(filter: MarkFilter, t: RecentsPanelProps['t']): string {
+  switch (filter) {
+    case 'todo': return t('markFilterTodo')
+    case 'favorite': return t('markFilterFavorite')
+    case 'archived': return t('markFilterArchived')
+    default: return t('markFilterAll')
   }
-}
-
-/** Full hover description of one workspace status chip. */
-function statusChipTitle(kind: WorkspaceStatusChipKind, count: number, t: RecentsPanelProps['t']): string {
-  if (kind === 'approval') {
-    return t(count === 1 ? 'workspaceSessionsApprovalOne' : 'workspaceSessionsApprovalOther', { n: count })
-  }
-  const dot: StateDotState = kind === 'running' ? 'ongoing' : kind === 'pending' ? 'warning' : kind
-  return workspaceStatusLabel(dot, count, t)
-}
-
-/** Session-row status dot label (same mapping as the sidebar's session rows). */
-function sessionDotLabel(session: SessionNode, dot: StateDotState, t: RecentsPanelProps['t']): string {
-  if (dot === 'warning') {
-    return session.pendingInteraction === 'escalation'
-      ? t('sessionStatusEscalation')
-      : t('sessionStatusWarning')
-  }
-  if (dot === 'ongoing') return t('sessionStatusOngoing')
-  if (dot === 'error') return t('sessionStatusFailed')
-  return t('sessionStatusDone')
-}
-
-/** One session row inside an expanded workspace group. */
-function SessionItem(props: {
-  session: SessionNode
-  favorite: boolean
-  todo: boolean
-  now: number
-  t: RecentsPanelProps['t']
-  onOpen: (session: SessionNode) => void
-}): ReactNode {
-  const { session, favorite, todo, now, t, onOpen } = props
-  const dot = sessionStatusDot({
-    pendingInteraction: session.pendingInteraction,
-    running: session.running,
-    runningSubagentCount: session.runningSubagentCount,
-    completed: session.completed,
-    failed: session.failed === true,
-    blank: session.blank,
-  })
-  const dotLabel = dot === undefined ? undefined : sessionDotLabel(session, dot, t)
-  const content = (
-    <>
-      <span className={css.sessionDot} aria-hidden={dot === undefined ? true : undefined}>
-        {dot !== undefined && <StateDot state={dot} />}
-        {dotLabel !== undefined && <span className={css.visuallyHidden}>{dotLabel}</span>}
-      </span>
-      <span className={css.sessionTitle}>{session.blank ? t('newSession') : session.title}</span>
-      {!session.blank && todo && <SessionTodoMark label={t('sessionTodo')} />}
-      {!session.blank && favorite && <SessionFavoriteHeart label={t('sessionFavorited')} />}
-      {session.archived && <span className={css.archivedBadge}>{t('sessionArchived')}</span>}
-      <time
-        className={css.sessionTime}
-        dateTime={new Date(session.updatedAt).toISOString()}
-        title={new Date(session.updatedAt).toLocaleString()}
-      >
-        {relativeTimeLabel(session.updatedAt, now, t)}
-      </time>
-    </>
-  )
-  if (session.archived) {
-    return (
-      <li>
-        <div
-          className={`${css.sessionRow} ${css.archived} ${session.current ? css.current : ''}`}
-          aria-disabled="true"
-          title={t('archivedSessionNotOpenable')}
-        >
-          {content}
-        </div>
-      </li>
-    )
-  }
-  return (
-    <li>
-      <button
-        type="button"
-        className={`${css.sessionRow} ${session.current ? css.current : ''}`}
-        onClick={() => { onOpen(session) }}
-      >
-        {content}
-      </button>
-    </li>
-  )
 }
 
 /**
  * Complete recently-used Workspaces panel (central area). All active
  * Workspaces are ranked by the sidebar's recency score; rows are grouped by
- * calendar day and filtered by a local search.
+ * calendar day and filtered by a local search. The header carries the shared
+ * view-options menu and a switch to the sidebar's "All" workspace tree.
  */
 export function RecentsPanel({
   useWorkspaces,
   useSessions,
   useSessionStatus,
   useStore,
+  actions,
   t,
   open,
   startSession,
   closeRecents,
+  viewState,
+  probeGit,
+  remoteGit,
 }: RecentsPanelProps): ReactNode {
   const workspaces = useWorkspaces(identity)
   const sessions = useSessions(identity)
@@ -210,6 +104,9 @@ export function RecentsPanel({
     state.completionReadAtById,
     sessions,
   )
+  const shared = useSyncExternalStore(viewState.subscribe, viewState.getSnapshot, viewState.getSnapshot)
+  const markFilter = shared.markFilter
+  const panelView = shared.panelView
   const [query, setQuery] = useState('')
   const [expandedIds, setExpandedIds] = useState<ReadonlySet<string>>(() => new Set())
   const [searchCollapsedIds, setSearchCollapsedIds] = useState<ReadonlySet<string>>(() => new Set())
@@ -242,13 +139,28 @@ export function RecentsPanel({
     () => activeWorkspaces(workspaces.items, archivedIds),
     [workspaces.items, archivedIds],
   )
+  const archivedList = useMemo(
+    () => scopedWorkspaces(workspaces.items, archivedIds, 'archived'),
+    [workspaces.items, archivedIds],
+  )
+  const scopedList = markFilter === 'archived' ? archivedList : activeList
+  const markedWorkspaceIds = useMemo(
+    () => deriveMarkedWorkspaceIds(markFilter, scopedList, sessions, workspaces.archivedSessionIds, state),
+    [markFilter, scopedList, sessions, workspaces.archivedSessionIds, state.todoSessionIds, state.favoriteSessionIds],
+  )
+  const filteredRecentsList = useMemo(
+    () => markedWorkspaceIds === undefined
+      ? scopedList
+      : scopedList.filter(workspace => markedWorkspaceIds.has(workspace.workspaceId)),
+    [scopedList, markedWorkspaceIds],
+  )
   // The panel renders its own expansion state, so populate every leaf's
   // session list up front instead of borrowing the sidebar's expansion keys.
   const recentsView = useMemo(
     () => ({
       folderExpansion: state.folderExpansion,
       groupExpansion: Object.fromEntries(
-        activeList.map(workspace => [recentGroupKey(workspace.workspaceId), true]),
+        filteredRecentsList.map(workspace => [recentGroupKey(workspace.workspaceId), true]),
       ),
       archivedFilter,
       orderBy: state.orderBy,
@@ -256,7 +168,7 @@ export function RecentsPanel({
     }),
     [
       state.folderExpansion,
-      activeList,
+      filteredRecentsList,
       archivedFilter,
       state.orderBy,
       state.sessionOrderByAccount,
@@ -264,7 +176,7 @@ export function RecentsPanel({
   )
   const rows = useMemo(
     () => deriveRecentWorkspaces(
-      activeList,
+      filteredRecentsList,
       sessions,
       state.recentTouchById,
       Infinity,
@@ -272,7 +184,7 @@ export function RecentsPanel({
       workspaces.archivedSessionIds,
       statuses,
     ),
-    [activeList, sessions, state.recentTouchById, recentsView, workspaces.archivedSessionIds, statuses],
+    [filteredRecentsList, sessions, state.recentTouchById, recentsView, workspaces.archivedSessionIds, statuses],
   )
   const searching = query.trim().length > 0
   const searched = useMemo(() => searchRecentWorkspaces(rows, query), [rows, query])
@@ -287,14 +199,17 @@ export function RecentsPanel({
   const todoSet = useMemo(() => new Set(state.todoSessionIds ?? []), [state.todoSessionIds])
   const favoriteSet = useMemo(() => new Set(state.favoriteSessionIds ?? []), [state.favoriteSessionIds])
 
+  const toggleSearchCollapsed = (key: string): void => {
+    setSearchCollapsedIds(previous => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
   const toggleExpanded = (key: string): void => {
     if (searching) {
-      setSearchCollapsedIds(previous => {
-        const next = new Set(previous)
-        if (next.has(key)) next.delete(key)
-        else next.add(key)
-        return next
-      })
+      toggleSearchCollapsed(key)
       return
     }
     setExpandedIds(previous => {
@@ -307,6 +222,26 @@ export function RecentsPanel({
   const openSession = (session: SessionNode): void => {
     if (!session.archived) open(session.id)
   }
+
+  const totalWorkspaces = activeList.length + archivedList.length
+  const allSubtitleCount = markedWorkspaceIds === undefined
+    ? scopedList.length
+    : scopedList.filter(workspace => markedWorkspaceIds.has(workspace.workspaceId)).length
+  const title = panelView === 'all' ? t('markFilterAll') : t('recents')
+  const subtitle = panelView === 'all'
+    ? t('recentsPanelAllSubtitle', { n: allSubtitleCount })
+    : t('recentsPanelSubtitle', { n: searched.length })
+  const recentsEmptyMessage = rows.length === 0
+    ? totalWorkspaces === 0
+      ? t('recentsPanelEmpty')
+      : searching
+        ? t('recentsPanelNoResults')
+        : markFilter === 'archived'
+          ? t('archivedEmpty')
+          : t('recentsPanelFilterEmpty')
+    : searched.length === 0
+      ? t('recentsPanelNoResults')
+      : undefined
 
   return (
     <section className={css.panel} aria-label={t('recents')}>
@@ -323,47 +258,127 @@ export function RecentsPanel({
           </button>
           <div className={css.titleRow}>
             <div className={css.heading}>
-              <h1 className={css.title}>{t('recents')}</h1>
-              <p className={css.subtitle}>{t('recentsPanelSubtitle', { n: searched.length })}</p>
+              <h1 className={css.title}>{title}</h1>
+              <p className={css.subtitle}>{subtitle}</p>
             </div>
-            <div className={css.searchField}>
-              <IconSearchOutlineRegular className={css.searchIcon} size={16} />
-              <input
-                ref={searchRef}
-                className={css.searchInput}
-                type="search"
-                value={query}
-                onChange={event => {
-                  // A new query re-expands every matching row (collapse state is per query).
-                  setQuery(event.target.value)
-                  setSearchCollapsedIds(new Set())
-                }}
-                placeholder={t('recentsPanelSearchPlaceholder')}
-                aria-label={t('recentsPanelSearchAria')}
-                autoComplete="off"
-                spellCheck={false}
+            <div className={css.controls}>
+              <div className={css.viewSwitch} role="group" aria-label={t('recentsPanelViewAria')}>
+                <button
+                  type="button"
+                  className={`${css.viewSwitchButton} ${panelView === 'recents' ? css.viewSwitchActive : ''}`}
+                  aria-pressed={panelView === 'recents'}
+                  onClick={() => { viewState.setPanelView('recents') }}
+                >
+                  {t('recents')}
+                </button>
+                <button
+                  type="button"
+                  className={`${css.viewSwitchButton} ${panelView === 'all' ? css.viewSwitchActive : ''}`}
+                  aria-pressed={panelView === 'all'}
+                  onClick={() => { viewState.setPanelView('all') }}
+                >
+                  {t('markFilterAll')}
+                </button>
+              </div>
+              <div className={css.searchField}>
+                <IconSearchOutlineRegular className={css.searchIcon} size={16} />
+                <input
+                  ref={searchRef}
+                  className={css.searchInput}
+                  type="search"
+                  value={query}
+                  onChange={event => {
+                    // A new query re-expands every matching row (collapse state is per query).
+                    setQuery(event.target.value)
+                    setSearchCollapsedIds(new Set())
+                  }}
+                  placeholder={t('recentsPanelSearchPlaceholder')}
+                  aria-label={t('recentsPanelSearchAria')}
+                  autoComplete="off"
+                  spellCheck={false}
+                />
+                <button
+                  type="button"
+                  className={`${css.searchClear} ${query === '' ? css.searchClearHidden : ''}`}
+                  aria-label={t('recentsPanelClearSearch')}
+                  tabIndex={query === '' ? -1 : 0}
+                  onClick={() => {
+                    setQuery('')
+                    setSearchCollapsedIds(new Set())
+                    searchRef.current?.focus()
+                  }}
+                >
+                  <IconCloseOutlineRegular size={12} />
+                </button>
+              </div>
+              <ViewOptionsMenu
+                groupBy={state.groupBy}
+                orderBy={state.orderBy}
+                markFilter={markFilter}
+                archivedFilter={archivedFilter}
+                onMarkFilterPick={viewState.setMarkFilter}
+                onArchivedFilterPick={filter => actions.setArchivedFilter(filter)}
+                onGroupPick={mode => actions.setGroupBy(mode)}
+                onOrderPick={mode => actions.setOrderBy(mode)}
+                showLayout={panelView === 'all'}
+                t={t}
               />
-              <button
-                type="button"
-                className={`${css.searchClear} ${query === '' ? css.searchClearHidden : ''}`}
-                aria-label={t('recentsPanelClearSearch')}
-                tabIndex={query === '' ? -1 : 0}
-                onClick={() => {
-                  setQuery('')
-                  setSearchCollapsedIds(new Set())
-                  searchRef.current?.focus()
-                }}
-              >
-                <IconCloseOutlineRegular size={12} />
-              </button>
             </div>
           </div>
+          {(markFilter !== 'all' || archivedFilter !== 'default') && (
+            <div className={css.activeFilters}>
+              {markFilter !== 'all' && (
+                <button
+                  type="button"
+                  className={css.filterChip}
+                  title={t('recentsPanelClearMarkFilter')}
+                  onClick={() => { viewState.setMarkFilter('all') }}
+                >
+                  <span>{markFilterLabel(markFilter, t)}</span>
+                  <IconCloseOutlineRegular size={12} />
+                </button>
+              )}
+              {archivedFilter !== 'default' && (
+                <button
+                  type="button"
+                  className={css.filterChip}
+                  title={t('recentsPanelClearArchivedFilter')}
+                  onClick={() => { actions.setArchivedFilter('default') }}
+                >
+                  <span>{archivedFilter === 'only' ? t('archivedFilterOnly') : t('archivedFilterShow')}</span>
+                  <IconCloseOutlineRegular size={12} />
+                </button>
+              )}
+            </div>
+          )}
         </header>
         <div className={css.scroll}>
-          {rows.length === 0
-            ? <div className={css.empty}>{t('recentsPanelEmpty')}</div>
-            : searched.length === 0
-              ? <div className={css.empty}>{t('recentsPanelNoResults')}</div>
+          {panelView === 'all'
+            ? (
+              <AllWorkspacesView
+                workspaces={workspaces}
+                sessions={sessions}
+                statuses={statuses}
+                state={state}
+                actions={actions}
+                t={t}
+                now={now}
+                query={query}
+                searching={searching}
+                markFilter={markFilter}
+                archivedFilter={archivedFilter}
+                searchCollapsedIds={searchCollapsedIds}
+                onToggleSearchCollapsed={toggleSearchCollapsed}
+                favoriteSet={favoriteSet}
+                todoSet={todoSet}
+                onOpen={openSession}
+                onStartSession={startSession}
+                probeGit={probeGit}
+                remoteGit={remoteGit}
+              />
+            )
+            : recentsEmptyMessage !== undefined
+              ? <div className={css.empty}>{recentsEmptyMessage}</div>
               : groups.map(group => (
                 <section key={group.bucket} className={css.group} aria-label={t(BUCKET_KEYS[group.bucket])}>
                   <h2 className={css.groupTitle}>
@@ -377,7 +392,6 @@ export function RecentsPanel({
                       const expanded = searching
                         ? !searchCollapsedIds.has(node.key)
                         : expandedIds.has(node.key)
-                      const chips = workspaceStatusChips(node.sessions)
                       const hasTodo = visibleSessions.some(session => todoSet.has(session.id))
                       const workspaceId = node.workspaceId
                       return (
@@ -405,23 +419,7 @@ export function RecentsPanel({
                               )}
                               <span className={css.workspaceMeta}>
                                 {hasTodo && <SessionTodoMark label={t('sessionTodo')} />}
-                                {chips.length > 0 && (
-                                  <span className={css.statusChips}>
-                                    {chips.map(chip => (
-                                      <span
-                                        key={chip.kind}
-                                        className={css.statusChip}
-                                        data-status-chip={chip.kind}
-                                        title={statusChipTitle(chip.kind, chip.count, t)}
-                                      >
-                                        <Tag tone={CHIP_TONES[chip.kind]} className={css.statusChipTag}>
-                                          {t(CHIP_LABEL_KEYS[chip.kind])}
-                                          <span className={css.statusChipCount}>{chip.count}</span>
-                                        </Tag>
-                                      </span>
-                                    ))}
-                                  </span>
-                                )}
+                                <StatusChips sessions={node.sessions} t={t} />
                                 <span className={css.sessionCount}>
                                   {t('recentsPanelSessionCount', { n: node.sessionCount })}
                                 </span>

@@ -40,6 +40,7 @@ import { archivedWorkspaceIdSet } from '../src/client/archive.ts'
 import { zh } from '../src/client/locales.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
+import { createSharedViewState } from '../src/client/view-state.ts'
 import { sessionMention, workspaceMention } from '../src/client/reference.ts'
 import { WORKSPACE_SEARCH_COMMAND_ID, workspaceSearchCommand } from '../src/client/search-hotkey.ts'
 import { expectStablePinnedDragLayout } from './pinned-drag-layout.ts'
@@ -196,6 +197,7 @@ async function renderBrowser(
     useStore: (selector: (snapshot: EnhancedWorkspaceState) => unknown) =>
       useSyncExternalStore(instance.store.subscribe, () => selector(instance.store.getSnapshot())),
     actions: instance.actions,
+    viewState: createSharedViewState(),
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(directoryFlowOccupied),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(fileTreeUiSeat),
@@ -817,6 +819,17 @@ describe('global mark filter', () => {
     expect(sessionRowByText('画布草图')).toBeDefined()
     expect(sessionRowByText('配色研究')).toBeDefined()
     expect(sessionRowByText('README 整理')).toBeUndefined()
+  })
+
+  it('follows the shared mark filter changed by the complete recents panel', async () => {
+    const props = await renderBrowser()
+    act(() => { instance.actions.setSessionTodo('s1', true) })
+    act(() => { props.viewState.setMarkFilter('todo') })
+    expect(treeRowByText('绘画收集')).toBeDefined()
+    expect(treeRowByText('文档')).toBeUndefined()
+    expect(buttonByAria(zh.viewOptionsLabel)?.getAttribute('data-mark-filter')).toBe('todo')
+    act(() => { props.viewState.setMarkFilter('all') })
+    expect(treeRowByText('文档')).toBeDefined()
   })
 })
 

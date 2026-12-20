@@ -16,8 +16,11 @@ import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-
 import type { SessionStatus, SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
 import { RecentsPanel, type RecentsPanelProps } from '../src/client/RecentsPanel.tsx'
 import { zh } from '../src/client/locales.ts'
+import { ROOT_FOLDER_ID } from '../src/client/model.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
+import { createSharedViewState } from '../src/client/view-state.ts'
+import type { GitProbeResultJSON } from '../src/shared/git.ts'
 
 const W = (id: string): WorkspaceId => id as WorkspaceId
 const S = (id: string): SessionId => id as SessionId
@@ -112,13 +115,25 @@ function buttonByText(text: string): HTMLButtonElement | undefined {
     .find(button => button.textContent?.includes(text) === true)
 }
 
+function menuItemByText(text: string): HTMLElement | undefined {
+  return [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+    .find(item => item.textContent?.includes(text) === true)
+}
+
+function buttonByTitle(title: string): HTMLButtonElement | undefined {
+  return [...container.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.getAttribute('title') === title)
+}
+
 async function renderPanel(options: {
   sessions?: readonly SessionSummary[]
   statuses?: SessionStatusSnapshot
+  probe?: GitProbeResultJSON | null
 } = {}): Promise<{
   open: ReturnType<typeof vi.fn>
   startSession: ReturnType<typeof vi.fn>
   closeRecents: ReturnType<typeof vi.fn>
+  viewState: ReturnType<typeof createSharedViewState>
 }> {
   const sessions = options.sessions ?? SESSIONS
   const sessionsState: SessionListState = options.sessions === undefined
@@ -137,6 +152,7 @@ async function renderPanel(options: {
   const open = vi.fn()
   const startSession = vi.fn()
   const closeRecents = vi.fn()
+  const viewState = createSharedViewState()
   const props = {
     useWorkspaces: (selector: (snapshot: typeof WORKSPACES_STATE) => unknown) => selector(WORKSPACES_STATE),
     useSessions: (selector: (snapshot: SessionListState) => unknown) => selector(sessionsState),
@@ -144,6 +160,12 @@ async function renderPanel(options: {
     useStore: (selector: (snapshot: EnhancedWorkspaceState) => unknown) =>
       useSyncExternalStore(instance.store.subscribe, () => selector(instance.store.getSnapshot())),
     actions: instance.actions,
+    viewState,
+    probeGit: vi.fn(async () => options.probe ?? null),
+    remoteGit: {
+      fetchMarkers: vi.fn(async () => new Map()),
+      refresh: vi.fn(async () => new Map()),
+    },
     t,
     open,
     startSession,
@@ -152,7 +174,7 @@ async function renderPanel(options: {
   await act(async () => {
     root.render(<RecentsPanel {...props} />)
   })
-  return { open, startSession, closeRecents }
+  return { open, startSession, closeRecents, viewState }
 }
 
 beforeEach(() => {
@@ -302,5 +324,81 @@ describe('RecentsPanel', () => {
     expect(chipsOf('本周项目').map(chip => chip.dataset.statusChip)).toEqual(['error'])
     expect(chipsOf('更早项目 A'), 'archived sessions hidden by the default filter carry no chip').toEqual([])
     expect(chipsOf('更早项目 B'), 'workspaces with no sessions carry no chip').toEqual([])
+  })
+
+  it('shares view-option filters with the sidebar and exposes active-filter chips', async () => {
+    const { viewState } = await renderPanel()
+    act(() => {
+      instance.actions.setSessionTodo('s-today-1', true)
+      instance.actions.setSessionFavorite('s-yesterday', true)
+    })
+    expect(buttonByLabel(zh.viewOptionsLabel)?.getAttribute('data-mark-filter')).toBe('all')
+    click(buttonByLabel(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.markFilterTodo)!)
+    expect(viewState.getSnapshot().markFilter).toBe('todo')
+    expect(buttonByLabel(zh.viewOptionsLabel)?.getAttribute('data-mark-filter')).toBe('todo')
+    expect(container.textContent).toContain('今日项目')
+    expect(container.textContent).not.toContain('昨日项目')
+    click(buttonByTitle(zh.recentsPanelClearMarkFilter)!)
+    expect(viewState.getSnapshot().markFilter).toBe('all')
+    expect(container.textContent).toContain('昨日项目')
+
+    click(buttonByLabel(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.archivedFilterOnly)!)
+    expect(instance.getSnapshot().archivedFilter).toBe('only')
+    expect(buttonByLabel(zh.viewOptionsLabel)?.getAttribute('data-archived-filter')).toBe('only')
+    click(buttonByTitle(zh.recentsPanelClearArchivedFilter)!)
+    expect(instance.getSnapshot().archivedFilter).toBe('default')
+  })
+
+  it('switches to the all-workspaces view with the sidebar folder tree and flat list', async () => {
+    const { open } = await renderPanel()
+    act(() => {
+      instance.actions.adoptWorkspace(W('w-today'))
+      instance.actions.createFolder(ROOT_FOLDER_ID, '产品组')
+      const folder = Object.values(instance.getSnapshot().folders).find(candidate => candidate.name === '产品组')!
+      instance.actions.moveWorkspaceIn(W('w-today'), folder.folderId)
+      instance.actions.setFolderExpanded(folder.folderId, true)
+    })
+    click(buttonByText(zh.markFilterAll)!)
+    expect(container.querySelector('h1')?.textContent).toBe(zh.markFilterAll)
+    expect(container.textContent).toContain('产品组')
+    expect(container.textContent).toContain('今日项目')
+    expect(container.textContent).not.toContain('今日会话')
+    click(buttonByLabel('展开「今日项目」的会话')!)
+    expect(container.textContent).toContain('今日会话')
+    click(buttonByText('今日会话')!)
+    expect(open).toHaveBeenCalledWith('s-today-1')
+
+    click(buttonByLabel(zh.viewOptionsLabel)!)
+    click(menuItemByText(zh.groupByFlat)!)
+    expect(instance.getSnapshot().groupBy).toBe('flat')
+    expect(container.textContent).toContain('Alpha 计划')
+    expect(container.textContent).toContain('本周会话')
+  })
+
+  it('groups the all-workspaces view by git repo when the sidebar is in repo mode', async () => {
+    const probe: GitProbeResultJSON = {
+      trees: {
+        '/projects/w-today': {
+          root: '/projects/w-today',
+          repoKey: '/projects/w-today/.git',
+          role: 'main',
+          branch: 'main',
+        },
+      },
+      bindings: { '/projects/w-today': '/projects/w-today' },
+      scannedAt: 1,
+    }
+    await renderPanel({ probe })
+    act(() => { instance.actions.setGroupBy('repo') })
+    click(buttonByText(zh.markFilterAll)!)
+    await act(async () => { await Promise.resolve() })
+    expect(container.textContent).toContain('w-today')
+    expect(container.textContent).toContain(zh.groupByRepo)
+    expect(buttonByLabel('展开「今日项目」的会话')).toBeUndefined()
+    click(buttonByText(zh.groupByRepo)!)
+    expect(buttonByLabel('展开「今日项目」的会话')).toBeDefined()
+    expect(buttonByLabel('展开「昨日项目」的会话')).toBeDefined()
   })
 })

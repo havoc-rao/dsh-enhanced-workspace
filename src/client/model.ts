@@ -1240,6 +1240,9 @@ export const RECENT_GROUP_KEY_PREFIX = 'recent:'
 /** Independent expansion memory for pinned workspace shortcuts. */
 export const PINNED_GROUP_KEY_PREFIX = 'pinned:'
 
+/** Expansion key prefix for a git-repo group row (repo grouping view). */
+export const REPO_GROUP_KEY_PREFIX = 'repo:'
+
 export function pinnedGroupKey(workspaceId: WorkspaceId): string {
   return `${PINNED_GROUP_KEY_PREFIX}${workspaceId}`
 }

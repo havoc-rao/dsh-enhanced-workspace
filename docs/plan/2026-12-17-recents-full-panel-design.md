@@ -9,6 +9,10 @@
 > 2026-12-20 调整：工作区行右侧的单一状态点改为平台 `Tag` 状态 chip
 > （待审批 / 待处理 / 运行中 / 出错 / 已完成，仅显示非零项，hover 给出完整
 > 计数文案）。
+>
+> 2026-12-20 调整 2：完整页标题栏加入与侧栏同款的视图选项按钮（共享瞬态标记
+> 筛选 + 持久化归档筛选）和「最近使用 / 全部工作区」视图切换；「全部工作区」
+> 复用侧栏「全部」的文件夹树 / 仓库分组 / 平铺列表。
 
 ## 1. 目标
 
@@ -40,6 +44,11 @@
   同一 store handle）。面板与侧边栏共享持久化视图状态（`archivedFilter`、
   `recentTouchById`、收藏/TODO、工作区归档等）；面板的搜索词与展开状态是本地
   瞬态，不写盘。
+- 在 `apply()` 内另建**一个** `createSharedViewState()`（`src/client/view-state.ts`），
+  同时注入侧栏与完整页：保存瞬态的 `markFilter`（全部工作区 / TODO / 收藏 /
+  已归档工作区）与面板列表模式 `panelView`（`recents` / `all`）。两侧读写同一
+  选择，侧栏视图选项与完整页视图选项按钮保持同步；不写持久化信封。分组 /
+  排序 / 归档会话筛选仍走共享 store（持久化）。
 - 完整列表复用 `deriveRecentWorkspaces(activeList, sessions, state.recentTouchById,
   Infinity, view, archivedSessionIds, statuses)`：排序规则（`max(touch, 最新会话
   updatedAt, 工作区 createdAt)` 降序，id 兜底）、归档工作区排除、归档会话可见性
@@ -48,6 +57,15 @@
   `recent:<id> = true`，让每个 leaf 的 `sessions` 一次填满，再由面板决定显示哪些。
 - 搜索是本地纯函数：大小写不敏感匹配工作区标题、路径、可见会话标题；工作区命中
   保留全部会话，仅会话命中只保留命中的会话。搜索时命中行自动展开。
+- 标记筛选沿用 `deriveMarkedWorkspaceIds`：`todo` / `favorite` 按活跃工作区
+  成员筛选，`archived` 切到已归档工作区列表；归档会话筛选继续由
+  `archivedFilter` 控制。
+- 「全部工作区」视图复用侧栏同一套派生：`deriveFolderForest`（文件夹树）、
+  `deriveFlat`（平铺会话）与 `deriveRepoGroups`（仓库分组，探针 + 远端标记
+  叠加），并套用 `deriveMarkedWorkspaceIds` / `filterForestByQuery` /
+  `filterFlatByQuery`。为让折叠的工作区行也能显示状态 chip 与搜索结果，派生
+  `view.groupExpansion` 预置所有工作区展开；实际渲染展开状态读 store（搜索时
+  自动展开，可逐行收起）。
 - 时间分组/搜索纯函数位于 `src/client/model.ts`：
   `recentsTimeBucket`、`groupRecentWorkspaces`、`searchRecentWorkspaces`。
 
@@ -56,7 +74,10 @@
 - 侧边栏 header actions 顺序：已阅勾选、展开全部（`IconFlatListOutlineRegular`，
   tooltip `查看全部最近使用（共 N 个）`）、收起全部。按钮带稳定 DOM 标记
   `data-dsh-enhanced-workspace="recents-more"`，供关闭后恢复焦点。
-- 中央页：返回对话按钮（Esc 也可关闭）、标题 + 总数、搜索框（打开时自动聚焦）。
+- 中央页：返回对话按钮（Esc 也可关闭）、标题 + 总数、视图切换（最近使用 /
+  全部工作区）、搜索框（打开时自动聚焦）、视图选项按钮（与侧栏同款菜单：
+  最近使用模式只显示「筛选会话 / 按标记筛选工作区」，全部工作区模式还显示
+  分组 / 排序）；激活的标记/归档筛选以可点击清除的 chip 显示在标题下方。
 - 分组按今天 / 昨天 / 过去 7 天 / 更早；每行显示工作区名、路径、状态 chip、
   TODO 标记、会话数、相对时间（hover 绝对时间）。
 - 状态 chip 用平台 `Tag` 按 tone 着色（运行中 info / 待审批与待处理 warning /
@@ -73,19 +94,32 @@
   工作区行把它顶走。
 - 展开的会话行显示状态点、标题、TODO/收藏标记、相对时间；归档会话灰显、
   `aria-disabled`，点击不打开。
+- 「全部工作区」视图：文件夹行点击展开/收起（store `folderExpansion`），
+  工作区行点击展开/收起会话（store `groupExpansion`），仓库分组行展开/收起
+  （`repo:` 前缀 key），平铺模式直接列会话；会话行点击打开，行尾 `+` 新建
+  会话。该视图只做浏览/展开/打开/新建，拖拽、行菜单、hover 卡片与终端/git
+  badge 仍由侧栏承担。
 - 会话打开 → 自动回对话；返回/Esc → `selectPanel(null)` 后尽力把焦点
   还给侧边栏的展开按钮。
 
 ## 5. 涉及文件
 
 - `src/client/RecentsPanel.tsx` / `RecentsPanel.module.css`：中央完整列表页。
+- `src/client/AllWorkspacesView.tsx`：完整页的「全部工作区」树/仓库/平铺视图。
+- `src/client/RecentsRows.tsx`：完整页与全部工作区视图共用的会话行、状态 chip、
+  相对时间。
+- `src/client/ViewOptionsMenu.tsx` / `ViewOptionsMenu.module.css`：从 `Browser.tsx`
+  抽出的视图选项菜单，侧栏与完整页共用。
+- `src/client/view-state.ts`：侧栏与完整页共享的瞬态视图状态（标记筛选 +
+  面板列表模式）。
 - `src/client/SessionMarks.tsx`：从 `Browser.tsx` 抽出的收藏心形/TODO 标记，
   侧边栏与完整页共用。
 - `src/client/contract.ts`：`RECENTS_PANEL_KEY`、`RECENTS_MORE_*`、
   `RecentsPanelInjected`、`EnhancedWorkspaceInjected.openRecents`。
 - `src/client/index.tsx`：共享 store、`layout` 注入、`openRecents`/`closeRecents`、
   `main` 槽位注册。
-- `src/client/Browser.tsx`：两套 recents header（内置行与 fileTreeUi 路径）接入入口。
+- `src/client/Browser.tsx`：两套 recents header（内置行与 fileTreeUi 路径）接入入口；
+  标记筛选改读共享瞬态视图状态。
 - `src/client/model.ts`：时间分组/搜索纯函数与 `workspaceStatusChips` 状态聚合。
 - `src/client/locales.ts`：中英文案。
 - `tests/recents-panel.spec.ts`、`tests/recents-panel.client.spec.tsx`、
@@ -94,6 +128,8 @@
 ## 6. 非目标
 
 - 不把完整列表放进左侧栏，也不使用 `shell.overlay` 模态框。
-- 不继承侧边栏的瞬态搜索词 / 标记筛选（它们生效时侧边栏 recents 本来就不渲染）。
+- 搜索词仍是完整页本地瞬态，不继承侧边栏搜索；标记筛选已改为两侧共享瞬态。
 - 不新增 command palette 入口；不改变 recents 的排序/时间戳更新语义。
 - 不改侧边栏紧凑行的单状态点（仍为单点 + hover 计数），chip 只用于完整页。
+- 「全部工作区」视图不复制侧栏的拖拽、行菜单、hover 卡片、终端/git badge 与
+  多选；这些交互留在侧栏。

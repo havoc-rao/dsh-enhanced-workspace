@@ -145,7 +145,8 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
 - 顶部「视图选项」集成标记筛选：全部 / TODO / 收藏。按工作区内有效顶层
   会话的标记筛 workspace，排除归档、blank、subagent；保留目录祖先和原顺序，
   不改变展开状态，命中工作区仍展示其全部会话。与搜索叠加，置顶、仓库分组、
-  平铺及 fileTreeUi 同步过滤；筛选是本次视图状态，不写持久化信封。
+  平铺及 fileTreeUi 同步过滤；筛选是本次会话的瞬态视图状态（经
+  `src/client/view-state.ts` 与完整列表页共享），不写持久化信封。
 - 视图选项的「筛选会话」对齐原生 `ArchivedFilter` 三项：隐藏已归档（默认）/
   全部对话（显示已归档）/ 仅显示已归档。会话级归档筛选是**持久化视图状态**
   （信封可选 `archivedFilter`，旧信封缺省 `'default'`；旧宿主经
@@ -193,7 +194,7 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `sidebar.workspaces` 共享 `apply()` 内创建的同一个
   `createEnhancedWorkspaceStore()` 实例（两处同 root scope 注册），排序/归档
   可见性沿用 `deriveRecentWorkspaces(..., Infinity, ...)`；面板额外按本地日历
-  分组并提供本地搜索（不继承侧栏瞬态 query / markFilter）。面板工作区行整行点击
+  分组并提供本地搜索（不继承侧栏瞬态 query；markFilter 见下）。面板工作区行整行点击
   只展开/收起会话（不跳转），点会话走 `uiWorkspace.openSession` 自动
   `selectPanel(null)` 回到对话，行尾 `+` 走 `startSession` 新建会话；返回按钮 /
   Esc 也 `selectPanel(null)` 并尽力把焦点还给触发按钮。展开后滚动会话列表时
@@ -203,6 +204,15 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   plan-review/question，已完成/出错沿用未读完成提醒语义；数据由
   `workspaceStatusChips(node.sessions)` 从面板预填充的可见会话计算，无状态
   工作区不渲染 chip。侧边栏紧凑行仍保留单状态点，不改成 chip。
+  面板标题栏有与侧栏同款的视图选项按钮（`ViewOptionsMenu` 共用组件）：标记
+  筛选走 `createSharedViewState()` 与侧栏双向同步，分组/排序/归档会话筛选走
+  共享 store；最近使用模式隐藏分组/排序（`showLayout=false`），只显示筛选，
+  全部工作区模式显示完整菜单；激活的标记/归档筛选显示为可清除 chip。标题栏还有「最近使用 /
+  全部工作区」视图切换（`panelView` 存在共享瞬态状态里，重开面板保留）：
+  「全部工作区」用 `AllWorkspacesView` 复用侧栏的文件夹树 / 仓库分组（git
+  探针 + 远端标记）/ 平铺列表，展开状态读写共享 store，搜索沿用面板输入框；
+  该视图只做浏览/展开/打开/新建，不含拖拽、行菜单、hover 卡片、终端/git badge
+  与多选。面板搜索词仍是本地瞬态，不继承侧栏搜索。
   `layout` 已加入插件 `inject`；`main` 槽位注册通过局部最小接口读取
   `ctx.get('layout')` / `ctx.slots`（layout 包不是本仓库直接依赖）。不要改成
   `shell.overlay` 或修改 DSH 源码。设计见

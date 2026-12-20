@@ -48,6 +48,7 @@ import { zh } from '../src/client/locales.ts'
 import { ROOT_FOLDER_ID, type FolderId, type FolderRecord } from '../src/client/model.ts'
 import { sessionMention, workspaceMention } from '../src/client/reference.ts'
 import { createEnhancedWorkspaceStore, type EnhancedWorkspaceState } from '../src/client/store.ts'
+import { createSharedViewState } from '../src/client/view-state.ts'
 import type { GitProbeResultJSON } from '../src/shared/git.ts'
 
 const W = (id: string): WorkspaceId => id as WorkspaceId
@@ -199,6 +200,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
     useStore: (selector: (snapshot: EnhancedWorkspaceState) => unknown) =>
       useSyncExternalStore(instance.store.subscribe, () => selector(instance.store.getSnapshot())),
     actions: instance.actions,
+    viewState: createSharedViewState(),
     t,
     useDirectoryFlow: (selector: (occupied: boolean) => unknown) => selector(false),
     useFileTreeUi: (selector: (value: FileTreeUiServiceV2 | undefined) => unknown) => selector(fileTreeUiSeat),

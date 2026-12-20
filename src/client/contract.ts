@@ -23,6 +23,7 @@ import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { GitProbeResultJSON } from '../shared/git.ts'
 import type { RemoteGitSource } from './remote-git.ts'
+import type { SharedViewState } from './view-state.ts'
 import type { WorkspaceTerminalSource } from './workspace-terminals.tsx'
 import type {
   InjectFace,
@@ -193,6 +194,12 @@ export interface RecentsPanelInjected {
   startSession: (workspaceId?: WorkspaceId) => void
   /** Leave the recents panel and return to the current Conversation. */
   closeRecents: () => void
+  /** Shared transient view state (mark filter + panel list mode). */
+  viewState: SharedViewState
+  /** Git repo index probe for the panel's repo-grouped all-workspaces view. */
+  probeGit: (paths: readonly string[]) => Promise<GitProbeResultJSON | null>
+  /** Remote-mirror git markers overlaid onto the panel's repo index. */
+  remoteGit: RemoteGitSource
 }
 
 /**
@@ -341,6 +348,8 @@ export interface EnhancedWorkspacePersistence {
 export interface EnhancedWorkspaceInjected {
   /** Optional structural betterSidebar bridge; absent providers hide terminal controls. */
   workspaceTerminals?: WorkspaceTerminalSource
+  /** Shared transient view state (mark filter + panel list mode). */
+  viewState: SharedViewState
   /** Picking-share hooks compartment: the renderer binds each source into a
    *  `use<Name>` selector hook on the component props. */
   hooks: {
