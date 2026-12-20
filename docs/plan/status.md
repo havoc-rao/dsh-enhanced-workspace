@@ -383,6 +383,24 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   行灰显与取消归档、仅归档空态与返回；store 恢复；宿主校验；旧宿主兼容编码
   往返）；`pnpm build:dev` 双通道通过。
 
+### 会话行右侧图标与 hover 菜单拆分（2026-12-20）
+
+- **问题**：用户反馈会话行右侧的「更多」菜单按钮虽然不可见，却仍在文档流里
+  占着 24px + 6px 宽度，把 TODO / 收藏 / 状态点等常态图标挤到按钮左侧；要求
+  常态下图标直接贴最右侧，更多按钮只在鼠标 hover 时出现，并按工作区右侧
+  按钮的设计拆分。
+- **实装**：内置 `SessionRow` 与 fileTreeUi `sessionRowModel` 两条路径都把
+  TODO → 收藏 → 提权盾 → 状态点包进 `.sessionMarks` 行尾组（静态时
+  `margin-right: 6px` 贴行尾）；会话行 `.rowActions`（含框架 compact 行的
+  `rowActions` 槽）改为与工作区行一致的绝对定位悬浮按钮（`right: 6px`、
+  `pointer-events: none`，hover / focus-within 才可点并显现），不再占用常态
+  布局宽度。hover 时 `.sessionMarks` 让位到 `margin-right: 36px`，图标与菜单
+  按钮并排分开、图标保持可见可点；无图标行只在 hover 时给 label 预留
+  36px 文本右内边距。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **806/806**（新增内置与
+  fileTreeUi 两条路径的行尾组 / 操作槽顺序断言，以及样式契约断言）；
+  `pnpm build:dev` 通过。
+
 ## 关键约束备忘
 
 - 不修改 DSH 本体（fork 零写入）；client bundle 不 value-import

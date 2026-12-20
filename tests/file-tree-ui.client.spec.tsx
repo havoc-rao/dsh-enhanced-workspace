@@ -1006,11 +1006,24 @@ describe('fileTreeUi service path (tree session rows)', () => {
       ? 'todo'
       : icon.hasAttribute('data-session-favorite') ? 'favorite' : 'loading'))
       .toEqual(['todo', 'favorite', 'loading'])
+    const marks = row.querySelector<HTMLElement>('[class*="sessionMarks"]')
+    expect(marks, 'the resting icons ride one trailing group at the row edge').not.toBeNull()
+    expect(marks!.parentElement, 'the marks group is a direct framework row child').toBe(row)
+    expect(marks!.querySelectorAll('[data-session-todo], [data-session-favorite], [data-state="ongoing"]')).toHaveLength(3)
     const loadingMark = row.querySelector('[data-state="ongoing"]')!
     const actionsSlot = [...row.children].find(child =>
       child instanceof HTMLElement && child.className.includes('rowActions'))!
     expect(loadingMark.compareDocumentPosition(actionsSlot) & Node.DOCUMENT_POSITION_FOLLOWING,
       'the loading ring stays rightmost among the resting icons, before the hover actions').toBeTruthy()
+    expect(marks!.compareDocumentPosition(actionsSlot) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the hover actions follow the resting group as a separate slot').toBeTruthy()
+    // A session row without resting marks renders no marks group, so the
+    // compact-row label hover padding (no double reservation) applies.
+    const idleRow = sessionRowByText('配色研究')!
+    expect(idleRow.querySelector('[class*="sessionMarks"]'), 'idle rows carry no resting group').toBeNull()
+    expect([...idleRow.children].some(child =>
+      child instanceof HTMLElement && child.className.includes('rowActions')),
+    'the hover actions slot stays mounted on idle rows').toBe(true)
   })
 
   it('carries the current-session wash (active) and stays draggable=false for blank rows', async () => {

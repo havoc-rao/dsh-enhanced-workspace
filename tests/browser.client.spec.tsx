@@ -1640,10 +1640,16 @@ describe('enhanced workspace browser', () => {
       ? 'todo'
       : icon.hasAttribute('data-session-favorite') ? 'favorite' : 'loading'))
       .toEqual(['todo', 'favorite', 'loading'])
+    const marks = markedRow.querySelector<HTMLElement>('[class*="sessionMarks"]')
+    expect(marks, 'the resting icons ride one trailing group at the row edge').not.toBeNull()
+    expect(marks!.parentElement, 'the marks group is a direct row child').toBe(markedRow)
+    expect(marks!.querySelectorAll('[data-session-todo], [data-session-favorite], [data-state="ongoing"]')).toHaveLength(3)
     const loadingMark = markedRow.querySelector('[data-state="ongoing"]')!
     const rowActions = markedRow.querySelector('[class*="rowActions"]')!
     expect(loadingMark.compareDocumentPosition(rowActions) & Node.DOCUMENT_POSITION_FOLLOWING,
       'the loading ring stays rightmost among the resting icons, before the hover actions').toBeTruthy()
+    expect(marks!.compareDocumentPosition(rowActions) & Node.DOCUMENT_POSITION_FOLLOWING,
+      'the hover actions follow the resting group as a separate slot').toBeTruthy()
   })
 
   it('annotates a sandbox-escalation approval on the session row: amber dot + shield mark + its own status text; plain approvals keep the unadorned row', async () => {
@@ -3786,6 +3792,30 @@ describe('row action hover chips', () => {
     expect(rule).toContain(".region [role='treeitem'] [class*='rowActions'] [class*='iconButton']:hover")
     expect(rule).toContain('background: var(--dsw-alias-interactive-bg-hover-solid,')
     expect(rule, 'the row hover token would merge into the surface underneath').not.toMatch(/background:\s*var\(--dsw-alias-interactive-bg-hover,/)
+  })
+
+  it('floats session actions like workspace actions and keeps resting marks at the right edge', () => {
+    const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
+    const blockAt = (selector: string): string => {
+      const start = stylesheet.indexOf(selector)
+      expect(start, `${selector} rule exists`).toBeGreaterThanOrEqual(0)
+      return stylesheet.slice(start, stylesheet.indexOf('}', start) + 1)
+    }
+    const actions = blockAt('.sessionRow > .rowActions,')
+    expect(actions).toContain(".region [role='treeitem'][class*='rowCompact'] > [class*='rowActions']")
+    expect(actions).toContain('position: absolute;')
+    expect(actions).toContain('right: 6px;')
+    expect(actions).toContain('pointer-events: none;')
+    const actionsHover = blockAt('.sessionRow:hover > .rowActions,')
+    expect(actionsHover).toContain(".region [role='treeitem'][class*='rowCompact']:hover > [class*='rowActions']")
+    expect(actionsHover).toContain('pointer-events: auto;')
+    const marks = blockAt('.sessionMarks {')
+    expect(marks).toContain('margin-right: 6px;')
+    const marksHover = blockAt('.sessionRow:hover > .sessionMarks,')
+    expect(marksHover).toContain(".region [role='treeitem'][class*='rowCompact']:hover > [class*='sessionMarks']")
+    expect(marksHover).toContain('margin-right: 36px;')
+    const labelHover = blockAt('.sessionRow:not(:has(> .sessionMarks)):hover > .rowLabel,')
+    expect(labelHover).toContain('padding-right: 36px;')
   })
 })
 

@@ -3495,6 +3495,9 @@ function SessionRow(props: {
       </span>
     )
     : undefined
+  const hasMarks = (!session.blank && (seat.isTodo(session.id) || seat.isFavorite(session.id)))
+    || session.pendingInteraction === 'escalation'
+    || dotMark !== undefined
   const ownRow = (
       <div
         className={`${css.sessionRow}${session.current ? ` ${css.sessionRowCurrent}` : ''}${session.archived ? ` ${css.sessionRowArchived}` : ''}`}
@@ -3513,12 +3516,16 @@ function SessionRow(props: {
           ? guideHitBands(session.id, props.columns, props.guide.onHover)
           : null}
         <span className={css.rowLabel}>{session.blank ? seat.t('newSession') : session.title}</span>
-        {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
-        {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
-        {session.pendingInteraction === 'escalation' && (
-          <EscalationMark label={seat.t('sessionStatusEscalation')} />
+        {hasMarks && (
+          <span className={css.sessionMarks}>
+            {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
+            {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
+            {session.pendingInteraction === 'escalation' && (
+              <EscalationMark label={seat.t('sessionStatusEscalation')} />
+            )}
+            {dotMark}
+          </span>
         )}
-        {dotMark}
         {!session.blank && (
           <span className={css.rowActions}>
             <Menu
@@ -4090,6 +4097,9 @@ function sessionRowModel(props: {
       </span>
     )
     : undefined
+  const hasMarks = (!session.blank && (seat.isTodo(session.id) || seat.isFavorite(session.id)))
+    || session.pendingInteraction === 'escalation'
+    || dotMark !== undefined
   const menuOpen = props.menu.open(menuKey)
   return {
     key: session.id,
@@ -4117,14 +4127,14 @@ function sessionRowModel(props: {
         copiedLabel={seat.t('copied')}
       />
     ),
-    ...((!session.blank && (seat.isFavorite(session.id) || seat.isTodo(session.id))) || session.pendingInteraction === 'escalation' || dotMark !== undefined
+    ...(hasMarks
       ? { trailing: (
-        <>
+        <span className={css.sessionMarks}>
           {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
           {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
           {session.pendingInteraction === 'escalation' && <EscalationMark label={seat.t('sessionStatusEscalation')} />}
           {dotMark}
-        </>
+        </span>
       ) }
       : {}),
     compact: true,

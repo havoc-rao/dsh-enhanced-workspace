@@ -867,19 +867,65 @@
   opacity: 1;
 }
 
-/* Trailing inset for the session rows' menu button: workspace rows float
- * their actions 6px inside the row's right edge (the provider override
- * above), so the session rows' in-flow button takes the same 6px and the two
- * menu columns line up. Without it the 24px button rides the pill's right
- * edge and its hover chip touches the corner. Both renderings are covered:
- * the built-in `.sessionRow` (its own `.rowActions`) and the fileTreeUi
- * framework's compact row — sessions are the only compact rows the browser
- * builds, and the framework's `.rowActions` slot is a direct child of that
- * row (hashed names keep the camelCase local name, hence the contains-match,
- * the same posture as the workspace-row override above). */
+/* Session row actions follow the workspace rows' right-side design: the menu
+ * button floats 6px inside the row's right edge, stays out of flow at rest
+ * (no reserved width pushing the resting icons left), and only reveals on
+ * row hover / focus-within. Both renderings are covered: the built-in
+ * `.sessionRow` (its own `.rowActions`) and the fileTreeUi framework's
+ * compact row — sessions are the only compact rows the browser builds, and
+ * the framework's `.rowActions` slot is a direct child of that row (hashed
+ * names keep the camelCase local name, hence the contains-match, the same
+ * posture as the workspace-row override above). */
 .sessionRow > .rowActions,
 .region [role='treeitem'][class*='rowCompact'] > [class*='rowActions'] {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  z-index: 1;
+  pointer-events: none;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-2, #353535);
+}
+
+.sessionRow:hover > .rowActions,
+.sessionRow:focus-within > .rowActions,
+.region [role='treeitem'][class*='rowCompact']:hover > [class*='rowActions'],
+.region [role='treeitem'][class*='rowCompact']:focus-within > [class*='rowActions'] {
+  pointer-events: auto;
+}
+
+/* Resting session marks (TODO / favorite / escalation / status dot): at rest
+   they sit flush at the row's right edge. When the hover menu button appears
+   in the 30px right slot (24px button + 6px inset), the marks step left by
+   the same slot plus a 6px gap so the icon stays visible and clickable
+   instead of being covered by the floating pill. */
+.sessionMarks {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
   margin-right: 6px;
+}
+
+.sessionRow:hover > .sessionMarks,
+.sessionRow:focus-within > .sessionMarks,
+.region [role='treeitem'][class*='rowCompact']:hover > [class*='sessionMarks'],
+.region [role='treeitem'][class*='rowCompact']:focus-within > [class*='sessionMarks'] {
+  margin-right: 36px;
+}
+
+/* A session row without resting marks has nothing holding the label away
+   from the right edge: reserve the hover button's slot on the text box only
+   while the button is visible, the same posture as the workspace label rule
+   above. Rows carrying marks already shrink their label by the marks' hover
+   margin, so they must not reserve the slot twice. */
+.sessionRow:not(:has(> .sessionMarks)):hover > .rowLabel,
+.sessionRow:not(:has(> .sessionMarks)):focus-within > .rowLabel,
+.region [role='treeitem'][class*='rowCompact']:not(:has(> [class*='sessionMarks'])):hover > [class*='rowLabel'] .hoverRowLabel,
+.region [role='treeitem'][class*='rowCompact']:not(:has(> [class*='sessionMarks'])):focus-within > [class*='rowLabel'] .hoverRowLabel {
+  box-sizing: border-box;
+  padding-right: 36px;
 }
 
 /* Collapsed-workspace status marker: a folded dir carries the session rows'
