@@ -361,6 +361,37 @@ describe('framework workspace pin integration', () => {
     expect(menuItemByText(zh.unpinWorkspace)).toBeUndefined()
   })
 
+  it('opens the session row menu only on the clicked section copy, not every duplicated row', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    await renderBrowser()
+    act(() => { instance.actions.setWorkspacePinned(W('w-art'), true) })
+    const section = (name: 'pinned' | 'recents' | 'all'): HTMLElement =>
+      container.querySelector(`[data-workspace-section="${name}"]`)!
+    const workspaceRow = (name: 'pinned' | 'recents' | 'all'): HTMLElement =>
+      [...section(name).querySelectorAll<HTMLElement>('[role="treeitem"]')]
+        .find(row => row.textContent?.includes('绘画收集'))!
+    const sessionRow = (name: 'pinned' | 'recents' | 'all'): HTMLElement =>
+      [...section(name).querySelectorAll<HTMLElement>('[role="treeitem"]')]
+        .find(row => row.textContent?.includes('画布草图'))!
+
+    // A pinned workspace stays in recents (and the ordinary tree): expand the
+    // pinned and recents copies so the same session renders twice at once.
+    click(workspaceRow('pinned'))
+    click(workspaceRow('recents'))
+    expect(sessionRow('pinned'), 'pinned copy renders the session').toBeDefined()
+    expect(sessionRow('recents'), 'recents copy renders the session').toBeDefined()
+
+    const button = sessionRow('recents').querySelector<HTMLButtonElement>(
+      `button[aria-label="${zh.rowMenuAria.replace('{name}', '画布草图')}"]`,
+    )
+    expect(button, 'session row exposes its more-menu button').not.toBeNull()
+    click(button!)
+
+    expect(document.body.querySelectorAll('[role="menu"]'), 'exactly one session menu opens').toHaveLength(1)
+    expect([...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+      .filter(item => item.textContent?.includes(zh.sessionFavorite))).toHaveLength(1)
+  })
+
   it('offers relocate in the framework workspace menu and submits path + derived name', async () => {
     fileTreeUiSeat = makeFileTreeUiService()
     const props = await renderBrowser()

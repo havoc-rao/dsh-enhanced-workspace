@@ -3542,6 +3542,7 @@ function FlatList(props: {
         seat,
         onOpen: seat.onOpen,
         now,
+        menuScope: 'flat',
         menu,
         fileTreeUi,
       })),
@@ -3952,6 +3953,10 @@ function sessionRowModel(props: {
   session: SessionNode
   seat: SessionRowSeat
   onOpen: (sessionId: SessionId) => void
+  /** Owning row key (leaf/subws/flat scope): the same session can render in
+   *  several sidebar sections at once (pinned / recents / all), so the open
+   *  menu must stay scoped to this row copy instead of matching every copy. */
+  menuScope: string
   /** Workspace-row left inset; absent keeps the flat-list CSS inset. */
   indent?: number
   /** The row's guide columns (folders + the workspace's own column). */
@@ -3961,7 +3966,7 @@ function sessionRowModel(props: {
   fileTreeUi: FileTreeUiServiceV2
 }): FileTreeRowModel {
   const { session, seat } = props
-  const menuKey = session.id
+  const menuKey = `${props.menuScope}\u0000${session.id}`
   // Explicit field spread: exactOptionalPropertyTypes forbids passing the
   // optional-typed SessionNode straight into the required `| undefined` seats.
   const dot = sessionStatusDot({
@@ -4306,6 +4311,7 @@ function leafRowModel(props: {
         session,
         seat: props.sessionSeat,
         onOpen: props.sessionSeat.onOpen,
+        menuScope: leaf.key,
         indent: indentPx,
         columns: sessionColumns,
         now: props.now,
@@ -4468,6 +4474,7 @@ function subwsRowModel(props: {
       session,
       seat: props.seat,
       onOpen: props.seat.onOpen,
+      menuScope: props.subKey,
       indent: props.workspaceIndentPx + 16,
       columns: props.columns,
       now: props.now,

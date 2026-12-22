@@ -401,6 +401,25 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   fileTreeUi 两条路径的行尾组 / 操作槽顺序断言，以及样式契约断言）；
   `pnpm build:dev` 通过。
 
+### 会话行菜单跨分区串开（2026-12-22）
+
+- **问题**：用户反馈点击会话行「更多」按钮时同时弹出两个相同菜单（截图中
+  一个在按钮上方、一个在下方）。原因：同一工作区会同时出现在侧栏的多个
+  分区（置顶 / 最近使用 / 全部），其会话行被重复渲染；fileTreeUi 服务路径
+  把行菜单开关提升到 `ServiceGroupedView` 的 `openMenus`，但会话行键
+  `sessionRowModel` 直接用了 `session.id`，同一会话在各分区副本共享同一键，
+  点一处即让所有副本的 `RowMenu` 同时 `open`（各自锚定到自己的按钮）。
+  工作区行菜单用 `leaf.key`（`pin:` / `recent:` / 裸 id 各自唯一）本就不串，
+  仅会话行键漏了分区作用域。
+- **实装**：`sessionRowModel` 新增 `menuScope`（所属行键），菜单键改为
+  `${menuScope}\u0000${session.id}`；调用方分别传 `leaf.key`（工作区叶子，
+  按分区唯一）、`subKey`（子工作区分组）与 `'flat'`（平铺列表）。内置回退
+  路径的 `SessionRow` 本来就是每行本地 `useState`，无需改动。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test:local` **816/816**（新增
+  fileTreeUi 回归用例：置顶工作区同时展开 pinned / recents 两份副本，点击
+  recents 会话菜单只应出现 1 个 `role="menu"` 与 1 组菜单项）；`pnpm build:dev`
+  双通道通过。
+
 ## 关键约束备忘
 
 - 不修改 DSH 本体（fork 零写入）；client bundle 不 value-import
