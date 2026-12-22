@@ -65,7 +65,12 @@ import {
 } from './contract.ts'
 import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
 import { NS, en, zh, type EnhancedWorkspaceKey } from './locales.ts'
-import { createAvailabilityProbe, createGitProbe, createPersistence } from './persistence.ts'
+import {
+  createAvailabilityProbe,
+  createGitProbe,
+  createPersistence,
+  createWorkSessionDirectoryPreparer,
+} from './persistence.ts'
 import { createRemoteGitSource } from './remote-git.ts'
 import { createEnhancedWorkspaceStore } from './store.ts'
 import { createSharedViewState } from './view-state.ts'
@@ -270,6 +275,9 @@ export function apply(ctx: ClientContext): void {
   const probeWorkspaceAvailability = createAvailabilityProbe(
     () => ctx.get('connection') as ConnectionHandle | undefined,
   )
+  const prepareWorkSessionDirectory = createWorkSessionDirectoryPreparer(
+    () => ctx.get('connection') as ConnectionHandle | undefined,
+  )
   // Remote-mirror git markers: the browser half fetches the dsh-remote
   // endpoint directly (same origin); the source owns the per-path memo/TTL
   // and the silent-degrade posture.
@@ -357,6 +365,7 @@ export function apply(ctx: ClientContext): void {
       shortcuts: shortcutCatalog,
     },
     startSession: (workspaceId) => { ctx.uiWorkspace.startSession(workspaceId) },
+    createSession: input => ctx.sessions.create(input),
     open: (sessionId) => { ctx.uiWorkspace.openSession(sessionId) },
     ...(layoutOf() === undefined ? {} : { openRecents }),
     renameSession: async (sessionId, title) => {
@@ -387,6 +396,7 @@ export function apply(ctx: ClientContext): void {
     },
     createWorkspace: input => ctx.workspaces.create(input),
     pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
+    prepareWorkSessionDirectory,
     initializeDefault: signal => {
       const initialize = ctx.workspaces.initializeDefault
       // Older hosts predate the first-use default Workspace API: resolve

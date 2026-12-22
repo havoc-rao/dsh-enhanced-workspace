@@ -179,7 +179,7 @@ function WorkspaceRow(props: {
             </span>
           </span>
         </button>
-        {workspaceId !== undefined && (
+        {workspaceId !== undefined && leaf.workSession === undefined && (
           <Tooltip label={t('newSessionAria', { name: label })} side="bottom" delayMs={500}>
             <button
               type="button"
@@ -314,7 +314,8 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     sessionOrderBy: state.sessionOrderByAccount,
     ungroupedLabel: t('ungrouped'),
     defaultWorkspaceLabel: t('defaultWorkspaceName'),
-  }), [state.folderExpansion, state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter, t])
+    ...(state.workRoot === undefined ? {} : { workRoot: state.workRoot }),
+  }), [state.folderExpansion, state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter, state.workRoot, t])
   const forest = useMemo(
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
     [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],

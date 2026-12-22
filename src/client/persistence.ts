@@ -11,6 +11,35 @@ import {
   PERSISTENCE_SAVE_ENDPOINT,
 } from '../shared/persistence.ts'
 import { AVAILABILITY_ENDPOINT, isAvailabilityResult } from '../shared/availability.ts'
+import {
+  WORK_SESSION_ENDPOINT,
+  isWorkSessionPrepareValue,
+  type WorkSessionPrepareRequest,
+  type WorkSessionPrepareValue,
+} from '../shared/work-session.ts'
+
+/**
+ * Work-session directory preparation over the plugin Connection channel.
+ * The Host owns the date/time and canonical path; a missing endpoint (older
+ * Host half) or malformed reply rejects so the caller can surface a failure
+ * instead of registering a guessed path.
+ * @param getConnection - resolves the live Connection handle at call time.
+ * @returns preparer taking the root and pre-generated session id.
+ */
+export function createWorkSessionDirectoryPreparer(
+  getConnection: () => ConnectionHandle | undefined,
+): (request: WorkSessionPrepareRequest) => Promise<WorkSessionPrepareValue> {
+  return async (request) => {
+    const connection = getConnection()
+    if (connection === undefined) throw new Error('Connection unavailable during work-session directory preparation')
+    const result = await connection.rpc.call(PERSISTENCE_CHANNEL, WORK_SESSION_ENDPOINT, { ...request })
+    if (!result.ok) throw new Error(result.error.message)
+    if (!isWorkSessionPrepareValue(result.value)) {
+      throw new TypeError('Invalid work-session directory reply')
+    }
+    return result.value
+  }
+}
 
 /**
  * Git-probe face over the plugin Connection channel: route `git/probe` to
@@ -65,11 +94,13 @@ export function createAvailabilityProbe(
 const FAVORITE_WIRE_PREFIX = '__enhanced_workspace_session_favorite__:'
 const TODO_WIRE_PREFIX = '__enhanced_workspace_session_todo__:'
 const ARCHIVED_FILTER_WIRE_PREFIX = '__enhanced_workspace_archived_filter__:'
+const WORK_ROOT_WIRE_PREFIX = '__enhanced_workspace_work_root__:'
 
 function isCompatibilityKey(key: string): boolean {
   return key.startsWith(FAVORITE_WIRE_PREFIX)
     || key.startsWith(TODO_WIRE_PREFIX)
     || key.startsWith(ARCHIVED_FILTER_WIRE_PREFIX)
+    || key.startsWith(WORK_ROOT_WIRE_PREFIX)
 }
 
 /**
@@ -86,6 +117,9 @@ function decodeCompatibility(state: EnhancedWorkspaceState): EnhancedWorkspaceSt
   const encodedFilter = entries
     .find(([key, value]) => value && key.startsWith(ARCHIVED_FILTER_WIRE_PREFIX))?.[0]
     ?.slice(ARCHIVED_FILTER_WIRE_PREFIX.length)
+  const encodedWorkRoot = entries
+    .find(([key, value]) => value && key.startsWith(WORK_ROOT_WIRE_PREFIX))?.[0]
+    ?.slice(WORK_ROOT_WIRE_PREFIX.length)
   const archivedFilter = encodedFilter === 'show' || encodedFilter === 'only'
     ? encodedFilter
     : state.archivedFilter
@@ -94,6 +128,7 @@ function decodeCompatibility(state: EnhancedWorkspaceState): EnhancedWorkspaceSt
     favoriteSessionIds: state.favoriteSessionIds ?? decode(FAVORITE_WIRE_PREFIX),
     todoSessionIds: state.todoSessionIds ?? decode(TODO_WIRE_PREFIX),
     ...(archivedFilter === undefined ? {} : { archivedFilter }),
+    ...(encodedWorkRoot === undefined ? {} : { workRoot: state.workRoot ?? encodedWorkRoot }),
     groupExpansion: Object.fromEntries(entries.filter(([key]) => !isCompatibilityKey(key))),
   }
 }
@@ -133,8 +168,9 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       // in an existing opaque map only for that explicit validation rejection;
       // never disguise transport/disk failures as a successful local save.
       if (!result.ok && result.error.message === 'dsh-enhanced-workspace: envelope validation rejected the save') {
-        const { favoriteSessionIds, todoSessionIds, archivedFilter, ...legacy } = state
-        if (favoriteSessionIds !== undefined || todoSessionIds !== undefined || archivedFilter !== undefined) {
+        const { favoriteSessionIds, todoSessionIds, archivedFilter, workRoot, ...legacy } = state
+        if (favoriteSessionIds !== undefined || todoSessionIds !== undefined || archivedFilter !== undefined
+          || workRoot !== undefined) {
           result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, {
             state: {
               ...legacy,
@@ -145,6 +181,7 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
                 ...(archivedFilter === undefined || archivedFilter === 'default'
                   ? {}
                   : { [ARCHIVED_FILTER_WIRE_PREFIX + archivedFilter]: true }),
+                ...(workRoot === undefined ? {} : { [WORK_ROOT_WIRE_PREFIX + workRoot]: true }),
               },
             },
           })

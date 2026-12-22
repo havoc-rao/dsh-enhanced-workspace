@@ -148,6 +148,10 @@ import {
   workspaceSessionStatus,
   ROOT_FOLDER_ID,
   UNGROUPED_KEY,
+  isWorkAreaFolderId,
+  workAreaDateFolderId,
+  workAreaFolderId,
+  workSessionLocationOf,
   type FolderNode,
   type FolderRowNode,
   type ArchivedFilter,
@@ -501,6 +505,17 @@ function relocateErrorMessage(error: unknown, t: EnhancedWorkspaceBrowserProps['
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * Whether a work-session Workspace still carries the automatic placeholder
+ * title (the path-derived session id or the Host-local `HH:mm` / date-time
+ * title), so syncing it to the session title will not overwrite a user rename.
+ */
+function isWorkSessionPlaceholderTitle(title: string, sessionId: string): boolean {
+  return title === sessionId
+    || /^\d{2}:\d{2}$/.test(title)
+    || /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(title)
+}
+
 /** The enhanced browsing region. Folds with the shell: `wide` renders the
  *  full browser (header, search, tree); the collapsed 56px rail renders only
  *  the search (expands the shell and lands focus in the input) and add
@@ -514,11 +529,11 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     wide, expandSidebar,
     useStore, actions, t,
     useDirectoryFlow, useFileTreeUi, useShortcuts, renderSlot,
-    startSession, open,
+    startSession, createSession, open,
     renameSession, forkSession, archiveSession, unarchiveSession,
     renameWorkspace, relocateWorkspace, deleteWorkspace,
     insertWorkspaceBefore, createWorkspace, pickDirectory, probeGit, remoteGit, persistence,
-    probeWorkspaceAvailability, initializeDefault,
+    probeWorkspaceAvailability, initializeDefault, prepareWorkSessionDirectory,
     viewState,
   } = props
   const workspaces = props.useWorkspaces(identity)
@@ -1138,6 +1153,107 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       })
   }
 
+  // The explicit "new work session" action: resolve the default work root
+  // (default Workspace, official first-use initialization, or a one-time
+  // picked fallback), prepare `<root>/<date>/<sessionId>/` on the Host,
+  // register it as a Workspace, then create a fresh Session under the
+  // pre-generated id. The Host owns the date/time and canonical path.
+  const workSessionBusy = useRef(false)
+  const workSessionAbort = useRef<AbortController | null>(null)
+  const [workSessionFailedSeq, setWorkSessionFailedSeq] = useState(0)
+  const [pendingWorkWorkspaceId, setPendingWorkWorkspaceId] = useState<WorkspaceId | null>(null)
+  useEffect(() => () => {
+    workSessionAbort.current?.abort()
+    workSessionAbort.current = null
+  }, [])
+  // A freshly registered work-session Workspace can be pruned by the
+  // baseline reconcile before the Host's workspace projection lists it;
+  // replay adoption + expansion once it appears.
+  useEffect(() => {
+    if (pendingWorkWorkspaceId === null) return
+    if (!workspaces.items.some(workspace => workspace.workspaceId === pendingWorkWorkspaceId)) return
+    actions.adoptWorkspace(pendingWorkWorkspaceId)
+    actions.setGroupExpanded(pendingWorkWorkspaceId, true)
+    setPendingWorkWorkspaceId(null)
+  }, [pendingWorkWorkspaceId, workspaces.items, actions])
+  const createWorkSession = (): void => {
+    if (workSessionBusy.current) return
+    workSessionBusy.current = true
+    const controller = new AbortController()
+    workSessionAbort.current?.abort()
+    workSessionAbort.current = controller
+    let registeredWorkspaceId: WorkspaceId | undefined
+    let sessionCreated = false
+    void (async () => {
+      try {
+        let root = state.workRoot
+        if (root === undefined) {
+          let defaultWorkspace: WorkspaceView | undefined
+          try {
+            defaultWorkspace = await initializeDefault(controller.signal)
+          } catch (error) {
+            if (controller.signal.aborted) return
+            console.warn('dsh-enhanced-workspace: default workspace lookup failed; falling back to a picked root', error)
+          }
+          if (controller.signal.aborted) return
+          if (defaultWorkspace !== undefined) {
+            root = defaultWorkspace.path
+            actions.adoptWorkspace(defaultWorkspace.workspaceId)
+          } else {
+            const picked = await pickDirectory()
+            if (controller.signal.aborted || picked === null) return
+            // The Host endpoint only accepts a registered Workspace path as
+            // the work root; register the picked fallback directory first.
+            const rootWorkspace = await createWorkspace({ path: picked })
+            root = rootWorkspace.path
+            actions.adoptWorkspace(rootWorkspace.workspaceId)
+          }
+        }
+        actions.setWorkRoot(root)
+        const sessionId = `session-${crypto.randomUUID()}` as SessionId
+        const prepared = await prepareWorkSessionDirectory({ root, sessionId })
+        if (controller.signal.aborted) return
+        actions.setWorkRoot(prepared.root)
+        const workspace = await createWorkspace({ path: prepared.path })
+        registeredWorkspaceId = workspace.workspaceId
+        try {
+          await renameWorkspace(workspace.workspaceId, prepared.title)
+        } catch (error) {
+          console.warn('dsh-enhanced-workspace: work-session placeholder title failed', error)
+        }
+        actions.adoptWorkspace(workspace.workspaceId)
+        actions.setFolderExpanded(workAreaFolderId(), true)
+        actions.setFolderExpanded(workAreaDateFolderId(prepared.date), true)
+        actions.setGroupExpanded(workspace.workspaceId, true)
+        setPendingWorkWorkspaceId(workspace.workspaceId)
+        if (controller.signal.aborted) {
+          setPendingWorkWorkspaceId(null)
+          await deleteWorkspace(workspace.workspaceId).catch((error: unknown) => {
+            console.warn('dsh-enhanced-workspace: work-session rollback failed', error)
+          })
+          return
+        }
+        const created = await createSession({ workspaceId: workspace.workspaceId, sessionId })
+        sessionCreated = true
+        if (controller.signal.aborted) return
+        open(created)
+      } catch (error) {
+        if (controller.signal.aborted) return
+        console.warn('dsh-enhanced-workspace: work session creation failed', error)
+        if (registeredWorkspaceId !== undefined && !sessionCreated) {
+          setPendingWorkWorkspaceId(null)
+          await deleteWorkspace(registeredWorkspaceId).catch((rollbackError: unknown) => {
+            console.warn('dsh-enhanced-workspace: work-session rollback failed', rollbackError)
+          })
+        }
+        setWorkSessionFailedSeq(seq => seq + 1)
+      } finally {
+        if (workSessionAbort.current === controller) workSessionAbort.current = null
+        workSessionBusy.current = false
+      }
+    })()
+  }
+
   const view = useMemo(
     () => ({
       folderExpansion: state.folderExpansion,
@@ -1148,13 +1264,41 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       ungroupedOrder: state.sessionOrderByAccount[FLAT_SESSION_ORDER_KEY],
       ungroupedLabel: t('ungrouped'),
       defaultWorkspaceLabel: t('defaultWorkspaceName'),
+      ...(state.workRoot === undefined ? {} : { workRoot: state.workRoot }),
     }),
-    [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount, t],
+    [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount, state.workRoot, t],
   )
   const forest = useMemo(
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
     [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],
   )
+  // Work-session Workspaces start with a Host-local time placeholder title
+  // (or the path-derived session id). Once the session receives its real
+  // title, adopt it once; a later manual Workspace rename is left alone.
+  const workTitleSyncRef = useRef(new Set<string>())
+  useEffect(() => {
+    const root = state.workRoot
+    if (root === undefined) return
+    for (const workspace of workspaces.items) {
+      const location = workSessionLocationOf(workspace.path, root)
+      if (location === undefined) continue
+      if (!isWorkSessionPlaceholderTitle(workspace.title, location.sessionId)) continue
+      const session = workspace.sessionIds
+        .map(id => sessions.byId[id])
+        .find((summary): summary is SessionSummary => summary !== undefined && !summary.blank)
+      const desired = session?.displayTitle.trim()
+      if (desired === undefined || desired === '' || desired === workspace.title) continue
+      if (workTitleSyncRef.current.has(workspace.workspaceId)) continue
+      workTitleSyncRef.current.add(workspace.workspaceId)
+      void renameWorkspace(workspace.workspaceId, desired)
+        .catch((error: unknown) => {
+          console.warn('dsh-enhanced-workspace: work-session title sync failed', error)
+        })
+        .finally(() => {
+          workTitleSyncRef.current.delete(workspace.workspaceId)
+        })
+    }
+  }, [workspaces.items, sessions.byId, state.workRoot, renameWorkspace])
   // Archive scoping keeps the ungrouped bucket in the ordinary view: its
   // sessions belong to no Workspace, so dropping them would hide real rows.
   // The archive view itself is a Workspace list, so it hides that bucket.
@@ -1557,6 +1701,14 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
           onDone={() => { setDefaultWorkspaceFailedSeq(0) }}
         />
       )}
+      {workSessionFailedSeq > 0 && (
+        <Toast
+          key={workSessionFailedSeq}
+          text={t('workSessionFailed')}
+          icon={<IconWarningOutlineRegular />}
+          onDone={() => { setWorkSessionFailedSeq(0) }}
+        />
+      )}
       {wide && (
         <header className={css.header}>
           <span className={css.title}>{t('workspaces')}</span>
@@ -1767,6 +1919,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 query={query}
                 fileTreeUi={fileTreeUi}
                 onStartSessionInDefault={startSessionInDefault}
+                onCreateWorkSession={createWorkSession}
               />
           : state.groupBy === 'flat'
             ? <FlatList props={props} rows={flat} onRename={openers.onRenameSession} fileTreeUi={fileTreeUi} />
@@ -1787,6 +1940,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               query={query}
               fileTreeUi={fileTreeUi}
               onStartSessionInDefault={startSessionInDefault}
+              onCreateWorkSession={createWorkSession}
             />)}
         </WorkspaceTerminalsContext.Provider>
         </WorkspaceIconBadgeContext.Provider>
@@ -1873,6 +2027,8 @@ interface RowCallbacks {
   onStartSession: (workspaceId: WorkspaceId, key: string) => void
   /** Start a session in DSH's first-use default Workspace (ungrouped bucket +). */
   onStartSessionInDefault: () => void
+  /** Create a fresh session in a dated per-session Workspace under the default work root. */
+  onCreateWorkSession: () => void
   openers: RowOpeners
   t: EnhancedWorkspaceBrowserProps['t']
   /** Workspace whose PATH binds to a tree root (the "在目标树继续" resolver). */
@@ -1986,6 +2142,8 @@ function GroupedView(props: {
   fileTreeUi: FileTreeUiServiceV2 | undefined
   /** Start a session in DSH's first-use default Workspace (ungrouped bucket +). */
   onStartSessionInDefault: () => void
+  /** Create a fresh session in a dated per-session Workspace under the default work root. */
+  onCreateWorkSession: () => void
 }): ReactNode {
   const { t, actions, startSession } = props.props
   const state = props.props.useStore(identity)
@@ -2074,9 +2232,13 @@ function GroupedView(props: {
   // browser derived, so an archived Workspace never surfaces as a shortcut.
   const archivedWorkspaceIds = archivedWorkspaceIdSet(state)
   const missingWorkspaceIds = new Set<string>(state.missingWorkspaceIds ?? [])
+  // Pinned rows are explicit shortcuts over the whole Workspace list; they
+  // must not be pulled into the derived default-work area (that would lock
+  // their pin reordering).
+  const { workRoot: _pinnedWorkRoot, ...pinnedViewState } = state
   const pinnedForest = deriveFolderForest(
     sessionList, workspaceList.items, state.folders, workspaceList.archivedSessionIds,
-    { ...state, sessionOrderBy: state.sessionOrderByAccount,
+    { ...pinnedViewState, sessionOrderBy: state.sessionOrderByAccount,
       groupExpansion: Object.fromEntries(pinnedIds.map(id => [id, state.groupExpansion[pinnedGroupKey(id)] === true])),
       ungroupedLabel: t('ungrouped'),
       defaultWorkspaceLabel: t('defaultWorkspaceName'),
@@ -2125,6 +2287,10 @@ function GroupedView(props: {
     onToggleWorkspaceArchived: id => actions.setWorkspaceArchived(id, !archivedWorkspaceIds.has(id)),
     onToggleGroup: key => actions.setGroupExpanded(key, !state.groupExpansion[key]),
     onToggleFolder: folderId => {
+      if (isWorkAreaFolderId(folderId)) {
+        actions.setFolderExpanded(folderId, state.folderExpansion[folderId] !== true)
+        return
+      }
       if (state.folderExpansion[folderId]) {
         actions.setFolderExpanded(folderId, false)
         return
@@ -2140,6 +2306,7 @@ function GroupedView(props: {
     },
     onSessionOpen: sessionId => props.props.open(sessionId),
     onStartSessionInDefault: props.onStartSessionInDefault,
+    onCreateWorkSession: props.onCreateWorkSession,
     onStartSession: (workspaceId, key) => {
       actions.setGroupExpanded(key, true)
       startSession(workspaceId)
@@ -2528,6 +2695,16 @@ function GroupedView(props: {
                     <IconPlusOutlineRegular />
                   </button>
                 </Tooltip>
+                <Tooltip label={t('newWorkSession')} side="bottom" delayMs={500}>
+                  <button
+                    type="button"
+                    className={css.iconButton}
+                    aria-label={t('newWorkSession')}
+                    onClick={props.onCreateWorkSession}
+                  >
+                    <IconProjectAddOutlineRegular />
+                  </button>
+                </Tooltip>
               </div>
             </div>
             {state.groupBy === 'repo'
@@ -2708,10 +2885,11 @@ function FolderRow(props: {
   expandedKeys?: ReadonlySet<string>
 }): ReactNode {
   const { node, callbacks } = props
+  const virtual = node.virtual === true
   const [menuOpen, setMenuOpen] = useState(false)
   const [rowHovered, setRowHovered] = useState(false)
-  const selected = props.select.isSelected('folder', node.folderId)
-  const dropZone = props.drag.dropZoneOf('folder', node.folderId)
+  const selected = !virtual && props.select.isSelected('folder', node.folderId)
+  const dropZone = virtual ? undefined : props.drag.dropZoneOf('folder', node.folderId)
   // Dir-level activity sync: a folder holding the current session — expanded
   // or not — lights its glyph and carries the current-session wash. A
   // collapsed trail still marks every ancestor dir on the path, so the open
@@ -2797,6 +2975,10 @@ function FolderRow(props: {
    *  a plain click clears the selection (unless this row is part of it)
    *  and folds/unfolds the folder as before. */
   const folderRowClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (virtual) {
+      callbacks.onToggleFolder(node.folderId)
+      return
+    }
     if (event.metaKey || event.ctrlKey) {
       props.select.toggle('folder', node.folderId)
       return
@@ -2815,12 +2997,12 @@ function FolderRow(props: {
           paddingLeft: `${rowIndent(props.ancestors.length)}px`,
           ...guideBackground(props.ancestors.length, node.expanded, highlightCol),
         }}
-        draggable
-        onDragStart={folderDragStart}
-        onDragOver={folderDragOver}
-        onDragLeave={folderDragLeave}
-        onDrop={folderDrop}
-        onDragEnd={() => props.drag.onDragEnd()}
+        draggable={!virtual}
+        onDragStart={virtual ? undefined : folderDragStart}
+        onDragOver={virtual ? undefined : folderDragOver}
+        onDragLeave={virtual ? undefined : folderDragLeave}
+        onDrop={virtual ? undefined : folderDrop}
+        onDragEnd={virtual ? undefined : () => props.drag.onDragEnd()}
         onMouseEnter={() => setRowHovered(true)}
         onMouseLeave={() => setRowHovered(false)}
         onClick={folderRowClick}
@@ -2833,7 +3015,7 @@ function FolderRow(props: {
           {node.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
         </span>
         <span className={css.rowLabel}>{node.name}</span>
-        <span className={css.rowActions}>
+        {!virtual && <span className={css.rowActions}>
           <Menu
             open={menuOpen}
             onClose={() => { setMenuOpen(false) }}
@@ -2866,7 +3048,7 @@ function FolderRow(props: {
               <IconPlusOutlineRegular />
             </button>
           </Tooltip>
-        </span>
+        </span>}
         {/* The collapsed-dir aggregate status marker: the subtree's top
             priority dot — amber waiting / loading working / green completed —
             at rest; on row hover it yields the slot to the action buttons
@@ -2972,10 +3154,12 @@ function LeafRow(props: {
   // (loading dot, at rest) and the action buttons (on hover) — either/or.
   const [rowHovered, setRowHovered] = useState(false)
   const hasAccount = leaf.workspaceId !== undefined
+  const locked = leaf.locked === true
+  const selectable = hasAccount && !locked
   // Archived rows never activate per-Workspace work (terminal watch, git
   // probe, a new session in a directory that is not there).
   const archivedRow = hasAccount && callbacks.isWorkspaceArchived(leaf.workspaceId as WorkspaceId)
-  const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
+  const selected = selectable && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
   const compactSection = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX) || leaf.key.startsWith(PINNED_GROUP_KEY_PREFIX)
   const compactSessions = compactWorkspaceSessions(leaf.sessions, compactSection)
@@ -3021,7 +3205,7 @@ function LeafRow(props: {
   // One indent step per ancestor folder (0 = top level).
   const depth = props.ancestors.length
   const indentPx = rowIndent(depth)
-  const dropZone = hasAccount ? props.drag.dropZoneOf('workspace', leaf.workspaceId as string) : undefined
+  const dropZone = selectable ? props.drag.dropZoneOf('workspace', leaf.workspaceId as string) : undefined
   // Dir-level activity sync: a workspace holding the current session —
   // expanded or not — lights its glyph and carries the current-session wash
   // (recency rows follow the same rule), so a collapsed session list still
@@ -3119,7 +3303,7 @@ function LeafRow(props: {
    *  ungrouped bucket row has no account and falls through unchanged. */
   const workspaceRowClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
     if (hasAccount) {
-      if (event.metaKey || event.ctrlKey) {
+      if (selectable && (event.metaKey || event.ctrlKey)) {
         props.select.toggle('workspace', leaf.workspaceId as string)
         return
       }
@@ -3140,12 +3324,12 @@ function LeafRow(props: {
         ...guideBackground(depth, leaf.expanded, highlightCol),
         ...(active && !props.normalCurrentWash ? currentPathStyle(depth, 1) : {}),
       }}
-      draggable={hasAccount}
-      onDragStart={hasAccount ? workspaceDragStart : undefined}
-      onDragOver={hasAccount ? workspaceDragOver : undefined}
-      onDragLeave={hasAccount ? workspaceDragLeave : undefined}
-      onDrop={hasAccount ? workspaceDrop : undefined}
-      onDragEnd={hasAccount ? () => props.drag.onDragEnd() : undefined}
+      draggable={selectable}
+      onDragStart={selectable ? workspaceDragStart : undefined}
+      onDragOver={selectable ? workspaceDragOver : undefined}
+      onDragLeave={selectable ? workspaceDragLeave : undefined}
+      onDrop={selectable ? workspaceDrop : undefined}
+      onDragEnd={selectable ? () => props.drag.onDragEnd() : undefined}
       onMouseEnter={() => setRowHovered(true)}
       onMouseLeave={() => setRowHovered(false)}
       onClick={workspaceRowClick}
@@ -3174,8 +3358,13 @@ function LeafRow(props: {
                 { id: 'compact-sessions', label: callbacks.t('collapseWorkspaceSessions'), icon: <IconChevronUpOutlineRegular />, disabled: !props.sessionsOverflow.some(key => key === leaf.key || key.startsWith(`${SUBWS_GROUP_KEY_PREFIX}${leaf.key}:`)) },
                 { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
                 { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
+                ...(leaf.defaultWorkspace === true
+                  ? [{ id: 'new-work-session', label: callbacks.t('newWorkSession'), icon: <IconProjectAddOutlineRegular /> }]
+                  : []),
                 { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
-                { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
+                ...(locked || leaf.workSession !== undefined
+                  ? []
+                  : [{ id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> }]),
                 { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
                 workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
                 ...(continueTrees.length > 0
@@ -3196,6 +3385,7 @@ function LeafRow(props: {
                 if (id === 'compact-sessions') callbacks.onCollapseWorkspaceSessions(leaf.key)
                 else if (id === 'mark-read') callbacks.onMarkWorkspaceRead([leaf.workspaceId as WorkspaceId])
                 else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
+                else if (id === 'new-work-session') callbacks.onCreateWorkSession()
                 else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
                 else if (id === 'relocate') callbacks.openers.onRelocateWorkspace(leaf.workspaceId as WorkspaceId, leaf.cwd ?? '')
                 else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
@@ -3221,7 +3411,7 @@ function LeafRow(props: {
                 </button>
               )}
             />
-            {!archivedRow && (
+            {!archivedRow && leaf.workSession === undefined && (
               <button
                 type="button"
                 className={css.iconButton}
@@ -3237,17 +3427,43 @@ function LeafRow(props: {
           </>
         )}
         {!hasAccount && (
-          <button
-            type="button"
-            className={css.iconButton}
-            aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
-            onClick={event => {
-              event.stopPropagation()
-              callbacks.onStartSessionInDefault()
-            }}
-          >
-            <IconPlusOutlineRegular />
-          </button>
+          <>
+            <Menu
+              open={menuOpen}
+              onClose={() => { setMenuOpen(false) }}
+              items={[
+                { id: 'new-work-session', label: callbacks.t('newWorkSession'), icon: <IconProjectAddOutlineRegular /> },
+              ]}
+              onSelect={(id) => {
+                setMenuOpen(false)
+                if (id === 'new-work-session') callbacks.onCreateWorkSession()
+              }}
+              dense
+              portal
+              closeOnPointerLeave
+              anchor={(
+                <button
+                  type="button"
+                  className={css.iconButton}
+                  aria-label={callbacks.t('rowMenuAria', { name: leaf.label })}
+                  onClick={event => { event.stopPropagation(); setMenuOpen(value => !value) }}
+                >
+                  <IconEllipsisOutlineRegular />
+                </button>
+              )}
+            />
+            <button
+              type="button"
+              className={css.iconButton}
+              aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
+              onClick={event => {
+                event.stopPropagation()
+                callbacks.onStartSessionInDefault()
+              }}
+            >
+              <IconPlusOutlineRegular />
+            </button>
+          </>
         )}
       </span>
       {/* The collapsed-dir status marker occupies the actions slot (right
@@ -4222,10 +4438,12 @@ function leafRowModel(props: {
 }): FileTreeRowModel {
   const { leaf, callbacks } = props
   const hasAccount = leaf.workspaceId !== undefined
+  const locked = leaf.locked === true
+  const selectable = hasAccount && !locked
   // Archived rows never activate per-Workspace work (terminal watch, git
   // probe, a new session in a directory that is not there).
   const archivedRow = hasAccount && callbacks.isWorkspaceArchived(leaf.workspaceId as WorkspaceId)
-  const selected = hasAccount && props.select.isSelected('workspace', leaf.workspaceId as string)
+  const selected = selectable && props.select.isSelected('workspace', leaf.workspaceId as string)
   const overflowExpanded = props.sessionsOverflow.includes(leaf.key)
   const compactSection = leaf.key.startsWith(RECENT_GROUP_KEY_PREFIX) || leaf.key.startsWith(PINNED_GROUP_KEY_PREFIX)
   const compactSessions = compactWorkspaceSessions(leaf.sessions, compactSection)
@@ -4258,7 +4476,7 @@ function leafRowModel(props: {
       .sort((a, b) => (a.branch ?? a.detached ?? '').localeCompare(b.branch ?? b.detached ?? ''))
   const depth = props.ancestors.length
   const indentPx = rowIndent(depth)
-  const dropZone = hasAccount ? props.drag.dropZoneOf('workspace', leaf.workspaceId as string) : undefined
+  const dropZone = selectable ? props.drag.dropZoneOf('workspace', leaf.workspaceId as string) : undefined
   const active = dirActive(leaf.containsCurrent)
   const folderColumns = folderGuideColumns(props.ancestors, callbacks.onToggleFolder)
   // The collapsed-dir status marker: the top-priority status dot of the
@@ -4286,8 +4504,13 @@ function leafRowModel(props: {
     { id: 'compact-sessions', label: callbacks.t('collapseWorkspaceSessions'), icon: <IconChevronUpOutlineRegular />, disabled: !props.sessionsOverflow.some(key => key === leaf.key || key.startsWith(`${SUBWS_GROUP_KEY_PREFIX}${leaf.key}:`)) },
                 { id: 'mark-read', label: callbacks.t('markWorkspaceRead'), icon: <MarkReadIcon />, disabled: !callbacks.hasUnreadCompletions([leaf.workspaceId as WorkspaceId]) },
     { id: 'pin', label: callbacks.t(callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId) ? 'unpinWorkspace' : 'pinWorkspace'), icon: <SpacePinIcon off={callbacks.isWorkspacePinned(leaf.workspaceId as WorkspaceId)} /> },
+    ...(leaf.defaultWorkspace === true
+      ? [{ id: 'new-work-session', label: callbacks.t('newWorkSession'), icon: <IconProjectAddOutlineRegular /> }]
+      : []),
     { id: 'rename', label: callbacks.t('rename'), icon: <IconEditOutlineRegular /> },
-    { id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> },
+    ...(locked || leaf.workSession !== undefined
+      ? []
+      : [{ id: 'move', label: callbacks.t('move'), icon: <IconFolderOpenOutlineRegular /> }]),
     { id: 'relocate', label: callbacks.t('relocateWorkspace'), icon: <IconRightUpOutlineRegular /> },
     workspaceArchiveMenuEntry(leaf.workspaceId as WorkspaceId, callbacks),
     ...(continueTrees.length > 0
@@ -4308,6 +4531,7 @@ function leafRowModel(props: {
     if (id === 'compact-sessions') callbacks.onCollapseWorkspaceSessions(leaf.key)
     else if (id === 'mark-read') callbacks.onMarkWorkspaceRead([leaf.workspaceId as WorkspaceId])
     else if (id === 'pin') callbacks.onToggleWorkspacePinned(leaf.workspaceId as WorkspaceId)
+    else if (id === 'new-work-session') callbacks.onCreateWorkSession()
     else if (id === 'rename') callbacks.openers.onRenameWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
     else if (id === 'relocate') callbacks.openers.onRelocateWorkspace(leaf.workspaceId as WorkspaceId, leaf.cwd ?? '')
     else if (id === 'move') callbacks.openers.onMoveWorkspace(leaf.workspaceId as WorkspaceId, leaf.label)
@@ -4475,7 +4699,7 @@ function leafRowModel(props: {
     indentPx,
     active,
     ...(active && !props.normalCurrentWash && dropZone === undefined ? { className: css.pathCurrent, style: currentPathStyle(depth, 1) } : {}),
-    ...(hasAccount
+    ...(selectable
       ? {
         // 框架级多选契约（dsh-file-tree-ui selected/onSelectToggle）:选中
         // 数据态由本座位持有,修饰键点击由框架分发,选中 wash/aria-selected
@@ -4498,7 +4722,7 @@ function leafRowModel(props: {
               onSelect: onWorkspaceMenuSelect,
               label: callbacks.t('rowMenuAria', { name: leaf.label }),
             })}
-            {!archivedRow && (
+            {!archivedRow && leaf.workSession === undefined && (
               <button
                 type="button"
                 className={css.iconButton}
@@ -4514,17 +4738,31 @@ function leafRowModel(props: {
           </>
         )
       : (
-        <button
-          type="button"
-          className={css.iconButton}
-          aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
-          onClick={event => {
-            event.stopPropagation()
-            callbacks.onStartSessionInDefault()
-          }}
-        >
-          <IconPlusOutlineRegular />
-        </button>
+        <>
+          {props.fileTreeUi.renderRowMenu({
+            open: menuOpen,
+            onOpenChange: open => props.menu.onOpenChange(menuKey, open),
+            items: [
+              { id: 'new-work-session', label: callbacks.t('newWorkSession'), icon: <IconProjectAddOutlineRegular /> },
+            ],
+            onSelect: (id) => {
+              props.menu.onOpenChange(menuKey, false)
+              if (id === 'new-work-session') callbacks.onCreateWorkSession()
+            },
+            label: callbacks.t('rowMenuAria', { name: leaf.label }),
+          })}
+          <button
+            type="button"
+            className={css.iconButton}
+            aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
+            onClick={event => {
+              event.stopPropagation()
+              callbacks.onStartSessionInDefault()
+            }}
+          >
+            <IconPlusOutlineRegular />
+          </button>
+        </>
       ),
     ...((busyLabel !== undefined && busyState !== undefined) || (!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId))
       ? {
@@ -4540,8 +4778,8 @@ function leafRowModel(props: {
       }
       : {}),
     role: 'treeitem',
-    draggable: hasAccount,
-    ...(hasAccount
+    draggable: selectable,
+    ...(selectable
       ? {
         onDragStart: workspaceDragStart,
         onDragOver: workspaceDragOver,
@@ -4667,9 +4905,10 @@ function folderRowModel(props: {
   fileTreeUi: FileTreeUiServiceV2
 }): FileTreeRowModel {
   const { node, callbacks } = props
+  const virtual = node.virtual === true
   const menuKey = node.folderId
-  const selected = props.select.isSelected('folder', node.folderId)
-  const dropZone = props.drag.dropZoneOf('folder', node.folderId)
+  const selected = !virtual && props.select.isSelected('folder', node.folderId)
+  const dropZone = virtual ? undefined : props.drag.dropZoneOf('folder', node.folderId)
   const active = dirActive(node.containsCurrent)
   // The collapsed-dir aggregate status marker: the subtree's top-priority
   // status dot (amber waiting / loading working / green completed), summed
@@ -4774,7 +5013,7 @@ function folderRowModel(props: {
   }
   const hint = workspaceAppendHintNode({
     key: `drop:${node.folderId}`,
-    active: props.drag.appendWorkspaceFolderId === node.folderId,
+    active: !virtual && props.drag.appendWorkspaceFolderId === node.folderId,
     label: callbacks.t('dropWorkspaceFolderEnd', { name: node.name }),
     depth: props.ancestors.length + 1,
   })
@@ -4791,8 +5030,10 @@ function folderRowModel(props: {
     indentPx: rowIndent(props.ancestors.length),
     active,
     ...(active && dropZone === undefined ? { className: css.pathCurrent, style: currentPathStyle(props.ancestors.length, currentPathRemaining(node)) } : {}),
-    selected,
-    onSelectToggle: () => props.select.toggle('folder', node.folderId),
+    ...(virtual ? {} : {
+      selected,
+      onSelectToggle: () => props.select.toggle('folder', node.folderId),
+    }),
     ...(dropZone === undefined ? {} : { dropState: dropZone }),
     ...(busyLabel === undefined || busyState === undefined
       ? {}
@@ -4804,7 +5045,8 @@ function folderRowModel(props: {
           </span>
         ),
       }),
-    actions: (
+    ...(virtual ? {} : {
+      actions: (
       <>
         {props.fileTreeUi.renderRowMenu({
           open: props.menu.open(menuKey),
@@ -4827,19 +5069,22 @@ function folderRowModel(props: {
           </button>
         </Tooltip>
       </>
-    ),
+      ),
+    }),
     role: 'treeitem',
-    draggable: true,
-    onDragStart: folderDragStart,
-    onDragOver: folderDragOver,
-    onDragLeave: folderDragLeave,
-    onDrop: folderDrop,
-    onDragEnd: () => props.drag.onDragEnd(),
+    draggable: !virtual,
+    ...(virtual ? {} : {
+      onDragStart: folderDragStart,
+      onDragOver: folderDragOver,
+      onDragLeave: folderDragLeave,
+      onDrop: folderDrop,
+      onDragEnd: () => props.drag.onDragEnd(),
+    }),
     /** The row click (v2 framework routes ⌘/Ctrl+click to onSelectToggle):
      *  a plain click clears the selection (unless this row is part of it)
      *  and folds as before. */
     onClick: () => {
-      if (!selected) props.select.clear()
+      if (!virtual && !selected) props.select.clear()
       callbacks.onToggleFolder(node.folderId)
     },
     children,
@@ -5246,6 +5491,16 @@ function ServiceGroupedView(props: {
                   onClick={props.openers.onNewFolder}
                 >
                   <IconPlusOutlineRegular />
+                </button>
+              </Tooltip>
+              <Tooltip label={t('newWorkSession')} side="bottom" delayMs={500}>
+                <button
+                  type="button"
+                  className={css.iconButton}
+                  aria-label={t('newWorkSession')}
+                  onClick={props.callbacks.onCreateWorkSession}
+                >
+                  <IconProjectAddOutlineRegular />
                 </button>
               </Tooltip>
             </div>

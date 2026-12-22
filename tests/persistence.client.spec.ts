@@ -247,3 +247,32 @@ describe('authoritative persistence reads', () => {
     await expect(persistence.load()).rejects.toThrow('Invalid fallback')
   })
 })
+
+describe('durable work root compatibility', () => {
+  const workRootPrefix = '__enhanced_workspace_work_root__:'
+  const rejected = { ok: false, error: { message: 'dsh-enhanced-workspace: envelope validation rejected the save' } }
+
+  it('round-trips workRoot through an older exact-key host and upgrades to the standard field', async () => {
+    let disk = envelope()
+    let upgraded = false
+    const call = vi.fn(async (_channel: string, endpoint: string, payload: { state?: ReturnType<typeof envelope> }) => {
+      if (endpoint === 'load') return { ok: true, value: structuredClone(disk) }
+      if (!upgraded && 'workRoot' in payload.state!) return rejected
+      disk = structuredClone(payload.state!)
+      return { ok: true, value: null }
+    })
+    const persistence = createPersistence(() => handle(call))
+    const state = envelope()
+    state.workRoot = '/Users/me/Documents/deepseek-harness/default-workspace'
+    await persistence.save(state)
+    expect(disk).not.toHaveProperty('workRoot')
+    expect(disk.groupExpansion[workRootPrefix + state.workRoot]).toBe(true)
+    const loaded = (await persistence.load())!
+    expect(loaded.workRoot).toBe(state.workRoot)
+    expect(loaded.groupExpansion).toEqual(state.groupExpansion)
+    upgraded = true
+    await persistence.save(loaded)
+    expect(disk.workRoot).toBe(state.workRoot)
+    expect(disk.groupExpansion).toEqual(state.groupExpansion)
+  })
+})

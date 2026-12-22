@@ -167,6 +167,7 @@ export function RecentsPanel({
       sessionOrderBy: state.sessionOrderByAccount,
       ungroupedLabel: t('ungrouped'),
       defaultWorkspaceLabel: t('defaultWorkspaceName'),
+      ...(state.workRoot === undefined ? {} : { workRoot: state.workRoot }),
     }),
     [
       state.folderExpansion,
@@ -174,6 +175,7 @@ export function RecentsPanel({
       archivedFilter,
       state.orderBy,
       state.sessionOrderByAccount,
+      state.workRoot,
       t,
     ],
   )
@@ -442,7 +444,7 @@ export function RecentsPanel({
                                 </time>
                               </span>
                             </button>
-                            {workspaceId !== undefined && (
+                            {workspaceId !== undefined && node.workSession === undefined && (
                               <Tooltip
                                 label={t('newSessionAria', { name: node.label })}
                                 side="bottom"

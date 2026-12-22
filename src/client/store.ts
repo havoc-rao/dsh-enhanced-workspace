@@ -127,6 +127,8 @@ type EnhancedWorkspaceActions = {
   ) => void
   /** Adopt a Host-created workspace at the root account head (idempotent). */
   adoptWorkspace: (draft: EnhancedWorkspaceState, workspaceId: WorkspaceId) => void
+  /** Set the canonical root used for work-session directories. */
+  setWorkRoot: (draft: EnhancedWorkspaceState, root: string) => void
   /** Prune every dead workspace id after the Host baseline (one-way convergence). */
   retainLiveKeys: (draft: EnhancedWorkspaceState, liveWorkspaceIds: readonly WorkspaceId[]) => void
   /**
@@ -287,6 +289,9 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
       adoptWorkspace: (draft, workspaceId) => {
         draft.folders = adoptWorkspaceIn(draft.folders, workspaceId, now())
       },
+      setWorkRoot: (draft, root) => {
+        draft.workRoot = root
+      },
       retainLiveKeys: (draft, liveWorkspaceIds) => {
         const slice: LiveKeysSlice = {
           pinnedWorkspaceIds: draft.pinnedWorkspaceIds ?? [],
@@ -342,6 +347,8 @@ export function createEnhancedWorkspaceStore(): EngineStoreHandle<EnhancedWorksp
         draft.groupExpansion = next.groupExpansion
         draft.sessionOrderByAccount = next.sessionOrderByAccount
         draft.sessionUpdatedAtByAccount = next.sessionUpdatedAtByAccount
+        if (next.workRoot === undefined) delete draft.workRoot
+        else draft.workRoot = next.workRoot
       },
     },
   })

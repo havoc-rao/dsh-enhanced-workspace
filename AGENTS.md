@@ -227,3 +227,21 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   剪掉）；失败只 console.warn + 短暂 Toast。重命名冲突按 Workspace 身份排除
   目标自身，不比较显示标题。设计见
   `docs/plan/2026-09-28-ungrouped-default-workspace-design.md`。
+- 默认工作区会话分型：`ForestView.workRoot` 存在时，`deriveFolderForest` 在
+  `topRows` 顶部派生 `workarea:default` / `workarea:date:<YYYY-MM-DD>` 虚拟
+  文件夹（不写目录树；`restoredState` 保留 `workarea:` 前缀的
+  `folderExpansion`）。默认工作区路径等于 `workRoot` 的叶子是共享轻会话区
+  （`defaultWorkspace`/`locked`）；`<workRoot>/<date>/<sessionId>` 的工作区
+  叶子带 `workSession` 与 `locked`（不参与拖拽/移动，不渲染新建会话 ＋），
+  日期分组与工作会话行从常规目录树隐藏以免重复。工作会话创建入口在默认工作区
+  行/未分类桶行菜单与「全部」区头；流程为 Host RPC `work-session/prepare`
+  （`src/host/work-session.ts`，Host 本地日期/`HH:mm`，目录
+  `<root>/<date>/<sessionId>`）→ 客户端 `workspaces.create({path})` →
+  `sessions.create({workspaceId, sessionId})`（`sessionId` 由客户端预生成）。
+  `workRoot` 是信封可选字段（Host/Client 校验、旧 Host 用
+  `groupExpansion` 的 `__enhanced_workspace_work_root__:` 前缀兼容编码）。
+  Host RPC 只接受已登记工作区路径作为 `root`（fallback 目录先经
+  `workspaces.create` 登记），避免把任意绝对路径变成 mkdir 目标。
+  失败回滚已登记工作区并 Toast；标题占位 `HH:mm`（或路径 sessionId），会话
+  首个非空标题出现后自动 rename 一次，用户改名后不再覆盖。设计见
+  `docs/plan/2026-12-22-default-session-workspace-design.md`。

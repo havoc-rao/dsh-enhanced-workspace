@@ -180,6 +180,13 @@ function makeProps(
     createWorkspace: vi.fn(async () => { throw new Error('unused') }),
     pickDirectory: vi.fn(async () => null),
     initializeDefault: vi.fn(async () => undefined),
+    createSession: vi.fn(async () => 'session-new' as SessionId),
+    prepareWorkSessionDirectory: vi.fn(async ({ root, sessionId }: { root: string; sessionId: string }) => ({
+      root,
+      path: `${root}/2026-12-22/${sessionId}`,
+      date: '2026-12-22',
+      title: '15:00',
+    })),
     probeGit: vi.fn(async () => null),
     remoteGit: {
       fetchMarkers: vi.fn(async () => new Map()),

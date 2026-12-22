@@ -104,6 +104,7 @@ export function excludeArchivedWorkspaces(
           continue
         }
         changed = true
+        if (row.node.virtual && children.length === 0) continue
         kept.push({ ...row, node: { ...row.node, rows: children } })
         continue
       }

@@ -22,6 +22,7 @@ import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
 // Type-only (erased): one core shortcut catalog row for the in-field hint.
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { GitProbeResultJSON } from '../shared/git.ts'
+import type { WorkSessionPrepareRequest, WorkSessionPrepareValue } from '../shared/work-session.ts'
 import type { RemoteGitSource } from './remote-git.ts'
 import type { SharedViewState } from './view-state.ts'
 import type { WorkspaceTerminalSource } from './workspace-terminals.tsx'
@@ -377,6 +378,18 @@ export interface EnhancedWorkspaceInjected {
   }
   /** Start a New Session in a Workspace (reuse-or-create its blank session and open it). */
   startSession: (workspaceId?: WorkspaceId) => void
+  /**
+   * Create a fresh Session in a target Workspace with a caller-chosen id.
+   * Used by the work-session flow, which pre-generates the id so the
+   * directory name and session identity can be decided before the Host
+   * session exists. Unlike `startSession`, this never reuses a blank session.
+   */
+  createSession: (input: {
+    workspaceId?: WorkspaceId
+    cwd?: string
+    sessionId?: SessionId
+    agentPreset?: string
+  }) => Promise<SessionId>
   /** Open a real Session. */
   open: (sessionId: SessionId) => void
   /** Rename a Session (explicit user title; resolves on host acceptance). */
@@ -409,6 +422,12 @@ export interface EnhancedWorkspaceInjected {
   createWorkspace: (input: { path: string }) => Promise<WorkspaceView>
   /** Open the Host's native directory picker. */
   pickDirectory: () => Promise<string | null>
+  /**
+   * Ensure one work-session directory exists under `<root>/<YYYY-MM-DD>/<sessionId>/`.
+   * The Host computes the local date/time and returns the canonical path;
+   * older Host halves without this endpoint reject.
+   */
+  prepareWorkSessionDirectory: (request: WorkSessionPrepareRequest) => Promise<WorkSessionPrepareValue>
   /**
    * DSH's first-use default Workspace (`workspaces.initializeDefault`): creates
    * the language-neutral `default-workspace` directory and registers it when

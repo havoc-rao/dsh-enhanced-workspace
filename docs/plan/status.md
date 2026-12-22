@@ -462,9 +462,42 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   `<root>/<YYYY-MM-DD>/<sessionId>/`）、工作会话目录登记为工作区、默认根
   用默认工作区目录、树展示用虚拟日期分组；方案 B（预建目录 + 产物触发
   晋升）与方案 C（延迟创建）未采用。
-- **剩余待确认**：目录命名/日期时区、轻会话后续产物、入口形态、虚拟日期
-  分组位置与拖拽语义、默认工作区不可用时的回退、工作区标题、失败回滚。
-  本轮只做设计，未改实现代码。
+- **后续已落地**：实现采用值见设计文档 §10.2；实现与验证见下一节。
+
+### 默认工作区工作会话（2026-12-22）
+
+- **实现**：
+  - Host 新模块 `src/host/work-session.ts` + RPC `work-session/prepare`
+    （`src/index.ts`）：校验绝对根与安全 sessionId，在
+    `<root>/<Host 本地 YYYY-MM-DD>/<sessionId>/` 建目录，返回 canonical
+    root/path、date 与 Host 本地 `HH:mm` 占位标题；共享 wire 形状在
+    `src/shared/work-session.ts`。Host 端点只接受已登记工作区路径作为根
+    （fallback 目录由客户端先 `workspaces.create` 登记）。
+  - Client 注入新增 `prepareWorkSessionDirectory` 与 `createSession`；
+    `Browser.tsx` 新增 `createWorkSession`：`workRoot` 为空时走
+    `initializeDefault`，不可用时弹目录选择并持久化 fallback 根；预生成
+    `session-<uuid>`，Host 准备目录 → `workspaces.create` → rename 占位标题 →
+    `sessions.create({ workspaceId, sessionId })` → `open`。失败回滚工作区
+    登记并 Toast；工作区列表基线晚到时重放 adopt + 展开。
+  - 信封可选字段 `workRoot`（Host `validateEnvelope`、Client
+    `isPersistedViewState`/`restoredState`/store、旧 Host
+    `groupExpansion` 前缀兼容编码）；`restoredState` 保留 `workarea:` 前缀
+    的虚拟文件夹展开键。
+  - 模型 `ForestView.workRoot`：`deriveFolderForest` 在「全部」顶部派生
+    `workarea:default` 虚拟文件夹，内含默认工作区行（轻会话）与
+    `workarea:date:<date>` 日期文件夹（工作会话工作区）；这些工作区从常规
+    目录树隐藏。默认工作区行带 `defaultWorkspace`，虚拟区内叶子带
+    `locked`，工作会话叶子另带 `workSession`。行菜单与「全部」区头新增
+    「新建工作会话」；未分类桶行新增同名菜单；虚拟文件夹行无行操作/不可拖拽，
+    工作会话行不可拖出/移动且不渲染新建会话 ＋。
+  - 标题：占位 `HH:mm`（或路径 sessionId），会话首个非空标题出现后自动
+    rename 一次；用户手动改名后不再覆盖。`locales.ts` 新增
+    `newWorkSession` / `workSessionFailed`。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **841/841**（新增
+  host-work-session 4（含 Host RPC 根校验）、host-storage `workRoot` 校验、model 虚拟分组/搜索/
+  restore、browser 创建流程/fallback/虚拟组/标题同步、fileTreeUi 虚拟组、
+  persistence 旧 Host 兼容）；`pnpm build:dev` 双通道 + 纯度门通过；
+  `pnpm build` 生产构建通过；`pnpm test:mount` 4/4 通过。
 
 ## 关键约束备忘
 

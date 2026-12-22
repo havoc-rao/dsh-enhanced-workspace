@@ -179,6 +179,18 @@ describe('validateEnvelope', () => {
     expect(validateEnvelope({ ...envelope(), archivedFilter: true })).toBe(false)
   })
 
+  it('accepts the optional work root and rejects non-string / empty values at both boundaries', async () => {
+    const { isPersistedViewState } = await import('../src/client/model.ts')
+    const withRoot = { ...envelope(), workRoot: '/Users/tester/Documents/deepseek-harness/default-workspace' }
+    expect(validateEnvelope(withRoot)).toBe(true)
+    expect(isPersistedViewState(withRoot)).toBe(true)
+    for (const workRoot of ['', 42, null, {}]) {
+      const candidate = { ...envelope(), workRoot }
+      expect(validateEnvelope(candidate)).toBe(false)
+      expect(isPersistedViewState(candidate)).toBe(false)
+    }
+  })
+
   it('rejects a missing or mislinked root', () => {
     const orphan = envelope()
     delete orphan.folders.root

@@ -35,7 +35,16 @@ import {
   type EnhancedWorkspaceBrowserProps,
   type EnhancedWorkspaceGlobal,
 } from '../src/client/contract.ts'
-import { ROOT_FOLDER_ID, recentGroupKey, workspaceChild, type FolderId, type FolderRecord, type SessionNode } from '../src/client/model.ts'
+import {
+  ROOT_FOLDER_ID,
+  recentGroupKey,
+  workAreaDateFolderId,
+  workAreaFolderId,
+  workspaceChild,
+  type FolderId,
+  type FolderRecord,
+  type SessionNode,
+} from '../src/client/model.ts'
 import { archivedWorkspaceIdSet } from '../src/client/archive.ts'
 import { zh } from '../src/client/locales.ts'
 import type { EnhancedWorkspaceState } from '../src/client/store.ts'
@@ -226,6 +235,13 @@ async function renderBrowser(
     }),
     pickDirectory: vi.fn(async () => null),
     initializeDefault: vi.fn(async () => undefined),
+    createSession: vi.fn(async () => 'session-new' as SessionId),
+    prepareWorkSessionDirectory: vi.fn(async ({ root, sessionId }: { root: string; sessionId: string }) => ({
+      root,
+      path: `${root}/2026-12-22/${sessionId}`,
+      date: '2026-12-22',
+      title: '15:00',
+    })),
     // Git probe: this spec renders the no-git world (probe unavailable →
     // every git-derived surface falls back to the built-in shape). Git-layer
     // behavior lives in tests/git-model.spec.ts + the git browser spec.
@@ -3476,8 +3492,8 @@ describe('default workspace compatibility', () => {
     await renderBrowser(defaultPersistence(), false, true, { initializeDefault })
     const row = treeRowByText('未分类会话')
     expect(row).toBeDefined()
-    // The bucket carries only the new-session button — no row menu.
-    expect(row!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '未分类会话')}"]`)).toBeNull()
+    // The bucket carries the light-session plus and the work-session menu.
+    expect(row!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '未分类会话')}"]`)).not.toBeNull()
     const plus = row!.querySelector<HTMLButtonElement>(
       `button[aria-label="${zh.newSessionAria.replace('{name}', '未分类会话')}"]`,
     )!
@@ -3531,6 +3547,170 @@ describe('default workspace compatibility', () => {
     } finally {
       warn.mockRestore()
     }
+  })
+})
+
+describe('work sessions', () => {
+  const chatWorkspace = (): WorkspaceView => ({
+    ...workspace('w-chat', 'default-workspace', ['s1']),
+    path: '/projects/w-chat',
+  })
+
+  it('creates a dated workspace and session from the default workspace row menu', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [chatWorkspace()] }
+    sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
+    const initializeDefault = vi.fn(async () => chatWorkspace())
+    const prepareWorkSessionDirectory = vi.fn(async ({ root, sessionId }: { root: string; sessionId: string }) => ({
+      root,
+      path: `${root}/2026-12-22/${sessionId}`,
+      date: '2026-12-22',
+      title: '15:00',
+    }))
+    const created: WorkspaceView = {
+      ...workspace('w-work', '15:00', []),
+      path: '/projects/w-chat/2026-12-22/session-new',
+    }
+    const createWorkspace = vi.fn(async () => created)
+    const createSession = vi.fn(async (input: { sessionId?: SessionId }) => input.sessionId as SessionId)
+    const renameWorkspace = vi.fn(async () => undefined)
+    const open = vi.fn()
+    await renderBrowser(defaultPersistence(), false, true, {
+      initializeDefault,
+      prepareWorkSessionDirectory,
+      createWorkspace,
+      createSession,
+      renameWorkspace,
+      open,
+    })
+    const row = treeRowByText('默认工作区')!
+    click(row.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '默认工作区')}"]`)!)
+    click(menuItemByText(zh.newWorkSession)!)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(initializeDefault).toHaveBeenCalledTimes(1)
+    const request = prepareWorkSessionDirectory.mock.calls[0]![0] as { root: string; sessionId: string }
+    expect(request.root).toBe('/projects/w-chat')
+    expect(request.sessionId).toMatch(/^session-/)
+    expect(createWorkspace).toHaveBeenCalledWith({
+      path: `/projects/w-chat/2026-12-22/${request.sessionId}`,
+    })
+    expect(renameWorkspace).toHaveBeenCalledWith('w-work', '15:00')
+    expect(createSession).toHaveBeenCalledWith({ workspaceId: 'w-work', sessionId: request.sessionId })
+    expect(open).toHaveBeenCalledWith(request.sessionId)
+    expect(instance.store.getSnapshot().workRoot).toBe('/projects/w-chat')
+    expect(instance.store.getSnapshot().folderExpansion[workAreaFolderId()]).toBe(true)
+    expect(instance.store.getSnapshot().folderExpansion[workAreaDateFolderId('2026-12-22')]).toBe(true)
+    // The Host projection publishes the new workspace: the virtual area now
+    // shows the date group and the work-session row.
+    workspacesState = { ...WORKSPACES_STATE, items: [chatWorkspace(), created] }
+    await act(async () => { await rerenderWith({}) })
+    expect(treeRowByText('2026-12-22')).toBeDefined()
+    expect(treeRowByText('15:00')).toBeDefined()
+  })
+
+  it('falls back to a picked work root from the ungrouped bucket menu', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [] }
+    sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
+    const initializeDefault = vi.fn(async () => undefined)
+    const pickDirectory = vi.fn(async () => '/picked-root')
+    const prepareWorkSessionDirectory = vi.fn(async ({ root, sessionId }: { root: string; sessionId: string }) => ({
+      root,
+      path: `${root}/2026-12-22/${sessionId}`,
+      date: '2026-12-22',
+      title: '15:00',
+    }))
+    const created: WorkspaceView = {
+      ...workspace('w-work', '15:00', []),
+      path: '/picked-root/2026-12-22/session-new',
+    }
+    const rootWorkspace: WorkspaceView = {
+      ...workspace('w-root', 'picked-root', []),
+      path: '/picked-root',
+    }
+    const createWorkspace = vi.fn()
+      .mockResolvedValueOnce(rootWorkspace)
+      .mockResolvedValueOnce(created)
+    const createSession = vi.fn(async (input: { sessionId?: SessionId }) => input.sessionId as SessionId)
+    const open = vi.fn()
+    await renderBrowser(defaultPersistence(), false, true, {
+      initializeDefault,
+      pickDirectory,
+      prepareWorkSessionDirectory,
+      createWorkspace,
+      createSession,
+      open,
+    })
+    const row = treeRowByText('未分类会话')!
+    click(row.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '未分类会话')}"]`)!)
+    click(menuItemByText(zh.newWorkSession)!)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(initializeDefault).toHaveBeenCalledTimes(1)
+    expect(pickDirectory).toHaveBeenCalledTimes(1)
+    expect(createWorkspace).toHaveBeenNthCalledWith(1, { path: '/picked-root' })
+    expect(prepareWorkSessionDirectory.mock.calls[0]![0]).toMatchObject({ root: '/picked-root' })
+    expect(instance.store.getSnapshot().workRoot).toBe('/picked-root')
+    expect(open).toHaveBeenCalled()
+  })
+
+  it('groups work sessions under virtual date folders and keeps the area read-only', async () => {
+    const chat = chatWorkspace()
+    const work: WorkspaceView = {
+      ...workspace('w-work', '15:00', ['s2']),
+      path: '/projects/w-chat/2026-12-22/session-abc',
+    }
+    const other = workspace('w-other', 'Other', ['s3'])
+    workspacesState = { ...WORKSPACES_STATE, items: [chat, work, other] }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1', 's2', 's3'],
+      byId: {
+        s1: SESSIONS_BY_ID.s1,
+        s2: session('s2', '工作内容', 2000),
+        s3: session('s3', '其他内容', 3000),
+      },
+    }
+    await renderBrowser()
+    act(() => {
+      instance.actions.setWorkRoot('/projects/w-chat')
+      instance.actions.setFolderExpanded(workAreaFolderId(), true)
+      instance.actions.setFolderExpanded(workAreaDateFolderId('2026-12-22'), true)
+    })
+    const area = treeRowByText('默认工作区')
+    expect(area).toBeDefined()
+    const dateRow = treeRowByText('2026-12-22')
+    expect(dateRow).toBeDefined()
+    expect(dateRow!.getAttribute('aria-expanded')).toBe('true')
+    const workRow = treeRowByText('15:00')
+    expect(workRow).toBeDefined()
+    expect(workRow!.getAttribute('draggable')).toBe('false')
+    expect(treeRowByText('Other')).toBeDefined()
+    // The virtual folder and its date folder carry no row actions.
+    expect(area!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '默认工作区')}"]`)).toBeNull()
+    expect(dateRow!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '2026-12-22')}"]`)).toBeNull()
+    // A locked work-session Workspace row has no "move to folder" action.
+    click(workRow!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '15:00')}"]`)!)
+    expect(menuItemByText(zh.move)).toBeUndefined()
+    // Hidden from the stored tree: the work-session title appears once in the
+    // "all" tree (the recency module remains an independent shortcut list).
+    const allRows = [...container.querySelectorAll<HTMLElement>('[data-workspace-section="all"] [role="treeitem"]')]
+    expect(allRows.filter(row => row.textContent?.includes('15:00'))).toHaveLength(1)
+  })
+
+  it('adopts the session title once for a placeholder-titled work-session workspace', async () => {
+    const work: WorkspaceView = {
+      ...workspace('w-work', '15:00', ['s2']),
+      path: '/projects/w-chat/2026-12-22/session-abc',
+    }
+    workspacesState = { ...WORKSPACES_STATE, items: [work] }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s2'],
+      byId: { s2: session('s2', '会话标题', 2000) },
+    }
+    const renameWorkspace = vi.fn(async () => undefined)
+    await renderBrowser(defaultPersistence(), false, true, { renameWorkspace })
+    act(() => { instance.actions.setWorkRoot('/projects/w-chat') })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(renameWorkspace).toHaveBeenCalledWith('w-work', '会话标题')
   })
 })
 

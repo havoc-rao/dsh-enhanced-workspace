@@ -77,6 +77,8 @@ export interface PersistedEnvelope {
   orderBy: 'updated' | 'manual'
   /** Archived-session visibility; absent in legacy envelopes (reads as hide). */
   archivedFilter?: 'default' | 'show' | 'only'
+  /** Canonical root of the derived default-work area; absent until first work session. */
+  workRoot?: string
   groupExpansion: Record<string, boolean>
   sessionOrderByAccount: Record<string, string[]>
   sessionUpdatedAtByAccount: Record<string, Record<string, number>>
@@ -140,7 +142,7 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
     || Object.keys(value).some(key => !requiredKeys.has(key)
       && key !== 'pinnedWorkspaceIds' && key !== 'archivedWorkspaceIds'
       && key !== 'favoriteSessionIds' && key !== 'todoSessionIds' && key !== 'completionReadAtById'
-      && key !== 'archivedFilter')) return false
+      && key !== 'archivedFilter' && key !== 'workRoot')) return false
   if ('completionReadAtById' in value && !isFiniteNumberRecord(value.completionReadAtById)) return false
   if ('favoriteSessionIds' in value
     && (!isStringArray(value.favoriteSessionIds)
@@ -158,6 +160,7 @@ export function validateEnvelope(value: unknown): value is PersistedEnvelope {
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
   if ('archivedFilter' in value
     && value.archivedFilter !== 'default' && value.archivedFilter !== 'show' && value.archivedFilter !== 'only') return false
+  if ('workRoot' in value && (typeof value.workRoot !== 'string' || value.workRoot === '')) return false
   if (!isBooleanRecord(value.folderExpansion)) return false
   if (!isFiniteNumberRecord(value.recentTouchById)) return false
   if (!isBooleanRecord(value.groupExpansion)) return false

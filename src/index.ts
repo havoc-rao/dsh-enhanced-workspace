@@ -64,6 +64,8 @@ import {
 } from './host/storage.ts'
 import { ApprovalStatusSource } from './host/approval-status.ts'
 import { APPROVAL_PENDING_ENDPOINT } from './shared/approval-status.ts'
+import { prepareWorkSessionDirectory } from './host/work-session.ts'
+import { WORK_SESSION_ENDPOINT, type WorkSessionPrepareRequest } from './shared/work-session.ts'
 
 /** Cordis plugin name (the cordis.patch.yml row references the package name). */
 export const name = 'dsh-enhanced-workspace'
@@ -212,6 +214,50 @@ export function apply(ctx: Context): void {
             error: {
               code: 'internal',
               message: `dsh-enhanced-workspace: availability probe failed: ${String(error)}`,
+              details: {},
+            },
+          } as const
+        }
+      }
+      if (endpoint === WORK_SESSION_ENDPOINT) {
+        const request = payload as Partial<WorkSessionPrepareRequest> | null | undefined
+        if (typeof request?.root !== 'string' || typeof request?.sessionId !== 'string') {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: 'dsh-enhanced-workspace: work-session/prepare expects { root, sessionId }',
+              details: {},
+            },
+          } as const
+        }
+        // The work root must be a registered Workspace path: the endpoint
+        // creates directories, so it must not accept an arbitrary absolute
+        // path from a connected browser.
+        const registry = ctx.get('workspaceRegistry' as never) as unknown as {
+          list(): readonly { readonly path: string }[]
+        } | undefined
+        if (registry === undefined || !registry.list().some(workspace => workspace.path === request.root)) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: 'dsh-enhanced-workspace: work-session root is not a registered Workspace path',
+              details: {},
+            },
+          } as const
+        }
+        try {
+          return {
+            ok: true,
+            value: await prepareWorkSessionDirectory({ root: request.root, sessionId: request.sessionId }),
+          } as const
+        } catch (error) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: `dsh-enhanced-workspace: work-session directory preparation failed: ${String(error)}`,
               details: {},
             },
           } as const

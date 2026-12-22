@@ -45,7 +45,13 @@ import { GUIDE_STROKE_HOVER as PROVIDER_GUIDE_STROKE_HOVER } from 'dsh-file-tree
 import { DIRECTORY_FLOW_SLOT, WORKSPACE_ICON_BADGE_SLOT, type EnhancedWorkspaceBrowserProps } from '../src/client/contract.ts'
 import { createFileTreeUiResolver } from '../src/client/index.tsx'
 import { zh } from '../src/client/locales.ts'
-import { ROOT_FOLDER_ID, type FolderId, type FolderRecord } from '../src/client/model.ts'
+import {
+  ROOT_FOLDER_ID,
+  workAreaDateFolderId,
+  workAreaFolderId,
+  type FolderId,
+  type FolderRecord,
+} from '../src/client/model.ts'
 import { sessionMention, workspaceMention } from '../src/client/reference.ts'
 import { createEnhancedWorkspaceStore, type EnhancedWorkspaceState } from '../src/client/store.ts'
 import { createSharedViewState } from '../src/client/view-state.ts'
@@ -222,6 +228,13 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
     createWorkspace: vi.fn(async () => { throw new Error('unused in this spec') }),
     pickDirectory: vi.fn(async () => null),
     initializeDefault: vi.fn(async () => undefined),
+    createSession: vi.fn(async () => 'session-new' as SessionId),
+    prepareWorkSessionDirectory: vi.fn(async ({ root, sessionId }: { root: string; sessionId: string }) => ({
+      root,
+      path: `${root}/2026-12-22/${sessionId}`,
+      date: '2026-12-22',
+      title: '15:00',
+    })),
     probeGit: vi.fn(async () => probe),
     remoteGit: {
       fetchMarkers: vi.fn(async () => new Map()),
@@ -1988,5 +2001,37 @@ describe('default workspace compatibility (fileTreeUi path)', () => {
     click(plus!)
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     expect(latestProps.initializeDefault).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('work sessions (fileTreeUi path)', () => {
+  it('renders virtual date groups and the work-session row through the framework', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    const chat = workspace('w-chat', 'default-workspace', ['s1'], '/projects/w-chat')
+    const work = workspace('w-work', '15:00', ['s2'], '/projects/w-chat/2026-12-22/session-abc')
+    workspacesState = { ...WORKSPACES_STATE, items: [chat, work] }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1', 's2'],
+      byId: {
+        s1: session('s1', '聊天内容', 1000),
+        s2: session('s2', '工作内容', 2000),
+      },
+    }
+    await renderBrowser()
+    act(() => {
+      instance.actions.setWorkRoot('/projects/w-chat')
+      instance.actions.setFolderExpanded(workAreaFolderId(), true)
+      instance.actions.setFolderExpanded(workAreaDateFolderId('2026-12-22'), true)
+    })
+    await rerender()
+    const rows = [...container.querySelectorAll<HTMLElement>('[data-workspace-section="all"] [role="treeitem"]')]
+    expect(rows.some(row => row.textContent?.includes('2026-12-22'))).toBe(true)
+    const workRow = rows.find(row => row.textContent?.includes('15:00'))
+    expect(workRow).toBeDefined()
+    expect(workRow!.getAttribute('draggable')).toBe('false')
+    const dateRow = rows.find(row => row.textContent?.includes('2026-12-22'))
+    expect(dateRow).toBeDefined()
+    expect(dateRow!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '2026-12-22')}"]`)).toBeNull()
   })
 })

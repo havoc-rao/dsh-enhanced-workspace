@@ -59,6 +59,10 @@ import {
   sessionStatusTableOf,
   treeOrder,
   UNGROUPED_KEY,
+  isWorkAreaFolderId,
+  workAreaDateFolderId,
+  workAreaFolderId,
+  workSessionLocationOf,
   workspaceChild,
   workspaceSessionStatus,
   type FolderNode,
@@ -1184,6 +1188,90 @@ describe('deriveFolderForest', () => {
     expect(recents[0]?.label).toBe('默认工作区')
   })
 
+  it('parses work-session paths under the work root', () => {
+    expect(workSessionLocationOf('/root/2026-12-22/session-abc', '/root'))
+      .toEqual({ date: '2026-12-22', sessionId: 'session-abc' })
+    expect(workSessionLocationOf('C:\\root\\2026-12-22\\session-abc', 'C:\\root'))
+      .toEqual({ date: '2026-12-22', sessionId: 'session-abc' })
+    expect(workSessionLocationOf('/root', '/root')).toBeUndefined()
+    expect(workSessionLocationOf('/root/2026-12-22', '/root')).toBeUndefined()
+    expect(workSessionLocationOf('/root/2026-12-22/session-abc/extra', '/root')).toBeUndefined()
+    expect(workSessionLocationOf('/root/not-a-date/session-abc', '/root')).toBeUndefined()
+    expect(isWorkAreaFolderId(workAreaFolderId())).toBe(true)
+    expect(isWorkAreaFolderId(workAreaDateFolderId('2026-12-22'))).toBe(true)
+    expect(isWorkAreaFolderId('real-folder')).toBe(false)
+  })
+
+  it('derives the virtual default-work area and hides its workspaces from stored folders', () => {
+    const chat = { ...workspace('w-chat', ['s0'], 'default-workspace'), path: '/root' }
+    const work = { ...workspace('w-work', ['s1'], 'session-abc'), path: '/root/2026-12-22/session-abc' }
+    const other = workspace('w-other', ['s2'])
+    const state = sessionState([summary('s0'), summary('s1'), summary('s2')])
+    const result = deriveFolderForest(
+      state,
+      [chat, work, other],
+      rootTree(['w-chat', 'w-work', 'w-other']),
+      [],
+      {
+        folderExpansion: {
+          [workAreaFolderId()]: true,
+          [workAreaDateFolderId('2026-12-22')]: true,
+        },
+        groupExpansion: {},
+        workRoot: '/root',
+        defaultWorkspaceLabel: '默认工作区',
+        ungroupedLabel: '未分类会话',
+      },
+    )
+    const area = result.topRows[0]
+    expect(area?.kind).toBe('folder')
+    if (area?.kind !== 'folder') throw new Error('expected the virtual default-work folder')
+    expect(area.node.folderId).toBe(workAreaFolderId())
+    expect(area.node.virtual).toBe(true)
+    expect(area.node.expanded).toBe(true)
+    expect(area.node.rows).toHaveLength(2)
+    const chatLeaf = area.node.rows[0]
+    expect(chatLeaf?.kind).toBe('workspace')
+    if (chatLeaf?.kind === 'workspace') {
+      expect(chatLeaf.leaf.workspaceId).toBe(W('w-chat'))
+      expect(chatLeaf.leaf.defaultWorkspace).toBe(true)
+      expect(chatLeaf.leaf.locked).toBe(true)
+    }
+    const dateFolder = area.node.rows[1]
+    expect(dateFolder?.kind).toBe('folder')
+    if (dateFolder?.kind === 'folder') {
+      expect(dateFolder.node.folderId).toBe(workAreaDateFolderId('2026-12-22'))
+      expect(dateFolder.node.name).toBe('2026-12-22')
+      expect(dateFolder.node.virtual).toBe(true)
+      const workLeaf = dateFolder.node.rows[0]
+      expect(workLeaf?.kind).toBe('workspace')
+      if (workLeaf?.kind === 'workspace') {
+        expect(workLeaf.leaf.workspaceId).toBe(W('w-work'))
+        expect(workLeaf.leaf.workSession).toEqual({ date: '2026-12-22', sessionId: 'session-abc' })
+        expect(workLeaf.leaf.locked).toBe(true)
+      }
+    }
+    // The stored folder account still holds only the unrelated workspace.
+    expect(topWorkspacesOf(result).map(leaf => leaf.workspaceId)).toEqual([W('w-other')])
+  })
+
+  it('keeps the virtual work area in search results for date and session matches', () => {
+    const chat = { ...workspace('w-chat', ['s0'], 'default-workspace'), path: '/root' }
+    const work = { ...workspace('w-work', ['s1'], 'session-abc'), path: '/root/2026-12-22/session-abc' }
+    const state = sessionState([summary('s0'), summary('s1')])
+    const forest = deriveFolderForest(state, [chat, work], rootTree(['w-chat', 'w-work']), [], {
+      folderExpansion: {},
+      groupExpansion: {},
+      workRoot: '/root',
+      defaultWorkspaceLabel: '默认工作区',
+    })
+    for (const query of ['session-abc', '2026-12-22', '默认工作区']) {
+      const filtered = filterForestByQuery(forest, state, [chat, work], query, [])
+      const area = filtered.topRows[0]
+      expect(area?.kind, query).toBe('folder')
+    }
+  })
+
   it('orders sessions per the strategy: updated (default) sorts by activity, manual keeps the account order', () => {
     const base = (orderBy?: ForestView['orderBy'], sessionOrderBy?: Record<string, string[]>): ForestView => ({
       folderExpansion: {},
@@ -1729,6 +1817,25 @@ describe('restoredState', () => {
     const next = restoredState(envelope(), [W('w1')], NOW)
     expect(next.folderExpansion).toEqual({ f1: true })
     expect(next.folderExpansion.ghost).toBeUndefined()
+  })
+
+  it('restores the work root and keeps derived work-area expansion keys', () => {
+    const withWork = {
+      ...envelope(),
+      workRoot: '/root',
+      folderExpansion: {
+        f1: true,
+        ghost: true,
+        [workAreaFolderId()]: true,
+        [workAreaDateFolderId('2026-12-22')]: true,
+      },
+    }
+    const next = restoredState(withWork, [W('w1')], NOW)
+    expect(next.workRoot).toBe('/root')
+    expect(next.folderExpansion[workAreaFolderId()]).toBe(true)
+    expect(next.folderExpansion[workAreaDateFolderId('2026-12-22')]).toBe(true)
+    expect(next.folderExpansion.ghost).toBeUndefined()
+    expect(next.folderExpansion.f1).toBe(true)
   })
 
   it('throws a TypeError on an invalid envelope', () => {

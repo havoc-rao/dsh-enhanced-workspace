@@ -730,6 +730,11 @@ export interface PersistedViewState {
   sessionOrderByAccount: Record<string, string[]>
   /** Last observed update timestamps per order account for one-time promotion events. */
   sessionUpdatedAtByAccount: Record<string, Record<string, number>>
+  /**
+   * Canonical root used for work-session directories (the default Workspace
+   * path or a picked fallback). Absent until the first work session exists.
+   */
+  workRoot?: string
 }
 
 /** Session-list grouping mode: workspace sections, the git-repo view, or one flat recency list. */
@@ -784,6 +789,7 @@ export function isPersistedViewState(value: unknown): value is PersistedViewStat
   if (value.orderBy !== 'updated' && value.orderBy !== 'manual') return false
   if ('archivedFilter' in value
     && value.archivedFilter !== 'default' && value.archivedFilter !== 'show' && value.archivedFilter !== 'only') return false
+  if ('workRoot' in value && (typeof value.workRoot !== 'string' || value.workRoot === '')) return false
   if (!isBooleanMap(value.folderExpansion) || !isBooleanMap(value.groupExpansion)) return false
   if (!isFiniteNumberMap(value.recentTouchById)) return false
   if (!isPlainRecord(value.sessionOrderByAccount)
@@ -954,7 +960,9 @@ export function restoredState(
   const folderIds = new Set(Object.keys(folders).map(id => id as FolderId))
   const keptExpansion: Record<string, boolean> = {}
   for (const [folderId, expanded] of Object.entries(envelope.folderExpansion)) {
-    if (folderIds.has(folderId as FolderId)) keptExpansion[folderId] = expanded
+    // Derived work-area folders have no stored record; their expansion keys
+    // are still meaningful and must survive restore.
+    if (folderIds.has(folderId as FolderId) || isWorkAreaFolderId(folderId)) keptExpansion[folderId] = expanded
   }
   const retained = retainLiveKeys(
     {
@@ -986,6 +994,7 @@ export function restoredState(
     groupExpansion: retained.groupExpansion,
     sessionOrderByAccount: retained.sessionOrderByAccount,
     sessionUpdatedAtByAccount: retained.sessionUpdatedAtByAccount,
+    ...(envelope.workRoot === undefined ? {} : { workRoot: envelope.workRoot }),
   }
 }
 
@@ -1244,6 +1253,74 @@ export const PINNED_GROUP_KEY_PREFIX = 'pinned:'
 /** Expansion key prefix for a git-repo group row (repo grouping view). */
 export const REPO_GROUP_KEY_PREFIX = 'repo:'
 
+/**
+ * Virtual folder-id prefix of the derived default-work area: the top
+ * `workarea:default` folder and its `workarea:date:<YYYY-MM-DD>` children.
+ * These ids never enter the persisted folder tree; only their expansion
+ * keys may appear in `folderExpansion`.
+ */
+export const WORK_AREA_FOLDER_PREFIX = 'workarea:'
+
+/** Folder id of the derived default-work area. */
+export function workAreaFolderId(): FolderId {
+  return `${WORK_AREA_FOLDER_PREFIX}default` as FolderId
+}
+
+/** Folder id of one derived date group inside the default-work area. */
+export function workAreaDateFolderId(date: string): FolderId {
+  return `${WORK_AREA_FOLDER_PREFIX}date:${date}` as FolderId
+}
+
+/** Whether a folder id names a derived default-work folder (not a stored record). */
+export function isWorkAreaFolderId(folderId: string): boolean {
+  return folderId.startsWith(WORK_AREA_FOLDER_PREFIX)
+}
+
+/** One work session's directory coordinates under the default work root. */
+export interface WorkSessionLocation {
+  /** Host-local creation date (`YYYY-MM-DD`). */
+  readonly date: string
+  /** Session id used as the directory leaf. */
+  readonly sessionId: string
+}
+
+const WORK_SESSION_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
+const WORK_SESSION_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/
+
+/**
+ * Parse a Workspace path as `<root>/<YYYY-MM-DD>/<sessionId>/`.
+ * @param path - canonical Workspace path.
+ * @param root - canonical default work root.
+ * @returns the date/session coordinates, or undefined for the root itself or any other path.
+ */
+export function workSessionLocationOf(path: string, root: string | undefined): WorkSessionLocation | undefined {
+  if (root === undefined || root === '') return undefined
+  const rootClean = root.replace(/[\\/]+$/, '')
+  if (rootClean === '') return undefined
+  const prefix = `${rootClean}${path.includes('\\') ? '\\' : '/'}`
+  if (!path.startsWith(prefix)) return undefined
+  const relative = path.slice(prefix.length)
+  const segments = relative.split(/[\\/]+/)
+  if (segments.length !== 2) return undefined
+  const [date, sessionId] = segments
+  if (date === undefined || sessionId === undefined) return undefined
+  if (!WORK_SESSION_DATE_PATTERN.test(date) || !WORK_SESSION_SEGMENT_PATTERN.test(sessionId)
+    || sessionId === '.' || sessionId === '..') return undefined
+  return { date, sessionId }
+}
+
+/**
+ * Whether a Workspace path is exactly the default work root (the shared chat
+ * area) rather than one of its work-session subdirectories.
+ * @param path - canonical Workspace path.
+ * @param root - canonical default work root.
+ * @returns whether the paths name the same directory.
+ */
+export function isDefaultWorkRootPath(path: string, root: string | undefined): boolean {
+  if (root === undefined || root === '') return false
+  return path.replace(/[\\/]+$/, '') === root.replace(/[\\/]+$/, '')
+}
+
 export function pinnedGroupKey(workspaceId: WorkspaceId): string {
   return `${PINNED_GROUP_KEY_PREFIX}${workspaceId}`
 }
@@ -1274,6 +1351,12 @@ export interface WorkspaceLeaf {
    *  the hover card lists every nonzero count. */
   status: WorkspaceSessionStatus
   sessions: readonly SessionNode[]
+  /** The Workspace still carries DSH's automatic default title. */
+  defaultWorkspace?: true
+  /** The leaf lives inside the derived default-work area (drag/move disabled). */
+  locked?: true
+  /** Work-session coordinates when the leaf is a `<root>/<date>/<sessionId>` Workspace. */
+  workSession?: WorkSessionLocation
 }
 
 /** One derived row of a folder level: a subfolder node or a workspace leaf,
@@ -1302,6 +1385,8 @@ export interface FolderNode {
    *  carries the marker at every level of the father-dir chain, exactly like
    *  the workspace rows do for their hidden sessions. */
   status: WorkspaceSessionStatus
+  /** Derived default-work folder: no stored record, actions and drag are disabled. */
+  virtual?: true
 }
 
 /** The derived forest: the root's interleaved child rows plus the trailing ungrouped bucket. */
@@ -1330,6 +1415,12 @@ export interface ForestView {
   /** Stored per-account session order (workspace id → order); missing accounts keep account order. */
   sessionOrderBy?: Readonly<Record<string, readonly string[]>>
   ungroupedOrder?: readonly string[]
+  /**
+   * Canonical root of the derived default-work area. When set, the forest
+   * derives a virtual "默认工作区" folder holding the root Workspace (shared
+   * chat) and date groups of `<root>/<YYYY-MM-DD>/<sessionId>` Workspaces.
+   */
+  workRoot?: string
   /**
    * Localized label of the trailing ungrouped-session bucket. Absent keeps
    * the historical `Ungrouped` fallback (pure-function callers/tests).
@@ -1593,6 +1684,11 @@ function buildLeaf(
   // The stored session order belongs to the workspace, not to the row's
   // expansion key: tree rows and recency rows share one account order.
   const ordered = orderedMembers(members, view.sessionOrderBy?.[workspace.workspaceId], view.orderBy ?? 'updated')
+  const workSession = view.workRoot === undefined
+    ? undefined
+    : workSessionLocationOf(workspace.path, view.workRoot)
+  const defaultWorkspace = workspace.title === 'default-workspace'
+    || (view.workRoot !== undefined && isDefaultWorkRootPath(workspace.path, view.workRoot))
   return {
     key,
     workspaceId: workspace.workspaceId,
@@ -1601,6 +1697,8 @@ function buildLeaf(
     label: view.defaultWorkspaceLabel === undefined
       ? workspace.title
       : workspaceDisplayTitle(workspace.title, view.defaultWorkspaceLabel),
+    ...(defaultWorkspace ? { defaultWorkspace: true as const } : {}),
+    ...(workSession === undefined ? {} : { workSession }),
     sessionCount: members.length,
     expanded,
     containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
@@ -1671,6 +1769,29 @@ export function deriveFolderForest(
     ? undefined
     : (workspaces.find(workspace => workspace.sessionIds.includes(current))?.workspaceId as string | undefined)
       ?? UNGROUPED_KEY
+  // Derived default-work area: the root Workspace is the shared chat area,
+  // and `<root>/<YYYY-MM-DD>/<sessionId>` Workspaces are grouped by date.
+  // Both are hidden from the stored folder rows so they appear once, inside
+  // the virtual "默认工作区" folder.
+  const workRoot = view.workRoot
+  const workAreaWorkspaceIds = new Set<WorkspaceId>()
+  let workAreaChat: WorkspaceView | undefined
+  const workSessionsByDate = new Map<string, WorkspaceView[]>()
+  if (workRoot !== undefined) {
+    for (const workspace of workspaces) {
+      if (isDefaultWorkRootPath(workspace.path, workRoot)) {
+        workAreaChat = workspace
+        workAreaWorkspaceIds.add(workspace.workspaceId)
+        continue
+      }
+      const location = workSessionLocationOf(workspace.path, workRoot)
+      if (location === undefined) continue
+      workAreaWorkspaceIds.add(workspace.workspaceId)
+      const group = workSessionsByDate.get(location.date)
+      if (group === undefined) workSessionsByDate.set(location.date, [workspace])
+      else group.push(workspace)
+    }
+  }
 
   const buildFolder = (record: FolderRecord, depth: number, visited: Set<FolderId>): FolderNode => {
     const rows: FolderRowNode[] = []
@@ -1694,7 +1815,7 @@ export function deriveFolderForest(
           status = mergeWorkspaceStatus(status, node.status)
         } else {
           const workspace = workspaceById.get(child.id)
-          if (workspace === undefined) continue
+          if (workspace === undefined || workAreaWorkspaceIds.has(workspace.workspaceId)) continue
           const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses)
           if (archivedFilter === 'only' && leaf.sessionCount === 0) continue
           rows.push({ kind: 'workspace', leaf })
@@ -1720,6 +1841,84 @@ export function deriveFolderForest(
   let topRows: readonly FolderRowNode[] = []
   if (root !== undefined) {
     topRows = buildFolder(root, 0, new Set()).rows
+  }
+
+  if (workRoot !== undefined) {
+    const workAreaRows: FolderRowNode[] = []
+    if (workAreaChat !== undefined) {
+      const leaf = buildLeaf(workAreaChat, list, current, archived, expandedGroups, view, descendants, statuses)
+      if (!(archivedFilter === 'only' && leaf.sessionCount === 0)) {
+        workAreaRows.push({
+          kind: 'workspace',
+          leaf: { ...leaf, defaultWorkspace: true as const, locked: true as const },
+        })
+      }
+    }
+    const dates = [...workSessionsByDate.keys()].sort((left, right) => right.localeCompare(left))
+    for (const date of dates) {
+      const rows: FolderRowNode[] = []
+      let sessionCount = 0
+      let containsCurrent = false
+      let status: WorkspaceSessionStatus = {}
+      const group = [...workSessionsByDate.get(date)!].sort((left, right) =>
+        Date.parse(right.createdAt) - Date.parse(left.createdAt)
+        || String(left.workspaceId).localeCompare(String(right.workspaceId)))
+      for (const workspace of group) {
+        const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses)
+        if (archivedFilter === 'only' && leaf.sessionCount === 0) continue
+        const location = workSessionLocationOf(workspace.path, workRoot)
+        if (location === undefined) continue
+        rows.push({ kind: 'workspace', leaf: { ...leaf, locked: true as const, workSession: location } })
+        sessionCount += leaf.sessionCount
+        containsCurrent ||= leaf.containsCurrent
+        status = mergeWorkspaceStatus(status, leaf.status)
+      }
+      if (rows.length === 0) continue
+      const folderId = workAreaDateFolderId(date)
+      workAreaRows.push({
+        kind: 'folder',
+        node: {
+          folderId,
+          name: date,
+          depth: 2,
+          expanded: view.folderExpansion[folderId] === true,
+          rows,
+          sessionCount,
+          containsCurrent,
+          status,
+          virtual: true,
+        },
+      })
+    }
+    if (workAreaRows.length > 0) {
+      let sessionCount = 0
+      let containsCurrent = false
+      let status: WorkspaceSessionStatus = {}
+      for (const row of workAreaRows) {
+        if (row.kind === 'folder') {
+          sessionCount += row.node.sessionCount
+          containsCurrent ||= row.node.containsCurrent
+          status = mergeWorkspaceStatus(status, row.node.status)
+        } else {
+          sessionCount += row.leaf.sessionCount
+          containsCurrent ||= row.leaf.containsCurrent
+          status = mergeWorkspaceStatus(status, row.leaf.status)
+        }
+      }
+      const folderId = workAreaFolderId()
+      const area: FolderNode = {
+        folderId,
+        name: view.defaultWorkspaceLabel ?? '默认工作区',
+        depth: 1,
+        expanded: view.folderExpansion[folderId] === true,
+        rows: workAreaRows,
+        sessionCount,
+        containsCurrent,
+        status,
+        virtual: true,
+      }
+      topRows = [{ kind: 'folder', node: area }, ...topRows]
+    }
   }
 
   const accounted = new Set<SessionId>()
