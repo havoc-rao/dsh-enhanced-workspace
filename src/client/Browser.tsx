@@ -149,8 +149,7 @@ import {
   ROOT_FOLDER_ID,
   UNGROUPED_KEY,
   isWorkAreaFolderId,
-  workAreaDateFolderId,
-  workAreaFolderId,
+  deriveChatScope,
   workSessionLocationOf,
   type FolderNode,
   type FolderRowNode,
@@ -540,7 +539,17 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const sessions = props.useSessions(identity)
   const state = useStore(identity)
   const statuses = sessionStatusTableOf(props.useSessionStatus(identity), state.completionReadAtById, sessions)
-  const [query, setQuery] = useState('')
+  const [projectQuery, setProjectQuery] = useState('')
+  const [chats, setChats] = useState(false)
+  const [chatQuery, setChatQuery] = useState('')
+  const query = chats ? chatQuery : projectQuery
+  const setQuery = chats ? setChatQuery : setProjectQuery
+  const [creating, setCreating] = useState<'chat' | 'work' | null>(null)
+  const chatScope = useMemo(() => deriveChatScope(workspaces.items, state.workRoot), [workspaces.items, state.workRoot])
+  const scrollPositions = useRef([0, 0])
+  const scrollRef = useCallback((node: HTMLDivElement | null) => {
+    if (node) node.scrollTop = scrollPositions.current[Number(chats)] ?? 0
+  }, [chats])
   // The mark filter is shared with the complete recents panel (transient,
   // never persisted) so both surfaces read and write the same selection.
   const sharedView = useSyncExternalStore(viewState.subscribe, viewState.getSnapshot, viewState.getSnapshot)
@@ -557,7 +566,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => archivedWorkspaceIdSet(state),
     [state.archivedWorkspaceIds, state.missingWorkspaceIds],
   )
-  const activeList = useMemo(() => activeWorkspaces(workspaces.items, archivedIds), [workspaces.items, archivedIds])
+  const excludedIds = useMemo(() => new Set([...archivedIds, ...chatScope.workspaceIds]), [archivedIds, chatScope])
+  const activeList = useMemo(() => activeWorkspaces(workspaces.items, excludedIds), [workspaces.items, excludedIds])
   const archivedList = useMemo(
     () => scopedWorkspaces(workspaces.items, archivedIds, 'archived'),
     [workspaces.items, archivedIds],
@@ -769,13 +779,13 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     setSearchOnExpand(true)
     expandSidebar()
   }, [expandSidebar])
-  const setSearchQuery = useCallback((next: string): void => { setQuery(next) }, [])
+  const setSearchQuery = useCallback((next: string): void => { setQuery(next) }, [setQuery])
   // The clear button empties the query and returns focus to the field so the
   // filtered list restores and typing can continue in one gesture.
   const clearSearch = useCallback((): void => {
     setQuery('')
     searchInputRef.current?.focus({ preventScroll: true })
-  }, [])
+  }, [setQuery])
   const readSearchInput = useCallback((): HTMLInputElement | null => searchInputRef.current, [])
   // Publish/withdraw the handle with the region's mount. `installSearchHandle`
   // restores the previous owner on cleanup, so StrictMode's setup/cleanup
@@ -978,6 +988,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     return bindWorkspaceNavigation(({ workspaceId, sessionId }) => {
       const workspace = workspaces.items.find(item => item.workspaceId === workspaceId)
       if (!workspace || !workspace.sessionIds.includes(sessionId as SessionId)) return
+      setChats(chatScope.workspaceIds.has(workspaceId))
+      setChatQuery('')
+      setProjectQuery('')
       actions.touchWorkspace(workspace.workspaceId)
       actions.setGroupExpanded(workspaceId, true)
       const recentKey = `${RECENT_GROUP_KEY_PREFIX}${workspaceId}`
@@ -1004,7 +1017,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       setSearchQuery('')
       if (!wide) expandSidebar()
     })
-  }, [persistedReady, workspaces.phase, workspaces.items, state.folders, sessions.byId, gitIndex, actions, setSearchQuery, wide, expandSidebar])
+  }, [persistedReady, workspaces.phase, workspaces.items, state.folders, sessions.byId, gitIndex, actions, setSearchQuery, wide, expandSidebar, chatScope])
 
   // Cmd/Ctrl+N — New Session in the CURRENT workspace: the row plus-button
   // effect (expand the workspace's session group, then start) applied to the
@@ -1023,11 +1036,16 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     if (event.key.toLowerCase() !== 'n') return
     event.preventDefault()
     event.stopPropagation()
+    if (chats) {
+      startSessionInDefault()
+      return
+    }
     const currentId = currentSessionIdOf(sessions)
     const currentWorkspaceId = currentId === undefined
       ? undefined
       : workspaceIdBySession.get(currentId)
-    const workspaceId = currentWorkspaceId ?? workspaces.items[0]?.workspaceId
+    const workspaceId = currentWorkspaceId && !chatScope.workspaceIds.has(currentWorkspaceId)
+      ? currentWorkspaceId : activeList[0]?.workspaceId
     if (workspaceId !== undefined) {
       actions.setGroupExpanded(workspaceId, true)
       startSession(workspaceId)
@@ -1126,23 +1144,34 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     setPendingDefaultWorkspaceId(null)
   }, [pendingDefaultWorkspaceId, workspaces.items, actions])
   const startSessionInDefault = (): void => {
-    if (defaultWorkspaceBusy.current) return
+    if (defaultWorkspaceBusy.current || creating !== null) return
+    setCreating('chat')
     defaultWorkspaceBusy.current = true
     const controller = new AbortController()
     defaultWorkspaceAbort.current?.abort()
     defaultWorkspaceAbort.current = controller
-    void initializeDefault(controller.signal)
+    void (async () => {
+      if (chatScope.shared) return chatScope.shared
+      const initialized = await initializeDefault(controller.signal)
+      if (initialized || !chats || controller.signal.aborted) return initialized
+      const picked = await pickDirectory()
+      if (controller.signal.aborted || picked === null) return undefined
+      return createWorkspace({ path: picked })
+    })()
       .then((workspace) => {
         if (controller.signal.aborted) return
         if (workspace === undefined) {
-          openAddEntry()
+          if (!chats) openAddEntry()
           return
         }
+        actions.setWorkRoot(workspace.path)
+        setChats(true)
+        setChatQuery('')
         actions.adoptWorkspace(workspace.workspaceId)
         actions.setGroupExpanded(workspace.workspaceId, true)
         setPendingDefaultWorkspaceId(workspace.workspaceId)
         startSession(workspace.workspaceId)
-      }, (error: unknown) => {
+      }).catch((error: unknown) => {
         if (controller.signal.aborted) return
         console.warn('dsh-enhanced-workspace: default workspace initialization failed', error)
         setDefaultWorkspaceFailedSeq(seq => seq + 1)
@@ -1150,6 +1179,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       .finally(() => {
         if (defaultWorkspaceAbort.current === controller) defaultWorkspaceAbort.current = null
         defaultWorkspaceBusy.current = false
+        setCreating(null)
       })
   }
 
@@ -1177,7 +1207,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     setPendingWorkWorkspaceId(null)
   }, [pendingWorkWorkspaceId, workspaces.items, actions])
   const createWorkSession = (): void => {
-    if (workSessionBusy.current) return
+    if (workSessionBusy.current || creating !== null) return
+    setCreating('work')
     workSessionBusy.current = true
     const controller = new AbortController()
     workSessionAbort.current?.abort()
@@ -1186,7 +1217,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     let sessionCreated = false
     void (async () => {
       try {
-        let root = state.workRoot
+        let root = state.workRoot ?? chatScope.shared?.path
         if (root === undefined) {
           let defaultWorkspace: WorkspaceView | undefined
           try {
@@ -1222,8 +1253,6 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
           console.warn('dsh-enhanced-workspace: work-session placeholder title failed', error)
         }
         actions.adoptWorkspace(workspace.workspaceId)
-        actions.setFolderExpanded(workAreaFolderId(), true)
-        actions.setFolderExpanded(workAreaDateFolderId(prepared.date), true)
         actions.setGroupExpanded(workspace.workspaceId, true)
         setPendingWorkWorkspaceId(workspace.workspaceId)
         if (controller.signal.aborted) {
@@ -1236,6 +1265,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         const created = await createSession({ workspaceId: workspace.workspaceId, sessionId })
         sessionCreated = true
         if (controller.signal.aborted) return
+        setChats(true)
+        setChatQuery('')
         open(created)
       } catch (error) {
         if (controller.signal.aborted) return
@@ -1250,6 +1281,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       } finally {
         if (workSessionAbort.current === controller) workSessionAbort.current = null
         workSessionBusy.current = false
+        setCreating(null)
       }
     })()
   }
@@ -1264,9 +1296,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       ungroupedOrder: state.sessionOrderByAccount[FLAT_SESSION_ORDER_KEY],
       ungroupedLabel: t('ungrouped'),
       defaultWorkspaceLabel: t('defaultWorkspaceName'),
-      ...(state.workRoot === undefined ? {} : { workRoot: state.workRoot }),
     }),
-    [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount, state.workRoot, t],
+    [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount, t],
   )
   const forest = useMemo(
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
@@ -1309,8 +1340,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const scopedForest = useMemo(
     () => markFilter === 'archived'
       ? filterForestByWorkspaceIds(forest, scopedIds)
-      : excludeArchivedWorkspaces(forest, archivedIds),
-    [forest, scopedIds, archivedIds, markFilter],
+      : excludeArchivedWorkspaces(forest, excludedIds),
+    [forest, scopedIds, excludedIds, markFilter],
   )
   // Observe every workspace, not only the five recent rows: status clearing
   // starts a grace deadline even for a workspace outside the base budget.
@@ -1339,6 +1370,13 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     () => deriveRecentWorkspaces(activeList, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, recentRetention, Date.now(), busyTerminalWorkspaceIds),
     [activeList, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, recentRetention, recentClock, busyTerminalWorkspaceIds],
   )
+  const visibleSessions = useMemo(() => deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter),
+    [sessions, workspaces.archivedSessionIds, statuses, archivedFilter])
+  const chatRows = useMemo(() => {
+    if (!chats) return []
+    const hidden = new Set(archivedList.flatMap(item => item.sessionIds))
+    return filterFlatByQuery(visibleSessions.filter(row => chatScope.sessionIds.has(row.id) && !hidden.has(row.id)), chatQuery)
+  }, [chats, archivedList, chatScope, visibleSessions, chatQuery])
   const flat = useMemo(
     () => {
       // Sessions accounted to archived Workspaces leave the ordinary flat
@@ -1347,12 +1385,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         archivedList.flatMap(workspace => workspace.sessionIds),
       )
       return scopeFlatRows(
-        deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter),
+        markFilter === 'archived' ? visibleSessions : visibleSessions.filter(row => !chatScope.sessionIds.has(row.id)),
         archivedSessionIds,
         markFilter === 'archived',
       )
     },
-    [sessions, workspaces.archivedSessionIds, statuses, archivedList, markFilter, archivedFilter],
+    [visibleSessions, chatScope, archivedList, markFilter],
   )
   // While searching, the SAME tree renders filtered down to the matching
   // dirs (workspace title / cwd basename / session title hits; folders keep
@@ -1711,9 +1749,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       )}
       {wide && (
         <header className={css.header}>
-          <span className={css.title}>{t('workspaces')}</span>
+          <div className={css.title}>
+            <button type="button" aria-pressed={!chats} onClick={() => { setChats(false); setSearchOpen(false) }}>{t('workspaces')}</button>
+            <button type="button" aria-pressed={chats} data-dsh-enhanced-workspace="chats" onClick={() => { setChats(true); setSearchOpen(false) }}>{t('chats')}</button>
+          </div>
           <div className={css.headerActions}>
-            <Tooltip label={t('collapseEverything')} side="bottom" delayMs={500}>
+            {!chats && <Tooltip label={t('collapseEverything')} side="bottom" delayMs={500}>
               <button
                 type="button"
                 className={css.iconButton}
@@ -1722,7 +1763,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               >
                 <IconChevronUpOutlineRegular />
               </button>
-            </Tooltip>
+            </Tooltip>}
             <Tooltip label={t('searchAria')} side="bottom" delayMs={500}>
               <button
                 ref={searchButtonRef}
@@ -1737,7 +1778,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 <IconSearchOutlineRegular size={16} />
               </button>
             </Tooltip>
-            <ViewOptionsMenu
+            {!chats && <ViewOptionsMenu
               groupBy={state.groupBy}
               markFilter={markFilter}
               archivedFilter={archivedFilter}
@@ -1747,8 +1788,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               onGroupPick={mode => actions.setGroupBy(mode)}
               onOrderPick={mode => actions.setOrderBy(mode)}
               t={t}
-            />
-            <Tooltip label={t('addWorkspace')} side="bottom" delayMs={500}>
+            />}
+            {!chats && <Tooltip label={t('addWorkspace')} side="bottom" delayMs={500}>
               <button
                 type="button"
                 className={css.iconButton}
@@ -1757,7 +1798,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               >
                 <IconProjectAddOutlineRegular />
               </button>
-            </Tooltip>
+            </Tooltip>}
           </div>
         </header>
       )}
@@ -1867,10 +1908,25 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       {directoryFlowAvailable && renderSlot(DIRECTORY_FLOW_SLOT, flowOwner)}
       {/* Always-mounted seat keeps the region's flex slot while the tree
           itself is wide-only. */}
-      <div className={css.scroll}>
+      {wide && chats && <div className={css.chatActions}>
+        <button type="button" disabled={creating !== null} title={t('sharedChat')} onClick={startSessionInDefault}>
+          <IconPlusOutlineRegular />{t('newChat')}{creating === 'chat' && '…'}
+        </button>
+        <button type="button" disabled={creating !== null} title={t('separateChat')} onClick={createWorkSession}>
+          <IconProjectAddOutlineRegular />{t('newWorkSession')}{creating === 'work' && '…'}
+        </button>
+      </div>}
+      <div className={css.scroll} ref={scrollRef} onScroll={event => { scrollPositions.current[Number(chats)] = event.currentTarget.scrollTop }}>
         <WorkspaceIconBadgeContext.Provider value={owner => renderSlot(WORKSPACE_ICON_BADGE_SLOT, owner)}>
         <WorkspaceTerminalsContext.Provider value={terminalEntries}>
-        {wide && (filtering
+        {wide && (chats
+          ? chatRows.length > 0
+            ? <FlatList props={props} rows={chatRows} workIds={chatScope.workIds} onRename={openers.onRenameSession} fileTreeUi={undefined} />
+            : <div role="status" className={css.emptyState}>
+                {searching ? t('searchNoMatches') : archivedOnly ? t('archivedSessionsEmpty') : t('chatEmpty')}
+                {archivedOnly && <button type="button" className={css.emptyAction} onClick={() => actions.setArchivedFilter('default')}>{t('archivedSessionsViewOthers')}</button>}
+              </div>
+          : filtering
           ? searchEmpty
             ? (
               // The filtered tree is fully empty — a centered glyph over one
@@ -1902,7 +1958,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               : <GroupedView
                 props={props}
                 topRows={filteredForest.topRows}
-                markedWorkspaceIds={markedWorkspaceIds}
+                markedWorkspaceIds={markedWorkspaceIds ?? scopedIds}
                 // While filtering, the recency module is omitted: the user
                 // sees only the matching dirs of the original list.
                 recents={[]}
@@ -1926,6 +1982,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
             : <GroupedView
               props={props}
               topRows={scopedForest.topRows}
+              markedWorkspaceIds={scopedIds}
               recents={recents}
               recentsTotal={retentionRows.length}
               ungrouped={scopedForest.ungrouped}
@@ -2693,16 +2750,6 @@ function GroupedView(props: {
                     onClick={props.openers.onNewFolder}
                   >
                     <IconPlusOutlineRegular />
-                  </button>
-                </Tooltip>
-                <Tooltip label={t('newWorkSession')} side="bottom" delayMs={500}>
-                  <button
-                    type="button"
-                    className={css.iconButton}
-                    aria-label={t('newWorkSession')}
-                    onClick={props.onCreateWorkSession}
-                  >
-                    <IconProjectAddOutlineRegular />
                   </button>
                 </Tooltip>
               </div>
@@ -3646,6 +3693,7 @@ function EscalationMark({ label }: { label: string }): ReactNode {
 
 /** One session row (status dot + title + row action menu) with its hover card. */
 function SessionRow(props: {
+  workChat?: boolean
   session: SessionNode
   seat: SessionRowSeat
   onOpen: (sessionId: SessionId) => void
@@ -3750,7 +3798,10 @@ function SessionRow(props: {
         {props.columns !== undefined && props.guide !== undefined && props.columns.length > 0
           ? guideHitBands(session.id, props.columns, props.guide.onHover)
           : null}
-        <span className={css.rowLabel}>{session.blank ? seat.t('newSession') : session.title}</span>
+        {props.workChat !== undefined && <span className={css.chatKind} title={seat.t(props.workChat ? 'separateChat' : 'sharedChat')}>
+          {props.workChat ? <IconFolderCloseRegular /> : <svg width="15" height="15" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M6 3h8a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H8l-5 3v-4a4 4 0 0 1-1-3V7a4 4 0 0 1 4-4Z" /></svg>}
+        </span>}
+        <span className={css.rowLabel}>{session.blank || !session.title ? seat.t('newSession') : session.title}</span>
         {hasMarks && (
           <span className={css.sessionMarks}>
             {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
@@ -3808,6 +3859,7 @@ function SessionRow(props: {
 function FlatList(props: {
   props: EnhancedWorkspaceBrowserProps
   rows: readonly SessionNode[]
+  workIds?: ReadonlySet<string>
   onRename: (sessionId: SessionId, title: string) => void
   /** The optional fileTreeUi v2 service: when present the whole flat list
    *  renders through one `renderFileTree` (row models; undefined → the
@@ -3860,6 +3912,24 @@ function FlatList(props: {
       })),
       className: css.flatList,
     })
+  }
+  const workIds = props.workIds
+  if (workIds) {
+    const today = new Date(now)
+    const yesterday = new Date(now)
+    yesterday.setDate(today.getDate() - 1)
+    const day = (stamp: number) => new Date(stamp).toDateString()
+    return <div className={css.flatList}>
+      {props.rows.map((session, index) => {
+        const date = day(session.updatedAt)
+        const label = date === today.toDateString() ? seat.t('recentsPanelToday')
+          : date === yesterday.toDateString() ? seat.t('recentsPanelYesterday') : new Date(session.updatedAt).toLocaleDateString()
+        return <div key={session.id}>
+          {(index === 0 || date !== day(props.rows[index - 1]!.updatedAt)) && <div className={css.chatDate}>{label}</div>}
+          <SessionRow session={session} seat={seat} onOpen={seat.onOpen} now={now} workChat={workIds.has(session.id)} />
+        </div>
+      })}
+    </div>
   }
   return (
     <div className={css.flatList}>
@@ -5491,16 +5561,6 @@ function ServiceGroupedView(props: {
                   onClick={props.openers.onNewFolder}
                 >
                   <IconPlusOutlineRegular />
-                </button>
-              </Tooltip>
-              <Tooltip label={t('newWorkSession')} side="bottom" delayMs={500}>
-                <button
-                  type="button"
-                  className={css.iconButton}
-                  aria-label={t('newWorkSession')}
-                  onClick={props.callbacks.onCreateWorkSession}
-                >
-                  <IconProjectAddOutlineRegular />
                 </button>
               </Tooltip>
             </div>

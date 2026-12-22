@@ -12,6 +12,11 @@ export const NS = 'enhancedWorkspace'
 /** Chinese dictionary (the key union — `en` mirrors it exactly). */
 export const zh = {
   workspaces: '工作区',
+  chats: '对话',
+  newChat: '新建对话',
+  sharedChat: '对话 · 共享默认目录',
+  separateChat: '工作会话 · 使用独立目录',
+  chatEmpty: '直接开始对话，无需选择项目。需要单独保存文件时，选「新建工作会话」。',
   pinnedWorkspaces: '顶置',
   reorderPinnedWorkspaces: '在顶置区内拖动工作区可调整顺序',
   pinWorkspace: '顶置',
@@ -229,6 +234,11 @@ export const zh = {
 /** English dictionary (same key union as {@link zh}). */
 export const en: Record<EnhancedWorkspaceKey, string> = {
   workspaces: 'Workspaces',
+  chats: 'Chats',
+  newChat: 'New chat',
+  sharedChat: 'Chat · shared default directory',
+  separateChat: 'Work session · separate directory',
+  chatEmpty: 'Start chatting without picking a project. Choose New work session for a separate folder.',
   pinnedWorkspaces: 'Pinned Spaces',
   reorderPinnedWorkspaces: 'Drag Spaces within this section to reorder them',
   pinWorkspace: 'Pin Space',

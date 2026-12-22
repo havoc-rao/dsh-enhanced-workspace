@@ -220,21 +220,19 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
 - 默认工作区兼容：`ForestView.defaultWorkspaceLabel` 走官方
   `workspaceDisplayTitle` 折叠（树行 / 最近使用 / 全部工作区 / 仓库分组 /
   搜索 / 重命名预填）；未分类桶标签由 `ForestView.ungroupedLabel` 注入（zh
-  `未分类会话`、en `Uncategorized`）。未分类桶行的 ＋ 只调用注入的
+  `未分类会话`、en `Uncategorized`）。未分类桶行的 ＋ 优先复用共享根，否则调用
   `initializeDefault`（`ctx.workspaces.initializeDefault`，旧宿主缺方法解析
   undefined 走添加入口），成功后 adopt + 展开 + `startSession`，并在 Host
   工作区列表基线出现该 id 后重放 adopt/展开（防早到 adoption 被 reconcile
   剪掉）；失败只 console.warn + 短暂 Toast。重命名冲突按 Workspace 身份排除
   目标自身，不比较显示标题。设计见
   `docs/plan/2026-09-28-ungrouped-default-workspace-design.md`。
-- 默认工作区会话分型：`ForestView.workRoot` 存在时，`deriveFolderForest` 在
-  `topRows` 顶部派生 `workarea:default` / `workarea:date:<YYYY-MM-DD>` 虚拟
-  文件夹（不写目录树；`restoredState` 保留 `workarea:` 前缀的
-  `folderExpansion`）。默认工作区路径等于 `workRoot` 的叶子是共享轻会话区
-  （`defaultWorkspace`/`locked`）；`<workRoot>/<date>/<sessionId>` 的工作区
-  叶子带 `workSession` 与 `locked`（不参与拖拽/移动，不渲染新建会话 ＋），
-  日期分组与工作会话行从常规目录树隐藏以免重复。工作会话创建入口在默认工作区
-  行/未分类桶行菜单与「全部」区头；流程为 Host RPC `work-session/prepare`
+- 默认工作区会话分型：侧栏标题「工作区 / 对话」瞬态切换，分别保留搜索词和滚动位置。
+  `deriveChatScope` 识别默认根与日期下的工作会话。项目侧栏与完整面板在计算最近使用
+  名额前排除它们；树派生保留完整成员关系再过滤，不把对话漏进未分类桶，也不传
+  `ForestView.workRoot` 生成旧虚拟目录。归档工作区视图仍可恢复已归档的根。
+  对话按最后更新时间分日平铺；新建对话与此视图的 Cmd/Ctrl+N 走共享根。
+  工作会话从「对话」或未分类桶菜单创建；流程为 Host RPC `work-session/prepare`
   （`src/host/work-session.ts`，Host 本地日期/`HH:mm`，目录
   `<root>/<date>/<sessionId>`）→ 客户端 `workspaces.create({path})` →
   `sessions.create({workspaceId, sessionId})`（`sessionId` 由客户端预生成）。

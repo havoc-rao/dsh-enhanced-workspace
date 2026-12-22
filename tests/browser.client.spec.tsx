@@ -3461,28 +3461,44 @@ describe('hover cards (built-in ui-workspace parity)', () => {
 describe('default workspace compatibility', () => {
   const defaultWorkspace = (sessionIds: string[] = []): WorkspaceView => workspace('w-default', 'default-workspace', sessionIds)
 
-  it('shows the automatic default title localized while the stored title stays language-neutral', async () => {
+  it('uses the existing default workspace for chats even before a work root is saved', async () => {
     workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace(['s1'])] }
     sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
     await renderBrowser()
-    expect(treeRowByText('默认工作区')).toBeDefined()
-    expect(treeRowByText('default-workspace')).toBeUndefined()
-    // The rename dialog seeds the label on screen (DSH's semantics); its
-    // conflict check excludes the target by Workspace identity.
-    const row = treeRowByText('默认工作区')!
-    click(row.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '默认工作区')}"]`)!)
-    click(menuItemByText(zh.rename)!)
-    expect(document.body.querySelector<HTMLInputElement>(`input[aria-label="${zh.folderName}"]`)?.value).toBe('默认工作区')
+    expect(container.textContent).not.toContain('默认工作区')
+    expect(container.textContent).not.toContain('default-workspace')
+    click(container.querySelector('[data-dsh-enhanced-workspace="chats"]')!)
+    expect(container.querySelector(`span[title="${zh.sharedChat}"]`)).not.toBeNull()
+    click([...container.querySelectorAll('button')].find(button => button.textContent === zh.newChat)!)
+    await act(async () => { await Promise.resolve() })
+    expect(latestProps.startSession).toHaveBeenCalledWith('w-default')
   })
 
-  it('adopts a default Workspace created outside the browser into the tree', async () => {
+  it('isolates chat search and routes Cmd+N to shared chat, not the active project', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [workspace('project', 'Example', ['s1']), defaultWorkspace(['s2'])] }
+    await renderBrowser()
+    const input = container.querySelector<HTMLInputElement>('input[type="search"]')!
+    typeText(input, 'Example')
+    click(container.querySelector('[data-dsh-enhanced-workspace="chats"]')!)
+    expect(input.value).toBe('')
+    typeText(input, 'missing')
+    click(buttonByAria(zh.clearSearch)!)
+    expect(input.value).toBe('')
+    await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'n', metaKey: true })) })
+    expect(latestProps.startSession).toHaveBeenCalledWith('w-default')
+    click([...container.querySelectorAll('button')].find(button => button.textContent === zh.workspaces)!)
+    expect(input.value).toBe('Example')
+  })
+
+  it('adopts a default Workspace created outside the browser without showing a project row', async () => {
     workspacesState = { ...WORKSPACES_STATE, items: [] }
     sessionsState = { ...SESSIONS_STATE, ids: [], byId: {} }
     await renderBrowser()
     expect(treeRowByText('默认工作区')).toBeUndefined()
     workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace()] }
     await act(async () => { await rerenderWith({}) })
-    expect(treeRowByText('默认工作区')).toBeDefined()
+    expect(treeRowByText('默认工作区')).toBeUndefined()
+    expect(instance.store.getSnapshot().folders[ROOT_FOLDER_ID]?.children.some(child => child.id === 'w-default')).toBe(true)
   })
 
   it('starts a session in the default Workspace from the ungrouped bucket plus button', async () => {
@@ -3556,7 +3572,7 @@ describe('work sessions', () => {
     path: '/projects/w-chat',
   })
 
-  it('creates a dated workspace and session from the default workspace row menu', async () => {
+  it('creates a dated workspace and session from Chats', async () => {
     workspacesState = { ...WORKSPACES_STATE, items: [chatWorkspace()] }
     sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
     const initializeDefault = vi.fn(async () => chatWorkspace())
@@ -3582,11 +3598,10 @@ describe('work sessions', () => {
       renameWorkspace,
       open,
     })
-    const row = treeRowByText('默认工作区')!
-    click(row.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '默认工作区')}"]`)!)
-    click(menuItemByText(zh.newWorkSession)!)
+    click(container.querySelector('[data-dsh-enhanced-workspace="chats"]')!)
+    click([...container.querySelectorAll('button')].find(button => button.textContent === zh.newWorkSession)!)
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
-    expect(initializeDefault).toHaveBeenCalledTimes(1)
+    expect(initializeDefault).not.toHaveBeenCalled()
     const request = prepareWorkSessionDirectory.mock.calls[0]![0] as { root: string; sessionId: string }
     expect(request.root).toBe('/projects/w-chat')
     expect(request.sessionId).toMatch(/^session-/)
@@ -3597,14 +3612,11 @@ describe('work sessions', () => {
     expect(createSession).toHaveBeenCalledWith({ workspaceId: 'w-work', sessionId: request.sessionId })
     expect(open).toHaveBeenCalledWith(request.sessionId)
     expect(instance.store.getSnapshot().workRoot).toBe('/projects/w-chat')
-    expect(instance.store.getSnapshot().folderExpansion[workAreaFolderId()]).toBe(true)
-    expect(instance.store.getSnapshot().folderExpansion[workAreaDateFolderId('2026-12-22')]).toBe(true)
-    // The Host projection publishes the new workspace: the virtual area now
-    // shows the date group and the work-session row.
+    expect(container.querySelector('[data-dsh-enhanced-workspace="chats"]')?.getAttribute('aria-pressed')).toBe('true')
     workspacesState = { ...WORKSPACES_STATE, items: [chatWorkspace(), created] }
     await act(async () => { await rerenderWith({}) })
-    expect(treeRowByText('2026-12-22')).toBeDefined()
-    expect(treeRowByText('15:00')).toBeDefined()
+    expect(treeRowByText('2026-12-22')).toBeUndefined()
+    expect(treeRowByText('15:00')).toBeUndefined()
   })
 
   it('falls back to a picked work root from the ungrouped bucket menu', async () => {
@@ -3651,7 +3663,7 @@ describe('work sessions', () => {
     expect(open).toHaveBeenCalled()
   })
 
-  it('groups work sessions under virtual date folders and keeps the area read-only', async () => {
+  it('separates default and dated sessions from project trees, recents and flat lists', async () => {
     const chat = chatWorkspace()
     const work: WorkspaceView = {
       ...workspace('w-work', '15:00', ['s2']),
@@ -3674,25 +3686,19 @@ describe('work sessions', () => {
       instance.actions.setFolderExpanded(workAreaFolderId(), true)
       instance.actions.setFolderExpanded(workAreaDateFolderId('2026-12-22'), true)
     })
-    const area = treeRowByText('默认工作区')
-    expect(area).toBeDefined()
-    const dateRow = treeRowByText('2026-12-22')
-    expect(dateRow).toBeDefined()
-    expect(dateRow!.getAttribute('aria-expanded')).toBe('true')
-    const workRow = treeRowByText('15:00')
-    expect(workRow).toBeDefined()
-    expect(workRow!.getAttribute('draggable')).toBe('false')
+    expect(container.textContent).not.toContain('默认工作区')
+    expect(container.textContent).not.toContain('2026-12-22')
+    expect(container.textContent).not.toContain('15:00')
     expect(treeRowByText('Other')).toBeDefined()
-    // The virtual folder and its date folder carry no row actions.
-    expect(area!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '默认工作区')}"]`)).toBeNull()
-    expect(dateRow!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '2026-12-22')}"]`)).toBeNull()
-    // A locked work-session Workspace row has no "move to folder" action.
-    click(workRow!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '15:00')}"]`)!)
-    expect(menuItemByText(zh.move)).toBeUndefined()
-    // Hidden from the stored tree: the work-session title appears once in the
-    // "all" tree (the recency module remains an independent shortcut list).
-    const allRows = [...container.querySelectorAll<HTMLElement>('[data-workspace-section="all"] [role="treeitem"]')]
-    expect(allRows.filter(row => row.textContent?.includes('15:00'))).toHaveLength(1)
+    click(container.querySelector('[data-dsh-enhanced-workspace="chats"]')!)
+    expect(container.textContent).toContain('工作内容')
+    expect(container.textContent).not.toContain('其他内容')
+    expect(container.querySelector(`span[title="${zh.separateChat}"]`)).not.toBeNull()
+    click([...container.querySelectorAll('button')].find(button => button.textContent === zh.workspaces)!)
+    expect(treeRowByText('Other')).toBeDefined()
+    act(() => { instance.actions.setGroupBy('flat') })
+    expect(container.textContent).toContain('其他内容')
+    expect(container.textContent).not.toContain('工作内容')
   })
 
   it('adopts the session title once for a placeholder-titled work-session workspace', async () => {

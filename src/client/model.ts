@@ -1287,6 +1287,28 @@ export interface WorkSessionLocation {
 const WORK_SESSION_DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/
 const WORK_SESSION_SEGMENT_PATTERN = /^[A-Za-z0-9._-]+$/
 
+/** Keep storage membership intact; only split navigation surfaces. A date
+ * directory alone is not proof that an ordinary project is a work session. */
+export function deriveChatScope(items: readonly WorkspaceView[], root: string | undefined) {
+  const automatic = items.find(item => item.title === 'default-workspace')
+  const shared = items.find(item => isDefaultWorkRootPath(item.path, root)) ?? automatic
+  const workspaceIds = new Set<string>()
+  const sessionIds = new Set<string>()
+  const workIds = new Set<string>()
+  for (const item of items) {
+    const location = workSessionLocationOf(item.path, root ?? automatic?.path)
+    const work = location !== undefined && (location.sessionId.startsWith('session-')
+      || item.sessionIds.some(id => id === location.sessionId))
+    if (!work && item !== shared && item !== automatic) continue
+    workspaceIds.add(item.workspaceId)
+    for (const id of item.sessionIds) {
+      sessionIds.add(id)
+      if (work) workIds.add(id)
+    }
+  }
+  return { workspaceIds, sessionIds, workIds, shared }
+}
+
 /**
  * Parse a Workspace path as `<root>/<YYYY-MM-DD>/<sessionId>/`.
  * @param path - canonical Workspace path.

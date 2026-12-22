@@ -2005,7 +2005,7 @@ describe('default workspace compatibility (fileTreeUi path)', () => {
 })
 
 describe('work sessions (fileTreeUi path)', () => {
-  it('renders virtual date groups and the work-session row through the framework', async () => {
+  it('keeps the framework project tree clean while chats remain accessible', async () => {
     fileTreeUiSeat = makeFileTreeUiService()
     const chat = workspace('w-chat', 'default-workspace', ['s1'], '/projects/w-chat')
     const work = workspace('w-work', '15:00', ['s2'], '/projects/w-chat/2026-12-22/session-abc')
@@ -2025,13 +2025,11 @@ describe('work sessions (fileTreeUi path)', () => {
       instance.actions.setFolderExpanded(workAreaDateFolderId('2026-12-22'), true)
     })
     await rerender()
-    const rows = [...container.querySelectorAll<HTMLElement>('[data-workspace-section="all"] [role="treeitem"]')]
-    expect(rows.some(row => row.textContent?.includes('2026-12-22'))).toBe(true)
-    const workRow = rows.find(row => row.textContent?.includes('15:00'))
-    expect(workRow).toBeDefined()
-    expect(workRow!.getAttribute('draggable')).toBe('false')
-    const dateRow = rows.find(row => row.textContent?.includes('2026-12-22'))
-    expect(dateRow).toBeDefined()
-    expect(dateRow!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '2026-12-22')}"]`)).toBeNull()
+    expect(container.textContent).not.toContain('2026-12-22')
+    expect(container.textContent).not.toContain('15:00')
+    expect(container.textContent).not.toContain('默认工作区')
+    click(container.querySelector('[data-dsh-enhanced-workspace="chats"]')!)
+    expect(container.textContent).toContain('聊天内容')
+    expect(container.textContent).toContain('工作内容')
   })
 })

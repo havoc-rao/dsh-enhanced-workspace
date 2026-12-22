@@ -21,16 +21,10 @@ import type { WorkspaceId, WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { GitProbeResultJSON } from '../shared/git.ts'
-import {
-  activeWorkspaces,
-  archivedWorkspaceIdSet,
-  excludeArchivedWorkspaces,
-  scopeFlatRows,
-  scopedWorkspaces,
-} from './archive.ts'
+import { excludeArchivedWorkspaces, scopeFlatRows } from './archive.ts'
 import type { EnhancedWorkspaceBrowserProps, RecentsPanelInjected } from './contract.ts'
 import { basename, collectRegisteredGitPaths, deriveRepoGroups, treeOfCwd, type GitRepoGroupDerived } from './git-model.ts'
-import { deriveMarkedWorkspaceIds, filterForestByWorkspaceIds, type MarkFilter } from './mark-filter.ts'
+import { filterForestByWorkspaceIds, type MarkFilter } from './mark-filter.ts'
 import {
   UNGROUPED_KEY,
   REPO_GROUP_KEY_PREFIX,
@@ -57,6 +51,10 @@ import css from './RecentsPanel.module.css'
 /** Props of the all-workspaces view. */
 export interface AllWorkspacesViewProps {
   workspaces: WorkspaceSnapshot
+  scopedList: readonly WorkspaceView[]
+  excludedIds: ReadonlySet<string>
+  totalWorkspaces: number
+  markedWorkspaceIds: ReadonlySet<string> | undefined
   sessions: SessionListState
   statuses: SessionStatusTable
   state: EnhancedWorkspaceState
@@ -285,21 +283,11 @@ function RepoRow(props: {
  */
 export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   const {
+    scopedList, excludedIds, totalWorkspaces, markedWorkspaceIds,
     workspaces, sessions, statuses, state, actions, t, now, query, searching,
     markFilter, archivedFilter, searchCollapsedIds, onToggleSearchCollapsed,
     favoriteSet, todoSet, onOpen, onStartSession, probeGit, remoteGit,
   } = props
-  const archivedIds = useMemo(() => archivedWorkspaceIdSet(state), [state.archivedWorkspaceIds, state.missingWorkspaceIds])
-  const activeList = useMemo(() => activeWorkspaces(workspaces.items, archivedIds), [workspaces.items, archivedIds])
-  const archivedList = useMemo(
-    () => scopedWorkspaces(workspaces.items, archivedIds, 'archived'),
-    [workspaces.items, archivedIds],
-  )
-  const scopedList = markFilter === 'archived' ? archivedList : activeList
-  const markedWorkspaceIds = useMemo(
-    () => deriveMarkedWorkspaceIds(markFilter, scopedList, sessions, workspaces.archivedSessionIds, state),
-    [markFilter, scopedList, sessions, workspaces.archivedSessionIds, state.todoSessionIds, state.favoriteSessionIds],
-  )
   // Pre-expand every workspace in the derived view so each leaf carries its
   // visible sessions (status chips, search, and expansion share that list);
   // the rendered expansion reads the store or the search override below.
@@ -314,8 +302,9 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     sessionOrderBy: state.sessionOrderByAccount,
     ungroupedLabel: t('ungrouped'),
     defaultWorkspaceLabel: t('defaultWorkspaceName'),
-    ...(state.workRoot === undefined ? {} : { workRoot: state.workRoot }),
-  }), [state.folderExpansion, state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter, state.workRoot, t])
+  }), [state.folderExpansion, state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter, t])
+  // Account for all memberships before hiding leaves: otherwise chat sessions
+  // would reappear in the ungrouped bucket.
   const forest = useMemo(
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
     [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],
@@ -327,8 +316,8 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   const scopedForest = useMemo(
     () => markFilter === 'archived'
       ? filterForestByWorkspaceIds(forest, scopedIds)
-      : excludeArchivedWorkspaces(forest, archivedIds),
-    [forest, scopedIds, archivedIds, markFilter],
+      : excludeArchivedWorkspaces(forest, excludedIds),
+    [forest, scopedIds, excludedIds, markFilter],
   )
   const markedForest = useMemo(
     () => filterForestByWorkspaceIds(scopedForest, markedWorkspaceIds),
@@ -340,17 +329,20 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
       : markedForest,
     [searching, markedForest, sessions, workspaces.items, query, workspaces.archivedSessionIds, archivedFilter],
   )
-  const archivedWorkspaceSessionIds = useMemo(
-    () => new Set<string>(archivedList.flatMap(workspace => workspace.sessionIds)),
-    [archivedList],
+  const flatScopeIds = useMemo(
+    () => new Set<string>((markFilter === 'archived'
+      ? scopedList
+      : workspaces.items.filter(workspace => excludedIds.has(workspace.workspaceId))
+    ).flatMap(workspace => workspace.sessionIds)),
+    [markFilter, scopedList, workspaces.items, excludedIds],
   )
   const flat = useMemo(
     () => scopeFlatRows(
       deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter),
-      archivedWorkspaceSessionIds,
+      flatScopeIds,
       markFilter === 'archived',
     ),
-    [sessions, workspaces.archivedSessionIds, statuses, archivedFilter, archivedWorkspaceSessionIds, markFilter],
+    [sessions, workspaces.archivedSessionIds, statuses, archivedFilter, flatScopeIds, markFilter],
   )
   const markedFlat = useMemo(() => {
     if (markedWorkspaceIds === undefined) return flat
@@ -519,9 +511,9 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     return renderWorkspace(leaf, searchKey, state.groupExpansion[workspaceId] === true, showAllSessions)
   }
 
-  const totalWorkspaces = activeList.length + archivedList.length
+  const ungrouped = filteredForest.ungrouped
   const treeEmpty = filteredForest.topRows.length === 0 && filteredForest.ungrouped === undefined
-  const repoEmpty = repoView !== undefined && repoView.repos.length === 0 && repoView.nogit.length === 0
+  const repoEmpty = repoView !== undefined && repoView.repos.length === 0 && repoView.nogit.length === 0 && ungrouped === undefined
   const flatEmpty = filteredFlat.length === 0
   const empty = state.groupBy === 'flat'
     ? flatEmpty
@@ -559,6 +551,8 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     )
   }
 
+  const ungroupedRow = ungrouped !== undefined
+    && renderWorkspace(ungrouped, workspaceSearchKey(undefined), state.groupExpansion[UNGROUPED_KEY] === true)
   if (repoView !== undefined) {
     return (
       <ul className={css.treeList}>
@@ -586,6 +580,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
           )
         })}
         {repoView.nogit.map(workspaceId => renderRepoWorkspace(workspaceId))}
+        {ungroupedRow}
       </ul>
     )
   }
@@ -593,12 +588,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   return (
     <ul className={css.treeList}>
       {renderRows(filteredForest.topRows)}
-      {filteredForest.ungrouped !== undefined
-        && renderWorkspace(
-          filteredForest.ungrouped,
-          workspaceSearchKey(undefined),
-          state.groupExpansion[UNGROUPED_KEY] === true,
-        )}
+      {ungroupedRow}
     </ul>
   )
 }

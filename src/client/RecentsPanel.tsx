@@ -34,6 +34,7 @@ import type { RecentsPanelInjected } from './contract.ts'
 import { NS, type EnhancedWorkspaceKey } from './locales.ts'
 import { deriveMarkedWorkspaceIds, type MarkFilter } from './mark-filter.ts'
 import {
+  deriveChatScope,
   deriveRecentWorkspaces,
   groupRecentWorkspaces,
   recentGroupKey,
@@ -135,9 +136,15 @@ export function RecentsPanel({
     () => archivedWorkspaceIdSet(state),
     [state.archivedWorkspaceIds, state.missingWorkspaceIds],
   )
+  // Hide chat workspaces from project views, but keep the actual archive
+  // account separate so an archived chat workspace can still be recovered.
+  const excludedIds = useMemo(
+    () => new Set([...archivedIds, ...deriveChatScope(workspaces.items, state.workRoot).workspaceIds]),
+    [archivedIds, workspaces.items, state.workRoot],
+  )
   const activeList = useMemo(
-    () => activeWorkspaces(workspaces.items, archivedIds),
-    [workspaces.items, archivedIds],
+    () => activeWorkspaces(workspaces.items, excludedIds),
+    [workspaces.items, excludedIds],
   )
   const archivedList = useMemo(
     () => scopedWorkspaces(workspaces.items, archivedIds, 'archived'),
@@ -369,6 +376,10 @@ export function RecentsPanel({
             ? (
               <AllWorkspacesView
                 workspaces={workspaces}
+                scopedList={scopedList}
+                excludedIds={excludedIds}
+                totalWorkspaces={totalWorkspaces}
+                markedWorkspaceIds={markedWorkspaceIds}
                 sessions={sessions}
                 statuses={statuses}
                 state={state}
