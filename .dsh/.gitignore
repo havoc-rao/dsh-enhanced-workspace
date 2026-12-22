@@ -3,3 +3,4 @@
 # part of the source tree. The dirs tracked historically were untracked with
 # `git rm -r --cached`; this rule keeps future runs out of git too.
 delegations/
+agy-bridge/
