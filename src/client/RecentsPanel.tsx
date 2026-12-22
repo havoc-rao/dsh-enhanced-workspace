@@ -239,13 +239,7 @@ export function RecentsPanel({
   }
 
   const totalWorkspaces = activeList.length + archivedList.length
-  const allSubtitleCount = markedWorkspaceIds === undefined
-    ? scopedList.length
-    : scopedList.filter(workspace => markedWorkspaceIds.has(workspace.workspaceId)).length
   const title = panelView === 'all' ? t('markFilterAll') : t('recents')
-  const subtitle = panelView === 'all'
-    ? t('recentsPanelAllSubtitle', { n: allSubtitleCount })
-    : t('recentsPanelSubtitle', { n: searched.length })
   const recentsEmptyMessage = rows.length === 0
     ? totalWorkspaces === 0
       ? t('recentsPanelEmpty')
@@ -276,7 +270,6 @@ export function RecentsPanel({
               <span className={css.headerDivider} aria-hidden="true" />
               <div className={css.heading}>
                 <h1 className={css.title}>{title}</h1>
-                <p className={css.subtitle}>{subtitle}</p>
               </div>
             </div>
             <div className={css.controls}>

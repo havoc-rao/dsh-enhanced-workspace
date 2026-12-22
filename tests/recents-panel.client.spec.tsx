@@ -195,7 +195,6 @@ describe('RecentsPanel', () => {
     }
     expect([...container.querySelectorAll('h2')].map(heading => heading.textContent))
       .toEqual(['今天1', '昨天1', '过去 7 天1', '更早5'])
-    expect(container.textContent).toContain('共 8 个工作区')
     const input = container.querySelector<HTMLInputElement>('input[type="search"]')
     expect(input).not.toBeNull()
     expect(document.activeElement).toBe(input)
@@ -243,7 +242,6 @@ describe('RecentsPanel', () => {
     expect(container.textContent).toContain('Alpha 计划')
     expect(container.textContent).not.toContain('今日会话')
     expect(container.textContent).not.toContain('昨日项目')
-    expect(container.textContent).toContain('共 1 个工作区')
 
     typeText(input, '昨日项目')
     expect(container.textContent).toContain('昨日项目')
@@ -256,7 +254,6 @@ describe('RecentsPanel', () => {
     click(buttonByLabel('清除搜索')!)
     expect(input.value).toBe('')
     expect(container.textContent).toContain('更早项目 E')
-    expect(container.textContent).toContain('共 8 个工作区')
   })
 
   it('closes through the back button and Escape', async () => {
