@@ -1133,6 +1133,57 @@ describe('deriveFolderForest', () => {
     expect(result.ungrouped?.sessions.map(session => session.id)).toEqual([S('stray')])
   })
 
+  it('localizes the default Workspace title and the ungrouped bucket through the view labels', () => {
+    const result = deriveFolderForest(
+      sessionState([summary('s0'), summary('stray')]),
+      [workspace('w-default', ['s0'], 'default-workspace')],
+      rootTree(['w-default']),
+      [],
+      {
+        folderExpansion: {},
+        groupExpansion: {},
+        defaultWorkspaceLabel: '默认工作区',
+        ungroupedLabel: '未分类会话',
+      },
+    )
+    expect(topWorkspacesOf(result)[0]?.label).toBe('默认工作区')
+    expect(result.ungrouped?.label).toBe('未分类会话')
+  })
+
+  it('keeps the stored default Workspace title when no localized label is supplied', () => {
+    const result = deriveFolderForest(
+      sessionState([summary('s0')]),
+      [workspace('w-default', ['s0'], 'default-workspace')],
+      rootTree(['w-default']),
+      [],
+      { folderExpansion: {}, groupExpansion: {} },
+    )
+    expect(topWorkspacesOf(result)[0]?.label).toBe('default-workspace')
+  })
+
+  it('searches a default Workspace by its stored title and by its localized label', () => {
+    const ws = workspace('w-default', ['s0'], 'default-workspace')
+    const state = sessionState([summary('s0')])
+    const forest = deriveFolderForest(state, [ws], rootTree(['w-default']), [], {
+      folderExpansion: {},
+      groupExpansion: {},
+      defaultWorkspaceLabel: '默认工作区',
+    })
+    expect(topWorkspacesOf(filterForestByQuery(forest, state, [ws], 'default-workspace', []))).toHaveLength(1)
+    expect(topWorkspacesOf(filterForestByQuery(forest, state, [ws], '默认工作区', []))).toHaveLength(1)
+  })
+
+  it('labels the recency module with the localized default Workspace title', () => {
+    const ws = workspace('w-default', ['s0'], 'default-workspace')
+    const state = sessionState([summary('s0')])
+    const recents = deriveRecentWorkspaces([ws], state, {}, 5, {
+      folderExpansion: {},
+      groupExpansion: {},
+      defaultWorkspaceLabel: '默认工作区',
+    })
+    expect(recents[0]?.label).toBe('默认工作区')
+  })
+
   it('orders sessions per the strategy: updated (default) sorts by activity, manual keeps the account order', () => {
     const base = (orderBy?: ForestView['orderBy'], sessionOrderBy?: Record<string, string[]>): ForestView => ({
       folderExpansion: {},

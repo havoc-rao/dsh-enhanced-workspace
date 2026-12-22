@@ -221,6 +221,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
     insertWorkspaceBefore: vi.fn(async () => undefined),
     createWorkspace: vi.fn(async () => { throw new Error('unused in this spec') }),
     pickDirectory: vi.fn(async () => null),
+    initializeDefault: vi.fn(async () => undefined),
     probeGit: vi.fn(async () => probe),
     remoteGit: {
       fetchMarkers: vi.fn(async () => new Map()),
@@ -1964,5 +1965,28 @@ describe('fileTreeUi service path (multi-select + group drag)', () => {
     expect(workspaceIdsOf(after[ROOT_FOLDER_ID])).toEqual([W('w-docs')])
     expect(warn, 'the cycle member pre-skips without warnings').not.toHaveBeenCalled()
     warn.mockRestore()
+  })
+})
+
+describe('default workspace compatibility (fileTreeUi path)', () => {
+  it('renders the ungrouped bucket new-session action and starts the default workspace flow', async () => {
+    fileTreeUiSeat = makeFileTreeUiService()
+    workspacesState = { ...WORKSPACES_STATE, items: [] }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1'],
+      byId: { s1: SESSIONS_BY_ID.s1 },
+    }
+    await renderBrowser()
+    const row = [...container.querySelectorAll<HTMLElement>('[role="treeitem"]')]
+      .find(item => item.textContent?.includes('未分类会话'))
+    expect(row).toBeDefined()
+    const plus = row!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${zh.newSessionAria.replace('{name}', '未分类会话')}"]`,
+    )
+    expect(plus).toBeDefined()
+    click(plus!)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(latestProps.initializeDefault).toHaveBeenCalledTimes(1)
   })
 })

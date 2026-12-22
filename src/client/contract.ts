@@ -410,6 +410,15 @@ export interface EnhancedWorkspaceInjected {
   /** Open the Host's native directory picker. */
   pickDirectory: () => Promise<string | null>
   /**
+   * DSH's first-use default Workspace (`workspaces.initializeDefault`): creates
+   * the language-neutral `default-workspace` directory and registers it when
+   * the installation is eligible, or returns undefined when it is not (an
+   * existing registry / a deleted default permanently disables creation).
+   * Rejects on directory or transport failure. Hosts without the capability
+   * resolve undefined so the browser falls back to its own add-workspace entry.
+   */
+  initializeDefault: (signal?: AbortSignal) => Promise<WorkspaceView | undefined>
+  /**
    * Compute the git-repo index over a path list (workspace paths + session
    * cwds, deduped host-side). Resolves to null when the Connection is
    * unavailable or the probe failed. Callers treat null as "no git layer".

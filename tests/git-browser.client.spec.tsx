@@ -179,6 +179,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = PROBE, markers: 
     insertWorkspaceBefore: vi.fn(async () => undefined),
     createWorkspace: createWorkspaceMock,
     pickDirectory: vi.fn(async () => null),
+    initializeDefault: vi.fn(async () => undefined),
     probeGit: vi.fn(async () => probe),
     remoteGit: {
       fetchMarkers: vi.fn(async () => markers),

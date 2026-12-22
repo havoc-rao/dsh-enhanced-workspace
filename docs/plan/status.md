@@ -420,6 +420,36 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   recents 会话菜单只应出现 1 个 `role="menu"` 与 1 组菜单项）；`pnpm build:dev`
   双通道通过。
 
+### 默认工作区兼容（2026-12-22）
+
+- **问题**：DSH 已有首次使用默认工作区设计（启动时经
+  `workspaces.initializeDefault` 创建语言中立的 `default-workspace`，展示面用
+  `workspaceDisplayTitle` 本地化）；插件遮蔽 `sidebar.workspaces` 后没有接上：
+  未分类桶标签硬编码英文 `Ungrouped`、没有新建默认工作区入口、默认工作区
+  标题原样显示为 `default-workspace`，重命名对话框/搜索也不识别本地化标签。
+- **实装**：
+  - `model.ts`：`ForestView` 新增 `defaultWorkspaceLabel` /
+    `ungroupedLabel`；`buildLeaf` 经官方 `workspaceDisplayTitle` 折叠默认标题
+    （缺省保留存储标题）；`deriveFolderForest` 的未分类桶标签改用注入值
+    （缺省仍为 `Ungrouped`）；`filterForestByQuery` 同时匹配存储标题与显示
+    标题。最近使用、全部工作区、仓库分组与重命名预填均走同一显示值。
+  - `Browser.tsx`：未分类桶行（内置 `LeafRow` 与 fileTreeUi `leafRowModel`
+    两条路径）新增仅 ＋ 按钮，调用注入的 `initializeDefault`：成功则
+    `adoptWorkspace` + 展开 + `startSession`，并等待 Host 工作区列表基线
+    发布后重放 adopt/展开（避免早于基线的 adoption 被 reconcile 剪掉）；
+    返回 `undefined`（不符合创建条件）回退区域添加入口；失败仅
+    console.warn + 短暂 `Toast`（不伪造成功、不写盘）。`startSessionInDefault`
+    带防重与卸载 abort。
+  - `index.tsx` / `contract.ts`：新增注入动作 `initializeDefault(signal?)`；
+    旧宿主缺少该方法时解析为 `undefined`，走添加入口回退。
+  - `locales.ts`：`ungrouped` zh `未分类会话` / en `Uncategorized`；新增
+    `defaultWorkspaceName` 与 `defaultWorkspaceFailed`。
+  - 重命名冲突检查改为按 Workspace 身份排除目标自身，而非比较显示标题。
+- **验证**：`pnpm typecheck` 0 错误；`pnpm test` **826/826**（新增 model：
+  默认标题本地化/缺省回退/搜索双匹配/最近使用标签；组件：默认工作区本地化
+  显示与重命名预填、外部创建的工作区自动收编、未分类桶 ＋ 主路径与回退、
+  失败提示、fileTreeUi 路径 ＋ 按钮）；`pnpm build:dev` 双通道通过。
+
 ## 关键约束备忘
 
 - 不修改 DSH 本体（fork 零写入）；client bundle 不 value-import

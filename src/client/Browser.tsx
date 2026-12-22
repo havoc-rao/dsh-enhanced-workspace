@@ -51,15 +51,18 @@ import {
   IconTrashOutlineRegular,
   IconTriangleRightFillRegular,
   IconUnarchiveOutlineRegular,
+  IconWarningOutlineRegular,
   Menu,
   ShortcutKeys,
   StateDot,
+  Toast,
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { MenuEntry, StateDotState } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import {
   DIRECTORY_FLOW_SLOT,
   RECENTS_MORE_ATTR_VALUE,
@@ -515,7 +518,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     renameSession, forkSession, archiveSession, unarchiveSession,
     renameWorkspace, relocateWorkspace, deleteWorkspace,
     insertWorkspaceBefore, createWorkspace, pickDirectory, probeGit, remoteGit, persistence,
-    probeWorkspaceAvailability,
+    probeWorkspaceAvailability, initializeDefault,
     viewState,
   } = props
   const workspaces = props.useWorkspaces(identity)
@@ -1083,6 +1086,58 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     })()
   }
 
+  // The ungrouped bucket's plus button: start a session in DSH's first-use
+  // default Workspace. `initializeDefault` creates/registers it through the
+  // official Host mechanism (no path derivation here); an ineligible
+  // installation (undefined) or a host without the capability falls back to
+  // the region's own add-workspace entry. Failures stay on the official
+  // recovery path: warn + a transient notice, nothing persisted or faked.
+  const defaultWorkspaceBusy = useRef(false)
+  const defaultWorkspaceAbort = useRef<AbortController | null>(null)
+  const [defaultWorkspaceFailedSeq, setDefaultWorkspaceFailedSeq] = useState(0)
+  const [pendingDefaultWorkspaceId, setPendingDefaultWorkspaceId] = useState<WorkspaceId | null>(null)
+  useEffect(() => () => {
+    defaultWorkspaceAbort.current?.abort()
+    defaultWorkspaceAbort.current = null
+  }, [])
+  // The Host registry response can land before the workspace list projection
+  // publishes the new row; the baseline reconcile would prune an early
+  // adoption (and its expansion). Re-apply both once the baseline lists it.
+  useEffect(() => {
+    if (pendingDefaultWorkspaceId === null) return
+    if (!workspaces.items.some(workspace => workspace.workspaceId === pendingDefaultWorkspaceId)) return
+    actions.adoptWorkspace(pendingDefaultWorkspaceId)
+    actions.setGroupExpanded(pendingDefaultWorkspaceId, true)
+    setPendingDefaultWorkspaceId(null)
+  }, [pendingDefaultWorkspaceId, workspaces.items, actions])
+  const startSessionInDefault = (): void => {
+    if (defaultWorkspaceBusy.current) return
+    defaultWorkspaceBusy.current = true
+    const controller = new AbortController()
+    defaultWorkspaceAbort.current?.abort()
+    defaultWorkspaceAbort.current = controller
+    void initializeDefault(controller.signal)
+      .then((workspace) => {
+        if (controller.signal.aborted) return
+        if (workspace === undefined) {
+          openAddEntry()
+          return
+        }
+        actions.adoptWorkspace(workspace.workspaceId)
+        actions.setGroupExpanded(workspace.workspaceId, true)
+        setPendingDefaultWorkspaceId(workspace.workspaceId)
+        startSession(workspace.workspaceId)
+      }, (error: unknown) => {
+        if (controller.signal.aborted) return
+        console.warn('dsh-enhanced-workspace: default workspace initialization failed', error)
+        setDefaultWorkspaceFailedSeq(seq => seq + 1)
+      })
+      .finally(() => {
+        if (defaultWorkspaceAbort.current === controller) defaultWorkspaceAbort.current = null
+        defaultWorkspaceBusy.current = false
+      })
+  }
+
   const view = useMemo(
     () => ({
       folderExpansion: state.folderExpansion,
@@ -1091,8 +1146,10 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       orderBy: state.orderBy,
       sessionOrderBy: state.sessionOrderByAccount,
       ungroupedOrder: state.sessionOrderByAccount[FLAT_SESSION_ORDER_KEY],
+      ungroupedLabel: t('ungrouped'),
+      defaultWorkspaceLabel: t('defaultWorkspaceName'),
     }),
-    [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount],
+    [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount, t],
   )
   const forest = useMemo(
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
@@ -1231,11 +1288,20 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       return duplicate ? t('folderNameConflict') : undefined
     }
 
-  /** Live duplicate-title hint for the workspace rename input. */
-  const workspaceNameConflict = (currentTitle: string) => (draft: string): string | undefined => {
+  /**
+   * Live duplicate-title hint for the workspace rename input. The target is
+   * excluded by Workspace identity, not by its displayed title: a default
+   * Workspace is prefilled with its localized label while its stored title
+   * stays `default-workspace` (DSH's rename-dialog semantics).
+   */
+  const workspaceNameConflict = (workspaceId: WorkspaceId) => (draft: string): string | undefined => {
     const trimmed = draft.trim()
-    if (trimmed === '' || trimmed === currentTitle.trim()) return undefined
-    return workspaces.items.some(workspace => workspace.title === trimmed) ? t('renameConflict') : undefined
+    if (trimmed === '') return undefined
+    const target = workspaces.items.find(workspace => workspace.workspaceId === workspaceId)
+    if (target !== undefined && trimmed === target.title) return undefined
+    return workspaces.items.some(workspace => workspace.workspaceId !== workspaceId && workspace.title === trimmed)
+      ? t('renameConflict')
+      : undefined
   }
 
   /** Live path validation and derived-name conflict hint for workspace relocation. */
@@ -1414,7 +1480,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     onRenameWorkspace: (workspaceId, currentTitle) => setRenameWorkspaceTarget({
       workspaceId, title: t('renameWorkspaceTitle'), label: t('folderName'),
       placeholder: t('folderNamePlaceholder'), initial: currentTitle, confirmLabel: t('rename'),
-      conflict: workspaceNameConflict(currentTitle), error: null, busy: false,
+      conflict: workspaceNameConflict(workspaceId), error: null, busy: false,
       confirm: draft => confirmRenameWorkspace(workspaceId, draft),
     }),
     onRelocateWorkspace: (workspaceId, currentPath) => setRelocateWorkspaceTarget({
@@ -1483,6 +1549,14 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     // it is still `wide`) and remounts with the fade-in animation on expand.
     <div className={`${css.region} ${wide ? css.wide : css.rail}`} data-dsh-enhanced-workspace="browser">
       {wide && saveFailed && <div role="alert">{t('persistenceSaveFailed')}</div>}
+      {defaultWorkspaceFailedSeq > 0 && (
+        <Toast
+          key={defaultWorkspaceFailedSeq}
+          text={t('defaultWorkspaceFailed')}
+          icon={<IconWarningOutlineRegular />}
+          onDone={() => { setDefaultWorkspaceFailedSeq(0) }}
+        />
+      )}
       {wide && (
         <header className={css.header}>
           <span className={css.title}>{t('workspaces')}</span>
@@ -1688,10 +1762,11 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                  onCollapseWorkspaceSessions={collapseWorkspaceSessions}
                 onCollapseRecents={collapseRecents}
                 onCollapsePinned={collapsePinned}
-              onCollapseAll={collapseAll}
+                onCollapseAll={collapseAll}
                 git={gitSeat}
                 query={query}
                 fileTreeUi={fileTreeUi}
+                onStartSessionInDefault={startSessionInDefault}
               />
           : state.groupBy === 'flat'
             ? <FlatList props={props} rows={flat} onRename={openers.onRenameSession} fileTreeUi={fileTreeUi} />
@@ -1711,6 +1786,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               git={gitSeat}
               query={query}
               fileTreeUi={fileTreeUi}
+              onStartSessionInDefault={startSessionInDefault}
             />)}
         </WorkspaceTerminalsContext.Provider>
         </WorkspaceIconBadgeContext.Provider>
@@ -1795,6 +1871,8 @@ interface RowCallbacks {
   onToggleWorkspaceArchived: (workspaceId: WorkspaceId) => void
   onSessionOpen: (sessionId: SessionId) => void
   onStartSession: (workspaceId: WorkspaceId, key: string) => void
+  /** Start a session in DSH's first-use default Workspace (ungrouped bucket +). */
+  onStartSessionInDefault: () => void
   openers: RowOpeners
   t: EnhancedWorkspaceBrowserProps['t']
   /** Workspace whose PATH binds to a tree root (the "在目标树继续" resolver). */
@@ -1906,6 +1984,8 @@ function GroupedView(props: {
    *  present the WHOLE tree renders through the provider's FileTree
    *  framework (this module builds the row models per section). */
   fileTreeUi: FileTreeUiServiceV2 | undefined
+  /** Start a session in DSH's first-use default Workspace (ungrouped bucket +). */
+  onStartSessionInDefault: () => void
 }): ReactNode {
   const { t, actions, startSession } = props.props
   const state = props.props.useStore(identity)
@@ -1998,6 +2078,8 @@ function GroupedView(props: {
     sessionList, workspaceList.items, state.folders, workspaceList.archivedSessionIds,
     { ...state, sessionOrderBy: state.sessionOrderByAccount,
       groupExpansion: Object.fromEntries(pinnedIds.map(id => [id, state.groupExpansion[pinnedGroupKey(id)] === true])),
+      ungroupedLabel: t('ungrouped'),
+      defaultWorkspaceLabel: t('defaultWorkspaceName'),
     },
     statuses,
   )
@@ -2057,6 +2139,7 @@ function GroupedView(props: {
       actions.setGroupExpanded(key, !state.groupExpansion[key])
     },
     onSessionOpen: sessionId => props.props.open(sessionId),
+    onStartSessionInDefault: props.onStartSessionInDefault,
     onStartSession: (workspaceId, key) => {
       actions.setGroupExpanded(key, true)
       startSession(workspaceId)
@@ -3153,6 +3236,19 @@ function LeafRow(props: {
             )}
           </>
         )}
+        {!hasAccount && (
+          <button
+            type="button"
+            className={css.iconButton}
+            aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
+            onClick={event => {
+              event.stopPropagation()
+              callbacks.onStartSessionInDefault()
+            }}
+          >
+            <IconPlusOutlineRegular />
+          </button>
+        )}
       </span>
       {/* The collapsed-dir status marker occupies the actions slot (right
           edge, where the hover-revealed buttons live): the session rows'
@@ -3571,9 +3667,11 @@ function repoMatch(
   sessions: readonly { id: SessionId; title?: string; cwd?: string }[],
   probe: GitProbeResultJSON,
   q: string,
+  defaultWorkspaceLabel: string,
 ): boolean {
   if (q === '') return true
   if (workspace.title.includes(q) || workspace.path.includes(q)) return true
+  if (workspaceDisplayTitle(workspace.title, defaultWorkspaceLabel).toLowerCase().includes(q)) return true
   for (const session of sessions) {
     if (session.title !== undefined && session.title.includes(q)) return true
     const tree = treeOfCwd(probe, session.cwd)
@@ -3622,7 +3720,7 @@ function RepoForestView(props: {
   // workspace without an archived session contributes no row below.
   const archivedOnlyIds = archivedFilter === 'only'
     ? new Set(workspaces.items
-      .filter(workspace => sessionLeafOf(workspace, sessions, state, workspaces.archivedSessionIds) !== undefined)
+      .filter(workspace => sessionLeafOf(workspace, sessions, state, workspaces.archivedSessionIds, new Map(), t('defaultWorkspaceName')) !== undefined)
       .map(workspace => workspace.workspaceId))
     : undefined
   const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace =>
@@ -3645,7 +3743,7 @@ function RepoForestView(props: {
       ...repo,
       members: repo.workspaceIds.filter(id => {
         const workspace = workspaceById.get(id)
-        return workspace !== undefined && repoMatch(workspace, sessionTitlesOf(id), probe, q)
+        return workspace !== undefined && repoMatch(workspace, sessionTitlesOf(id), probe, q, t('defaultWorkspaceName'))
       }),
     }))
     .filter(repo => repo.members.length > 0 || repo.name.includes(q))
@@ -3680,7 +3778,7 @@ function RepoForestView(props: {
         <>
           <div className={css.gitNote}>{t('noGitWorkspaces')}</div>
           {nogit.map(workspaceId => {
-            const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, state, workspaces.archivedSessionIds, statuses)
+            const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, state, workspaces.archivedSessionIds, statuses, t('defaultWorkspaceName'))
             if (leaf === undefined) return null
             return (
               <LeafRow
@@ -3788,7 +3886,7 @@ function RepoGroupRow(props: {
       {open && (
         <div className={css.repoChildren}>
           {props.repo.workspaceIds.map((workspaceId: WorkspaceId) => {
-            const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds)
+            const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds, new Map(), props.t('defaultWorkspaceName'))
             if (leaf === undefined) return null
             return (
               <LeafRow
@@ -3823,6 +3921,7 @@ function sessionLeafOf(
   state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean>; archivedFilter?: ArchivedFilter },
   archivedSessionIds: readonly SessionId[] = [],
   statuses: SessionStatusTable = new Map(),
+  defaultWorkspaceLabel?: string,
 ): WorkspaceLeaf | undefined {
   if (workspace === undefined) return undefined
   const current = currentSessionIdOf(sessions)
@@ -3842,7 +3941,9 @@ function sessionLeafOf(
     workspaceId: workspace.workspaceId,
     cwd: workspace.path,
     createdAt: Date.parse(workspace.createdAt),
-    label: workspace.title,
+    label: defaultWorkspaceLabel === undefined
+      ? workspace.title
+      : workspaceDisplayTitle(workspace.title, defaultWorkspaceLabel),
     sessionCount: members.length,
     expanded,
     containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
@@ -4387,10 +4488,8 @@ function leafRowModel(props: {
       {!archivedRow && <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />}{gitPillMulti}
     </>,
     ...(dropZone === undefined ? {} : { dropState: dropZone }),
-    ...(!hasAccount
-      ? {}
-      : {
-        actions: (
+    actions: hasAccount
+      ? (
           <>
             {props.fileTreeUi.renderRowMenu({
               open: menuOpen,
@@ -4413,8 +4512,20 @@ function leafRowModel(props: {
               </button>
             )}
           </>
-        ),
-      }),
+        )
+      : (
+        <button
+          type="button"
+          className={css.iconButton}
+          aria-label={callbacks.t('newSessionAria', { name: leaf.label })}
+          onClick={event => {
+            event.stopPropagation()
+            callbacks.onStartSessionInDefault()
+          }}
+        >
+          <IconPlusOutlineRegular />
+        </button>
+      ),
     ...((busyLabel !== undefined && busyState !== undefined) || (!leaf.expanded && callbacks.hasWorkspaceTodo(leaf.workspaceId))
       ? {
         restingIndicator: (
@@ -4771,7 +4882,7 @@ function repoGroupRowModel(props: {
   )
   const children: FileTreeNode[] = []
   for (const workspaceId of props.repo.workspaceIds) {
-    const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds)
+    const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds, new Map(), props.t('defaultWorkspaceName'))
     if (leaf === undefined) continue
     children.push(leafRowModel({
       leaf,
@@ -4910,7 +5021,7 @@ function ServiceGroupedView(props: {
       // The archived-only view lists archives, not every registered repo.
       const archivedOnlyIds = archivedFilter === 'only'
         ? new Set(workspaces.items
-          .filter(workspace => sessionLeafOf(workspace, sessions, props.state, workspaces.archivedSessionIds) !== undefined)
+          .filter(workspace => sessionLeafOf(workspace, sessions, props.state, workspaces.archivedSessionIds, new Map(), t('defaultWorkspaceName')) !== undefined)
           .map(workspace => workspace.workspaceId))
         : undefined
       const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace =>
@@ -4933,7 +5044,7 @@ function ServiceGroupedView(props: {
           ...repo,
           members: repo.workspaceIds.filter(id => {
             const workspace = workspaceById.get(id)
-            return workspace !== undefined && repoMatch(workspace, sessionTitlesOf(id), probe, q)
+            return workspace !== undefined && repoMatch(workspace, sessionTitlesOf(id), probe, q, t('defaultWorkspaceName'))
           }),
         }))
         .filter(repo => repo.members.length > 0 || repo.name.includes(q))
@@ -4967,7 +5078,7 @@ function ServiceGroupedView(props: {
       if (nogit.length > 0) {
         allRows.push(<div key="git-note" className={css.gitNote}>{t('noGitWorkspaces')}</div>)
         for (const workspaceId of nogit) {
-          const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, props.state, workspaces.archivedSessionIds, statuses)
+          const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, props.state, workspaces.archivedSessionIds, statuses, t('defaultWorkspaceName'))
           if (leaf === undefined) continue
           allRows.push(leafRowModel({
             leaf,

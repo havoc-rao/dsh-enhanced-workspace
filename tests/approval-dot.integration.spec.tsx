@@ -179,6 +179,7 @@ function makeProps(
     insertWorkspaceBefore: vi.fn(async () => undefined),
     createWorkspace: vi.fn(async () => { throw new Error('unused') }),
     pickDirectory: vi.fn(async () => null),
+    initializeDefault: vi.fn(async () => undefined),
     probeGit: vi.fn(async () => null),
     remoteGit: {
       fetchMarkers: vi.fn(async () => new Map()),

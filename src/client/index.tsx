@@ -387,6 +387,13 @@ export function apply(ctx: ClientContext): void {
     },
     createWorkspace: input => ctx.workspaces.create(input),
     pickDirectory: () => ctx.uiWorkspace.pickDirectory(),
+    initializeDefault: signal => {
+      const initialize = ctx.workspaces.initializeDefault
+      // Older hosts predate the first-use default Workspace API: resolve
+      // undefined so the browser falls back to its own add-workspace entry.
+      if (typeof initialize !== 'function') return Promise.resolve(undefined)
+      return initialize.call(ctx.workspaces, signal)
+    },
     probeGit,
     probeWorkspaceAvailability,
     remoteGit,

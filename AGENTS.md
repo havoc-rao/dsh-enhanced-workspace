@@ -217,3 +217,13 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `ctx.get('layout')` / `ctx.slots`（layout 包不是本仓库直接依赖）。不要改成
   `shell.overlay` 或修改 DSH 源码。设计见
   `docs/plan/2026-12-17-recents-full-panel-design.md`。
+- 默认工作区兼容：`ForestView.defaultWorkspaceLabel` 走官方
+  `workspaceDisplayTitle` 折叠（树行 / 最近使用 / 全部工作区 / 仓库分组 /
+  搜索 / 重命名预填）；未分类桶标签由 `ForestView.ungroupedLabel` 注入（zh
+  `未分类会话`、en `Uncategorized`）。未分类桶行的 ＋ 只调用注入的
+  `initializeDefault`（`ctx.workspaces.initializeDefault`，旧宿主缺方法解析
+  undefined 走添加入口），成功后 adopt + 展开 + `startSession`，并在 Host
+  工作区列表基线出现该 id 后重放 adopt/展开（防早到 adoption 被 reconcile
+  剪掉）；失败只 console.warn + 短暂 Toast。重命名冲突按 Workspace 身份排除
+  目标自身，不比较显示标题。设计见
+  `docs/plan/2026-09-28-ungrouped-default-workspace-design.md`。

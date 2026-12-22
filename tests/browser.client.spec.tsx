@@ -225,6 +225,7 @@ async function renderBrowser(
       throw new Error('unused in this spec')
     }),
     pickDirectory: vi.fn(async () => null),
+    initializeDefault: vi.fn(async () => undefined),
     // Git probe: this spec renders the no-git world (probe unavailable →
     // every git-derived surface falls back to the built-in shape). Git-layer
     // behavior lives in tests/git-model.spec.ts + the git browser spec.
@@ -3437,6 +3438,98 @@ describe('hover cards (built-in ui-workspace parity)', () => {
       expect(buttonByAria('docs/readme.md')?.getAttribute('aria-pressed')).toBe('false')
     } finally {
       vi.useRealTimers()
+    }
+  })
+})
+
+describe('default workspace compatibility', () => {
+  const defaultWorkspace = (sessionIds: string[] = []): WorkspaceView => workspace('w-default', 'default-workspace', sessionIds)
+
+  it('shows the automatic default title localized while the stored title stays language-neutral', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace(['s1'])] }
+    sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
+    await renderBrowser()
+    expect(treeRowByText('默认工作区')).toBeDefined()
+    expect(treeRowByText('default-workspace')).toBeUndefined()
+    // The rename dialog seeds the label on screen (DSH's semantics); its
+    // conflict check excludes the target by Workspace identity.
+    const row = treeRowByText('默认工作区')!
+    click(row.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '默认工作区')}"]`)!)
+    click(menuItemByText(zh.rename)!)
+    expect(document.body.querySelector<HTMLInputElement>(`input[aria-label="${zh.folderName}"]`)?.value).toBe('默认工作区')
+  })
+
+  it('adopts a default Workspace created outside the browser into the tree', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [] }
+    sessionsState = { ...SESSIONS_STATE, ids: [], byId: {} }
+    await renderBrowser()
+    expect(treeRowByText('默认工作区')).toBeUndefined()
+    workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace()] }
+    await act(async () => { await rerenderWith({}) })
+    expect(treeRowByText('默认工作区')).toBeDefined()
+  })
+
+  it('starts a session in the default Workspace from the ungrouped bucket plus button', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [] }
+    sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
+    const initializeDefault = vi.fn(async () => defaultWorkspace())
+    await renderBrowser(defaultPersistence(), false, true, { initializeDefault })
+    const row = treeRowByText('未分类会话')
+    expect(row).toBeDefined()
+    // The bucket carries only the new-session button — no row menu.
+    expect(row!.querySelector(`button[aria-label="${zh.rowMenuAria.replace('{name}', '未分类会话')}"]`)).toBeNull()
+    const plus = row!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${zh.newSessionAria.replace('{name}', '未分类会话')}"]`,
+    )!
+    expect(plus).toBeDefined()
+    click(plus)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(initializeDefault).toHaveBeenCalledTimes(1)
+    expect(latestProps.startSession).toHaveBeenCalledWith('w-default')
+    // The Host's workspace projection publishes the newly registered row
+    // after the action resolves; adoption + expansion follow that baseline.
+    workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace()] }
+    await act(async () => { await rerenderWith({}) })
+    expect(instance.store.getSnapshot().folders[ROOT_FOLDER_ID]?.children
+      .some(child => child.kind === 'workspace' && child.id === 'w-default')).toBe(true)
+    expect(instance.store.getSnapshot().groupExpansion['w-default']).toBe(true)
+  })
+
+  it('falls back to the add-workspace entry when default initialization is ineligible', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [] }
+    sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
+    const initializeDefault = vi.fn(async () => undefined)
+    const pickDirectory = vi.fn(async () => null)
+    await renderBrowser(defaultPersistence(), false, true, { initializeDefault, pickDirectory })
+    const plus = treeRowByText('未分类会话')!.querySelector<HTMLButtonElement>(
+      `button[aria-label="${zh.newSessionAria.replace('{name}', '未分类会话')}"]`,
+    )!
+    click(plus)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(initializeDefault).toHaveBeenCalledTimes(1)
+    expect(pickDirectory).toHaveBeenCalledTimes(1)
+    expect(latestProps.startSession).not.toHaveBeenCalled()
+  })
+
+  it('warns and shows a transient notice when default initialization rejects', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [] }
+    sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
+    const initializeDefault = vi.fn(async () => { throw new Error('denied') })
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await renderBrowser(defaultPersistence(), false, true, { initializeDefault })
+      click(treeRowByText('未分类会话')!.querySelector<HTMLButtonElement>(
+        `button[aria-label="${zh.newSessionAria.replace('{name}', '未分类会话')}"]`,
+      )!)
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+      expect(warn).toHaveBeenCalledWith(
+        'dsh-enhanced-workspace: default workspace initialization failed',
+        expect.any(Error),
+      )
+      expect(document.body.textContent).toContain(zh.defaultWorkspaceFailed)
+      expect(latestProps.startSession).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
     }
   })
 })

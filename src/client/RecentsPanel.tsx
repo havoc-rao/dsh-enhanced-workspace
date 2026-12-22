@@ -165,6 +165,8 @@ export function RecentsPanel({
       archivedFilter,
       orderBy: state.orderBy,
       sessionOrderBy: state.sessionOrderByAccount,
+      ungroupedLabel: t('ungrouped'),
+      defaultWorkspaceLabel: t('defaultWorkspaceName'),
     }),
     [
       state.folderExpansion,
@@ -172,6 +174,7 @@ export function RecentsPanel({
       archivedFilter,
       state.orderBy,
       state.sessionOrderByAccount,
+      t,
     ],
   )
   const rows = useMemo(

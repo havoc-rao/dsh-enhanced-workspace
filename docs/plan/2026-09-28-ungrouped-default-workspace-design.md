@@ -1,6 +1,14 @@
 # 未分类会话桶：默认工作区 + 新增会话 设计
 
-> 2026-09-28。状态：已定稿（用户拍板 3 个决策，见 §7），待实现。
+> 2026-09-28。状态：已实现（2026-12-22，实现记录见
+> `docs/plan/status.md`「默认工作区兼容」）。用户拍板的 3 个决策见 §7。
+>
+> 实现备注：`ungroupedLabel` / `defaultWorkspaceLabel` 挂在 `ForestView`
+> 而非作为 `deriveFolderForest` 位置参数；默认标题复用官方
+> `@deepseek-ai/dsh-api-workspace-controller/default-workspace` 的纯函数
+> （构建纯度门已放行该子路径）。未分类桶 ＋ 成功创建后会等 Host 工作区
+> 列表基线发布再重放 adopt/展开，防止早到的 adoption 被基线 reconcile
+> 剪掉。
 
 ## 1. 目标
 

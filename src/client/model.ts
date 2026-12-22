@@ -12,6 +12,7 @@ import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-sess
 import type { SessionProjectionMap } from '@deepseek-ai/dsh-session-projection/types'
 import type { WorkspaceId, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionStatusSnapshot } from '@deepseek-ai/dsh-client-ui-session-status/client'
+import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 
 /**
  * Pending interaction kinds a session row surfaces. The framework removed its
@@ -1329,6 +1330,18 @@ export interface ForestView {
   /** Stored per-account session order (workspace id → order); missing accounts keep account order. */
   sessionOrderBy?: Readonly<Record<string, readonly string[]>>
   ungroupedOrder?: readonly string[]
+  /**
+   * Localized label of the trailing ungrouped-session bucket. Absent keeps
+   * the historical `Ungrouped` fallback (pure-function callers/tests).
+   */
+  ungroupedLabel?: string
+  /**
+   * Localized name of the first-use default Workspace. A Workspace still
+   * carrying the language-neutral automatic title (`default-workspace`) is
+   * labeled with this; every other stored title reads verbatim. Absent keeps
+   * the stored title, matching DSH's `workspaceDisplayTitle` semantics.
+   */
+  defaultWorkspaceLabel?: string
 }
 
 /**
@@ -1585,7 +1598,9 @@ function buildLeaf(
     workspaceId: workspace.workspaceId,
     cwd: workspace.path,
     createdAt: Date.parse(workspace.createdAt),
-    label: workspace.title,
+    label: view.defaultWorkspaceLabel === undefined
+      ? workspace.title
+      : workspaceDisplayTitle(workspace.title, view.defaultWorkspaceLabel),
     sessionCount: members.length,
     expanded,
     containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
@@ -1740,7 +1755,7 @@ export function deriveFolderForest(
       workspaceId: undefined,
       cwd: undefined,
       createdAt: undefined,
-      label: UNGROUPED_LABEL,
+      label: view.ungroupedLabel ?? UNGROUPED_LABEL,
       sessionCount: ordered.length,
       expanded: expandedGroups.has(UNGROUPED_KEY),
       containsCurrent: currentGroup === UNGROUPED_KEY,
@@ -1854,7 +1869,13 @@ export function filterForestByQuery(
     if (has(basename(leaf.cwd ?? ''))) return true
     if (leaf.workspaceId !== undefined) {
       const workspace = workspaces.find(candidate => candidate.workspaceId === leaf.workspaceId)
-      if (workspace !== undefined) return visibleSessionTitles(workspace.sessionIds).some(title => has(title))
+      if (workspace !== undefined) {
+        // Match the stored title as well as the localized display label: the
+        // default Workspace is displayed under its localized name while its
+        // stored title stays language-neutral (`default-workspace`).
+        if (has(workspace.title)) return true
+        return visibleSessionTitles(workspace.sessionIds).some(title => has(title))
+      }
       return false
     }
     // The ungrouped bucket: label or any stray session title.

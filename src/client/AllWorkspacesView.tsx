@@ -18,6 +18,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspaceId, WorkspaceSnapshot, WorkspaceView } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { GitProbeResultJSON } from '../shared/git.ts'
 import {
@@ -92,9 +93,11 @@ function workspaceMatchesQuery(
   archived: ReadonlySet<SessionId>,
   archivedFilter: ArchivedFilter,
   q: string,
+  defaultWorkspaceLabel: string,
 ): boolean {
   if (q === '') return true
   if (workspace.title.toLowerCase().includes(q) || workspace.path.toLowerCase().includes(q)) return true
+  if (workspaceDisplayTitle(workspace.title, defaultWorkspaceLabel).toLowerCase().includes(q)) return true
   if (basename(workspace.path).toLowerCase().includes(q)) return true
   for (const id of workspace.sessionIds) {
     const summary = sessions.byId[id]
@@ -309,7 +312,9 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     archivedFilter,
     orderBy: state.orderBy,
     sessionOrderBy: state.sessionOrderByAccount,
-  }), [state.folderExpansion, state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter])
+    ungroupedLabel: t('ungrouped'),
+    defaultWorkspaceLabel: t('defaultWorkspaceName'),
+  }), [state.folderExpansion, state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter, t])
   const forest = useMemo(
     () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
     [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],
@@ -413,7 +418,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
       (markedWorkspaceIds === undefined || markedWorkspaceIds.has(workspace.workspaceId))
       && (archivedOnlyIds === undefined || archivedOnlyIds.has(workspace.workspaceId)))
     const matches = (workspace: WorkspaceView): boolean =>
-      workspaceMatchesQuery(workspace, sessions, gitIndex, current, archivedSessionSet, archivedFilter, q)
+      workspaceMatchesQuery(workspace, sessions, gitIndex, current, archivedSessionSet, archivedFilter, q, t('defaultWorkspaceName'))
     if (gitIndex === null) {
       return {
         repos: [] as GitRepoGroupDerived[],
