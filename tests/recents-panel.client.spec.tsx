@@ -351,15 +351,18 @@ describe('RecentsPanel', () => {
     expect(instance.getSnapshot().archivedFilter).toBe('default')
   })
 
-  it('switches to the all-workspaces view with the sidebar folder tree and flat list', async () => {
+  it('switches to the all-workspaces view with an independent panel-local folder tree', async () => {
     const { open } = await renderPanel()
     act(() => {
       instance.actions.adoptWorkspace(W('w-today'))
       instance.actions.createFolder(ROOT_FOLDER_ID, '产品组')
       const folder = Object.values(instance.getSnapshot().folders).find(candidate => candidate.name === '产品组')!
       instance.actions.moveWorkspaceIn(W('w-today'), folder.folderId)
+      // Sidebar expansion must not seed the panel's own tree.
       instance.actions.setFolderExpanded(folder.folderId, true)
+      instance.actions.setGroupExpanded(W('w-today'), true)
     })
+    const folderId = Object.values(instance.getSnapshot().folders).find(candidate => candidate.name === '产品组')!.folderId
     const recentsView = buttonByText(zh.recents)!
     const allView = buttonByText(zh.markFilterAll)!
     expect(recentsView.getAttribute('aria-pressed')).toBe('true')
@@ -369,10 +372,21 @@ describe('RecentsPanel', () => {
     expect(allView.getAttribute('aria-pressed')).toBe('true')
     expect(container.querySelector('h1')?.textContent).toBe(zh.markFilterAll)
     expect(container.textContent).toContain('产品组')
+    expect(container.textContent).not.toContain('今日项目')
+    expect(container.textContent).not.toContain('今日会话')
+    click(buttonByText('产品组')!)
     expect(container.textContent).toContain('今日项目')
     expect(container.textContent).not.toContain('今日会话')
+    expect(instance.getSnapshot().folderExpansion[folderId]).toBe(true)
+    // Sidebar changes while the panel is open do not affect the panel either.
+    act(() => { instance.actions.setFolderExpanded(folderId, false) })
+    expect(container.textContent).toContain('今日项目')
     click(buttonByLabel('展开「今日项目」的会话')!)
     expect(container.textContent).toContain('今日会话')
+    expect(instance.getSnapshot().groupExpansion[W('w-today')]).toBe(true)
+    click(buttonByLabel('收起「今日项目」的会话')!)
+    expect(instance.getSnapshot().groupExpansion[W('w-today')]).toBe(true)
+    click(buttonByLabel('展开「今日项目」的会话')!)
     click(buttonByText('今日会话')!)
     expect(open).toHaveBeenCalledWith('s-today-1')
 

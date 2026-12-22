@@ -13,6 +13,9 @@
 > 2026-12-20 调整 2：完整页标题栏加入与侧栏同款的视图选项按钮（共享瞬态标记
 > 筛选 + 持久化归档筛选）和「最近使用 / 全部工作区」视图切换；「全部工作区」
 > 复用侧栏「全部」的文件夹树 / 仓库分组 / 平铺列表。
+>
+> 2026-12-23 调整：「全部工作区」树的展开状态改为面板本地瞬态，不再读写侧栏
+> 共享 store；两侧各自独立展开/收起，互不影响。
 
 ## 1. 目标
 
@@ -42,8 +45,8 @@
 - 在 `apply()` 内创建**一个** `createEnhancedWorkspaceStore()`，同时传给
   `sidebar.workspaces` 和 `main` 两处注册（同为 root scope，slot 系统允许共享
   同一 store handle）。面板与侧边栏共享持久化视图状态（`archivedFilter`、
-  `recentTouchById`、收藏/TODO、工作区归档等）；面板的搜索词与展开状态是本地
-  瞬态，不写盘。
+  `recentTouchById`、收藏/TODO、工作区归档等）；面板的搜索词与展开状态（含
+  「全部工作区」树）是本地瞬态，不写盘，也不与侧栏联动。
 - 在 `apply()` 内另建**一个** `createSharedViewState()`（`src/client/view-state.ts`），
   同时注入侧栏与完整页：保存瞬态的 `markFilter`（全部工作区 / TODO / 收藏 /
   已归档工作区）与面板列表模式 `panelView`（`recents` / `all`）。两侧读写同一
@@ -64,8 +67,9 @@
   `deriveFlat`（平铺会话）与 `deriveRepoGroups`（仓库分组，探针 + 远端标记
   叠加），并套用 `deriveMarkedWorkspaceIds` / `filterForestByQuery` /
   `filterFlatByQuery`。为让折叠的工作区行也能显示状态 chip 与搜索结果，派生
-  `view.groupExpansion` 预置所有工作区展开；实际渲染展开状态读 store（搜索时
-  自动展开，可逐行收起）。
+  `view.groupExpansion` 预置所有工作区展开；实际渲染展开状态读面板本地瞬态
+  （搜索时自动展开，可逐行收起），与侧栏的 `folderExpansion` /
+  `groupExpansion` 互不影响。
 - 时间分组/搜索纯函数位于 `src/client/model.ts`：
   `recentsTimeBucket`、`groupRecentWorkspaces`、`searchRecentWorkspaces`。
 
@@ -94,11 +98,10 @@
   工作区行把它顶走。
 - 展开的会话行显示状态点、标题、TODO/收藏标记、相对时间；归档会话灰显、
   `aria-disabled`，点击不打开。
-- 「全部工作区」视图：文件夹行点击展开/收起（store `folderExpansion`），
-  工作区行点击展开/收起会话（store `groupExpansion`），仓库分组行展开/收起
-  （`repo:` 前缀 key），平铺模式直接列会话；会话行点击打开，行尾 `+` 新建
-  会话。该视图只做浏览/展开/打开/新建，拖拽、行菜单、hover 卡片与终端/git
-  badge 仍由侧栏承担。
+- 「全部工作区」视图：文件夹行、工作区行与仓库分组行的展开/收起都写面板
+  本地瞬态（默认全部收起，与侧栏状态解耦），平铺模式直接列会话；会话行点击
+  打开，行尾 `+` 新建会话。该视图只做浏览/展开/打开/新建，拖拽、行菜单、
+  hover 卡片与终端/git badge 仍由侧栏承担。
 - 会话打开 → 自动回对话；返回/Esc → `selectPanel(null)` 后尽力把焦点
   还给侧边栏的展开按钮。
 

@@ -219,17 +219,20 @@ export function RecentsPanel({
       return next
     })
   }
-  const toggleExpanded = (key: string): void => {
-    if (searching) {
-      toggleSearchCollapsed(key)
-      return
-    }
+  const toggleExpandedId = (key: string): void => {
     setExpandedIds(previous => {
       const next = new Set(previous)
       if (next.has(key)) next.delete(key)
       else next.add(key)
       return next
     })
+  }
+  const toggleExpanded = (key: string): void => {
+    if (searching) {
+      toggleSearchCollapsed(key)
+      return
+    }
+    toggleExpandedId(key)
   }
   const openSession = (session: SessionNode): void => {
     if (!session.archived) open(session.id)
@@ -383,7 +386,6 @@ export function RecentsPanel({
                 sessions={sessions}
                 statuses={statuses}
                 state={state}
-                actions={actions}
                 t={t}
                 now={now}
                 query={query}
@@ -392,6 +394,8 @@ export function RecentsPanel({
                 archivedFilter={archivedFilter}
                 searchCollapsedIds={searchCollapsedIds}
                 onToggleSearchCollapsed={toggleSearchCollapsed}
+                expandedIds={expandedIds}
+                onToggleExpanded={toggleExpandedId}
                 favoriteSet={favoriteSet}
                 todoSet={todoSet}
                 onOpen={openSession}

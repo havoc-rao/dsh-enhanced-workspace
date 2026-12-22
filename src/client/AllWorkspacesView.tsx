@@ -22,12 +22,11 @@ import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { GitProbeResultJSON } from '../shared/git.ts'
 import { excludeArchivedWorkspaces, scopeFlatRows } from './archive.ts'
-import type { EnhancedWorkspaceBrowserProps, RecentsPanelInjected } from './contract.ts'
+import type { RecentsPanelInjected } from './contract.ts'
 import { basename, collectRegisteredGitPaths, deriveRepoGroups, treeOfCwd, type GitRepoGroupDerived } from './git-model.ts'
 import { filterForestByWorkspaceIds, type MarkFilter } from './mark-filter.ts'
 import {
   UNGROUPED_KEY,
-  REPO_GROUP_KEY_PREFIX,
   currentSessionIdOf,
   deriveFlat,
   deriveFolderForest,
@@ -58,7 +57,6 @@ export interface AllWorkspacesViewProps {
   sessions: SessionListState
   statuses: SessionStatusTable
   state: EnhancedWorkspaceState
-  actions: EnhancedWorkspaceBrowserProps['actions']
   t: RecentsTranslate
   now: number
   query: string
@@ -67,6 +65,8 @@ export interface AllWorkspacesViewProps {
   archivedFilter: ArchivedFilter
   searchCollapsedIds: ReadonlySet<string>
   onToggleSearchCollapsed: (key: string) => void
+  expandedIds: ReadonlySet<string>
+  onToggleExpanded: (key: string) => void
   favoriteSet: ReadonlySet<string>
   todoSet: ReadonlySet<string>
   onOpen: (session: SessionNode) => void
@@ -284,15 +284,17 @@ function RepoRow(props: {
 export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   const {
     scopedList, excludedIds, totalWorkspaces, markedWorkspaceIds,
-    workspaces, sessions, statuses, state, actions, t, now, query, searching,
+    workspaces, sessions, statuses, state, t, now, query, searching,
     markFilter, archivedFilter, searchCollapsedIds, onToggleSearchCollapsed,
+    expandedIds, onToggleExpanded,
     favoriteSet, todoSet, onOpen, onStartSession, probeGit, remoteGit,
   } = props
   // Pre-expand every workspace in the derived view so each leaf carries its
   // visible sessions (status chips, search, and expansion share that list);
-  // the rendered expansion reads the store or the search override below.
+  // the rendered expansion is panel-local (or the search override below), so
+  // the sidebar's expansion state never leaks into this view.
   const view = useMemo(() => ({
-    folderExpansion: state.folderExpansion,
+    folderExpansion: {},
     groupExpansion: {
       ...Object.fromEntries(scopedList.map(workspace => [workspace.workspaceId, true])),
       [UNGROUPED_KEY]: true,
@@ -302,7 +304,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     sessionOrderBy: state.sessionOrderByAccount,
     ungroupedLabel: t('ungrouped'),
     defaultWorkspaceLabel: t('defaultWorkspaceName'),
-  }), [state.folderExpansion, state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter, t])
+  }), [state.orderBy, state.sessionOrderByAccount, scopedList, archivedFilter, t])
   // Account for all memberships before hiding leaves: otherwise chat sessions
   // would reappear in the ungrouped bucket.
   const forest = useMemo(
@@ -441,31 +443,25 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     current, archivedSessionSet, archivedFilter, workspaceById,
   ])
 
-  const displayExpanded = (searchKey: string, fallback: boolean): boolean =>
-    searching ? !searchCollapsedIds.has(searchKey) : fallback
-  const toggleSearchOr = (searchKey: string, fallback: boolean, toggle: () => void): void => {
+  const displayExpanded = (searchKey: string): boolean =>
+    searching ? !searchCollapsedIds.has(searchKey) : expandedIds.has(searchKey)
+  const toggleRow = (searchKey: string): void => {
     if (searching) onToggleSearchCollapsed(searchKey)
-    else toggle()
+    else onToggleExpanded(searchKey)
   }
 
   const renderWorkspace = (
     leaf: WorkspaceLeaf,
     searchKey: string,
-    fallbackExpanded: boolean,
     showAllSessions = false,
   ): ReactNode => {
-    const expanded = displayExpanded(searchKey, fallbackExpanded)
+    const expanded = displayExpanded(searchKey)
     return (
       <WorkspaceRow
         key={leaf.key}
         leaf={leaf}
         expanded={expanded}
-        onToggle={() => {
-          toggleSearchOr(searchKey, fallbackExpanded, () => {
-            if (leaf.workspaceId === undefined) actions.setGroupExpanded(UNGROUPED_KEY, !fallbackExpanded)
-            else actions.setGroupExpanded(leaf.workspaceId, !fallbackExpanded)
-          })
-        }}
+        onToggle={() => { toggleRow(searchKey) }}
         sessions={showAllSessions ? leaf.sessions : sessionsForDisplay(leaf, query, searching, gitIndex)}
         favoriteSet={favoriteSet}
         todoSet={todoSet}
@@ -481,17 +477,13 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     if (row.kind === 'folder') {
       const node = row.node
       const searchKey = folderSearchKey(node.folderId)
-      const expanded = displayExpanded(searchKey, node.expanded)
+      const expanded = displayExpanded(searchKey)
       return (
         <FolderRow
           key={node.folderId}
           node={node}
           expanded={expanded}
-          onToggle={() => {
-            toggleSearchOr(searchKey, node.expanded, () => {
-              actions.setFolderExpanded(node.folderId, !node.expanded)
-            })
-          }}
+          onToggle={() => { toggleRow(searchKey) }}
           t={t}
         >
           {renderRows(node.rows)}
@@ -500,7 +492,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     }
     const leaf = row.leaf
     const searchKey = workspaceSearchKey(leaf.workspaceId)
-    return renderWorkspace(leaf, searchKey, leaf.workspaceId !== undefined && state.groupExpansion[leaf.workspaceId] === true)
+    return renderWorkspace(leaf, searchKey)
   })
 
   const renderRepoWorkspace = (workspaceId: WorkspaceId, showAllSessions = false): ReactNode => {
@@ -508,7 +500,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
     if (workspace === undefined) return null
     const leaf = deriveWorkspaceLeaf(sessions, workspace, workspaces.archivedSessionIds, view, statuses)
     const searchKey = workspaceSearchKey(workspaceId)
-    return renderWorkspace(leaf, searchKey, state.groupExpansion[workspaceId] === true, showAllSessions)
+    return renderWorkspace(leaf, searchKey, showAllSessions)
   }
 
   const ungrouped = filteredForest.ungrouped
@@ -552,24 +544,19 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   }
 
   const ungroupedRow = ungrouped !== undefined
-    && renderWorkspace(ungrouped, workspaceSearchKey(undefined), state.groupExpansion[UNGROUPED_KEY] === true)
+    && renderWorkspace(ungrouped, workspaceSearchKey(undefined))
   if (repoView !== undefined) {
     return (
       <ul className={css.treeList}>
         {repoView.repos.map((repo) => {
-          const repoKey = `${REPO_GROUP_KEY_PREFIX}${repo.repoKey}`
           const searchKey = repoSearchKey(repo.repoKey)
-          const expanded = displayExpanded(searchKey, state.groupExpansion[repoKey] === true)
+          const expanded = displayExpanded(searchKey)
           return (
             <RepoRow
               key={repo.repoKey}
               repo={repo}
               expanded={expanded}
-              onToggle={() => {
-                toggleSearchOr(searchKey, state.groupExpansion[repoKey] === true, () => {
-                  actions.setGroupExpanded(repoKey, !(state.groupExpansion[repoKey] === true))
-                })
-              }}
+              onToggle={() => { toggleRow(searchKey) }}
               t={t}
             >
               {repo.workspaceIds.map(workspaceId => renderRepoWorkspace(
