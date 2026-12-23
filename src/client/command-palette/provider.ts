@@ -123,32 +123,35 @@ export function createWorkspacePicker<C = unknown>(adapter: WorkspaceAdapter,
       });
       // Invalid bounds never accidentally expose an unbounded catalogue.
       const bound = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
-      let ordered = ranked;
       let sectionFor: ((position: number) => string) | undefined;
+      // Matching recent operations keep their own group even while searching;
+      // the query still filters them. Within the group a search keeps
+      // relevance order, while an empty query is pure recency.
+      const recent = ranked.filter(item => item.usage > 0)
+        .sort((a, b) => (tokens.length > 0 ? a.score - b.score : 0)
+          || b.lastUsedAt - a.lastUsedAt || b.usage - a.usage
+          || a.score - b.score || a.index - b.index
+          || a.record.workspaceId.localeCompare(b.record.workspaceId))
+        .slice(0, 5);
+      const recentIndexes = new Set(recent.map(item => item.index));
+      const rest = ranked.filter(item => !recentIndexes.has(item.index));
       if (tokens.length > 0) {
-        // Explicit search intent wins: relevance first, history only breaks ties.
-        ordered = ranked.sort((a, b) => a.score - b.score || b.usage - a.usage
+        // The rest stays relevance-ranked; history only breaks equal matches.
+        rest.sort((a, b) => a.score - b.score || b.usage - a.usage
           || b.lastUsedAt - a.lastUsedAt || a.index - b.index
           || a.record.workspaceId.localeCompare(b.record.workspaceId));
       } else {
-        // Empty query: recent operations first, then the current workspace,
-        // then the Host catalogue order. Ties in the rest keep Host order.
-        const recent = ranked.filter(item => item.usage > 0)
-          .sort((a, b) => b.lastUsedAt - a.lastUsedAt || b.usage - a.usage
-            || a.index - b.index || a.record.workspaceId.localeCompare(b.record.workspaceId))
-          .slice(0, 5);
-        const recentIndexes = new Set(recent.map(item => item.index));
-        const rest = ranked.filter(item => !recentIndexes.has(item.index))
-          .sort((a, b) => Number(b.current) - Number(a.current)
-            || a.index - b.index || a.record.workspaceId.localeCompare(b.record.workspaceId));
-        ordered = [...recent, ...rest];
-        if (recent.length > 0) {
-          const text = copy();
-          const recentCount = recent.length;
-          const recentLabel = text.recentSection || defaultWorkspaceCopy.recentSection;
-          const resultsLabel = text.resultsSection || defaultWorkspaceCopy.resultsSection;
-          sectionFor = position => position < recentCount ? recentLabel : resultsLabel;
-        }
+        // Empty query: current workspace first, then Host catalogue order.
+        rest.sort((a, b) => Number(b.current) - Number(a.current)
+          || a.index - b.index || a.record.workspaceId.localeCompare(b.record.workspaceId));
+      }
+      const ordered = [...recent, ...rest];
+      if (recent.length > 0) {
+        const text = copy();
+        const recentCount = recent.length;
+        const recentLabel = text.recentSection || defaultWorkspaceCopy.recentSection;
+        const resultsLabel = text.resultsSection || defaultWorkspaceCopy.resultsSection;
+        sectionFor = position => position < recentCount ? recentLabel : resultsLabel;
       }
       return { items: ordered.slice(0, bound).map(({ record }, position) => ({
         id: record.workspaceId as ItemId, label: record.displayTitle, detail: record.path,

@@ -166,21 +166,27 @@ describe('workspace picker usage ranking', () => {
     expect(result.items[5]?.section).toBe('Workspace Results')
   })
 
-  it('keeps search relevance first and uses usage only to break equal matches', async () => {
+  it('shows matching recent operations first during search and keeps relevance order for the rest', async () => {
     let snapshot = emptyPaletteUsage()
     snapshot = recordPaletteUsage(snapshot, 'subsequence', NOW + 3000)
     snapshot = recordPaletteUsage(snapshot, 'tie', NOW + 2000)
+    snapshot = recordPaletteUsage(snapshot, 'unrelated', NOW + 4000)
     const f = pickerFixture([
       row('exact', 'alpha'),
       row('prefix', 'alpha-two'),
       row('substring', 'xalpha'),
       row('subsequence', 'a-l-p-h-a'),
       row('tie', 'alpha'),
+      row('unrelated', 'omega'),
     ], staticUsage(snapshot))
     f.setCurrent('subsequence')
     const result = await f.query('ALPHA')
-    expect(result.items.map(item => item.id)).toEqual(['tie', 'exact', 'prefix', 'substring', 'subsequence'])
-    expect(result.items[0]).not.toHaveProperty('section')
+    expect(result.items.map(item => item.id)).toEqual(['tie', 'subsequence', 'exact', 'prefix', 'substring'])
+    expect(result.items.map(item => item.section)).toEqual([
+      '最近使用', '最近使用', '工作区结果', '工作区结果', '工作区结果',
+    ])
+    const plain = await pickerFixture([row('a', 'alpha'), row('b', 'beta')]).query('alpha')
+    expect(plain.items[0]).not.toHaveProperty('section')
   })
 
   it('records only completed workspace operations and forwards usage invalidations', async () => {
