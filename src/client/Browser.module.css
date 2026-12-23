@@ -102,6 +102,9 @@
 .chatActions button:first-child, .chatActions button:hover, .title button:hover { color: inherit; }
 .chatActions button:disabled { opacity: .55; cursor: progress; }
 .chatDate { padding: 10px 6px 4px; font-size: 12px; color: var(--dsw-alias-label-secondary, inherit); }
+/* Chat history is not a tree: its session rows align with the date labels
+   instead of reserving the tree's 32px indent-guide gutter. */
+.chatList .sessionRow { padding-left: 6px; }
 .chatKind { display: inline-flex; flex: none; margin-right: 6px; color: var(--dsw-alias-label-secondary, inherit); }
 
 .headerActions {

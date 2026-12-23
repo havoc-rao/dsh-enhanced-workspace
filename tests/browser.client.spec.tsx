@@ -3474,6 +3474,18 @@ describe('default workspace compatibility', () => {
     expect(latestProps.startSession).toHaveBeenCalledWith('w-default')
   })
 
+  it('aligns chat history rows with the date labels instead of the tree indent gutter', async () => {
+    workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace(['s1'])] }
+    sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }
+    await renderBrowser()
+    click(container.querySelector('[data-dsh-enhanced-workspace="chats"]')!)
+    expect(container.querySelector(`.${css.chatList}`)).not.toBeNull()
+    expect(sessionRowByText('画布草图')).toBeDefined()
+    // jsdom does not resolve module CSS: assert the alignment contract directly.
+    const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
+    expect(stylesheet).toMatch(/\.chatList \.sessionRow\s*\{\s*padding-left:\s*6px;\s*\}/)
+  })
+
   it('isolates chat search and routes Cmd+N to shared chat, not the active project', async () => {
     workspacesState = { ...WORKSPACES_STATE, items: [workspace('project', 'Example', ['s1']), defaultWorkspace(['s2'])] }
     await renderBrowser()

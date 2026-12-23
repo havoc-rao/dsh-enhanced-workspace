@@ -3919,7 +3919,7 @@ function FlatList(props: {
     const yesterday = new Date(now)
     yesterday.setDate(today.getDate() - 1)
     const day = (stamp: number) => new Date(stamp).toDateString()
-    return <div className={css.flatList}>
+    return <div className={`${css.flatList} ${css.chatList}`}>
       {props.rows.map((session, index) => {
         const date = day(session.updatedAt)
         const label = date === today.toDateString() ? seat.t('recentsPanelToday')
