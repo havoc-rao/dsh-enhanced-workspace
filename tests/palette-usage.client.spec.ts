@@ -189,6 +189,18 @@ describe('workspace picker usage ranking', () => {
     expect(plain.items[0]).not.toHaveProperty('section')
   })
 
+  it('does not surface recent workspaces that only match through a path subsequence', async () => {
+    let snapshot = emptyPaletteUsage()
+    snapshot = recordPaletteUsage(snapshot, 'annotate', NOW)
+    const f = pickerFixture([
+      row('annotate', 'dsh-annotate', '/Users/havoc/Documents/Projects/tools/dsh-plugins/dsh-annotate'),
+      row('deepseek', 'deepseek-harness', '/Users/havoc/Projects/deepseek-harness'),
+    ], staticUsage(snapshot))
+    const result = await f.query('deep')
+    expect(result.items.map(item => item.id)).toEqual(['deepseek'])
+    expect(result.items[0]).not.toHaveProperty('section')
+  })
+
   it('records only completed workspace operations and forwards usage invalidations', async () => {
     const record = vi.fn()
     const listeners = new Set<() => void>()

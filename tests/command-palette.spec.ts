@@ -46,6 +46,14 @@ describe('workspace palette provider', () => {
     const multi = fixture([row('a', 'alpha', '/other/betatron'), row('b', 'alpha', '/other/beta')])
     expect((await multi.query('alpha beta')).items.map(x => x.id)).toEqual(['b', 'a'])
   })
+  it('keeps full-path matching literal and rejects subsequences across parent directories', async () => {
+    const f = fixture([
+      row('annotate', 'dsh-annotate', '/Users/havoc/Documents/Projects/tools/dsh-plugins/dsh-annotate'),
+      row('deepseek', 'deepseek-harness', '/Users/havoc/Projects/deepseek-harness'),
+      row('path-match', 'Other', '/Users/me/deepseek-project'),
+    ])
+    expect((await f.query('deep')).items.map(x => x.id)).toEqual(['deepseek', 'path-match'])
+  })
   it('bounds results and reports hasMore', async () => {
     const f = fixture([row('a', 'A'), row('b', 'B')])
     expect(await f.query('', 1)).toMatchObject({ items: [{ id: 'a' }], hasMore: true })

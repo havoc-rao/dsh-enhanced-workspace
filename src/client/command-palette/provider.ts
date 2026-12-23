@@ -70,10 +70,11 @@ export const WORKSPACE_PICKER_ID = 'workspaces.find' as PickerId;
 export const WORKSPACE_COMMAND_ID = 'workspaces.find' as CommandId;
 const normalize = (value: string): string => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
 /** Exact > prefix > substring > ordered subsequence. Every token must match. */
-function match(field: string, token: string): number | null {
+function match(field: string, token: string, allowSubsequence = true): number | null {
   const text = normalize(field);
   const at = text.indexOf(token);
   if (at >= 0) return text === token ? 0 : at === 0 ? 1 : 2;
+  if (!allowSubsequence) return null;
   let cursor = 0;
   for (const char of token) {
     const index = text.indexOf(char, cursor);
@@ -85,7 +86,15 @@ function match(field: string, token: string): number | null {
 function score(record: WorkspaceRecord, tokens: readonly string[]): number | null {
   let total = 0;
   for (const token of tokens) {
-    const candidates = [record.title, record.displayTitle, basename(record.path), record.path].map(field => match(field, token))
+    // Full paths stay literal: an ordered character subsequence across common
+    // parent directories (Documents/Projects/.../plugins) otherwise matches
+    // unrelated queries such as "deep".
+    const candidates = [
+      match(record.title, token),
+      match(record.displayTitle, token),
+      match(basename(record.path), token),
+      match(record.path, token, false),
+    ]
       .filter((value): value is number => value !== null);
     if (candidates.length === 0) return null;
     total += Math.min(...candidates);
