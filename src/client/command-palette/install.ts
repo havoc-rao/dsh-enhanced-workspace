@@ -13,17 +13,20 @@ import { createPaletteSession } from './create-session.ts';
 import { installStarPalette } from './star.ts';
 import { revealPaletteSession } from './navigation.ts';
 import type { CreationObservation } from './creation-observation.ts';
+import { createWorkspaceUsage } from './usage.ts';
 
 const NS = 'enhancedWorkspacePalette' as const;
 const zh: WorkspaceCopy = {
   commandTitle: workspaceCommandMetadata.zh.title, category: workspaceCommandMetadata.zh.category, pickerTitle: '选择工作区新建会话',
   placeholder: '搜索工作区名称或路径…', emptyText: '尚无工作区', noResultsText: '没有匹配的工作区',
   unavailable: '工作区列表尚未就绪', missing: '该工作区已不存在', disconnected: '连接已断开', defaultName: '默认工作区',
+  recentSection: '最近使用', resultsSection: '工作区结果',
 };
 const en: WorkspaceCopy = {
   commandTitle: workspaceCommandMetadata.en.title, category: workspaceCommandMetadata.en.category, pickerTitle: 'Choose a Workspace for a New Session',
   placeholder: 'Search workspace names or paths…', emptyText: 'No workspaces yet', noResultsText: 'No matching workspaces',
   unavailable: 'Workspace catalogue is not ready', missing: 'This workspace no longer exists', disconnected: 'Connection is disconnected', defaultName: 'Default Workspace',
+  recentSection: 'Recently Used', resultsSection: 'Workspace Results',
 };
 declare module '@deepseek-ai/dsh-client-ui-slots/client' {
   interface LocaleNamespaceMap { enhancedWorkspacePalette: keyof WorkspaceCopy }
@@ -39,11 +42,29 @@ export default function installWorkspacePalette(ctx: Context): void {
       commandTitle: t('commandTitle'), category: t('category'), pickerTitle: t('pickerTitle'),
       placeholder: t('placeholder'), emptyText: t('emptyText'), noResultsText: t('noResultsText'),
       unavailable: t('unavailable'), missing: t('missing'), disconnected: t('disconnected'), defaultName: t('defaultName'),
+      recentSection: t('recentSection'), resultsSection: t('resultsSection'),
     });
     // Linked plugins can resolve different Cordis type identities. Read the
     // service by its public structural contract, not ambient Context merging.
     const palette = paletteCtx.get('commandPalette') as PaletteService;
     const connection = paletteCtx.get('connection') as unknown as ConnectionHandle;
+    const lifecycle = palette as unknown as {
+      subscribe?: (listener: () => void) => () => void;
+      getSnapshot?: () => { isOpen: boolean };
+    };
+    const usage = createWorkspaceUsage({
+      getConnection: () => paletteCtx.get('connection') as unknown as ConnectionHandle | undefined,
+      isDeferred: () => lifecycle.getSnapshot?.().isOpen === true,
+    });
+    paletteCtx.effect(() => {
+      void usage.load();
+      return () => usage.dispose();
+    });
+    if (typeof lifecycle.subscribe === 'function') {
+      paletteCtx.effect(() => lifecycle.subscribe!(() => {
+        if (lifecycle.getSnapshot?.().isOpen !== true) usage.commit();
+      }));
+    }
     // Optional structural contract: no newer runtime import required by old Hosts.
     type Id = Awaited<ReturnType<typeof paletteCtx.sessions.create>>;
     const sessions = paletteCtx.sessions as typeof paletteCtx.sessions & {
@@ -109,8 +130,8 @@ export default function installWorkspacePalette(ctx: Context): void {
       }, signal),
     };
     paletteCtx.effect(() => typeof palette.registerPanel === 'function'
-      ? registerFileBrowser(paletteCtx, palette, adapter)
-      : registerWorkspaceProvider(palette, adapter, copy));
+      ? registerFileBrowser(paletteCtx, palette, adapter, usage)
+      : registerWorkspaceProvider(palette, adapter, copy, usage));
     paletteCtx.effect(() => paletteCtx.locale.subscribe(() => palette.refresh()));
   });
 }

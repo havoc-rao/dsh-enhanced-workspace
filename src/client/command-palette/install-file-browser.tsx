@@ -1,9 +1,9 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
-import type { PaletteService, PanelId, PanelSnapshot, Picker, PanelAction } from '@deepseek-ai/dsh-client-ui-command-palette/core'
+import type { PaletteService, PanelId, PanelSnapshot, Picker, PanelAction, OperationResult } from '@deepseek-ai/dsh-client-ui-command-palette/core'
 import { FILE_BROWSER_ENDPOINT, type BrowserResult } from '../../shared/file-browser.ts'
 import { PERSISTENCE_CHANNEL } from '../../shared/persistence.ts'
-import { WORKSPACE_COMMAND_ID, WORKSPACE_PICKER_ID, createWorkspacePicker, defaultWorkspaceCopy, workspaceTag, type WorkspaceAdapter } from './provider.ts'
+import { WORKSPACE_COMMAND_ID, WORKSPACE_PICKER_ID, createWorkspacePicker, defaultWorkspaceCopy, workspaceTag, type WorkspaceAdapter, type WorkspaceUsageSource } from './provider.ts'
 import { WorkspaceFileBrowser, browserZh, browserEn, absoluteBrowserPath, fileMention, type FileBrowserAdapter } from './FileBrowser.tsx'
 import type { BrowserInteraction } from './browser-interaction.ts'
 import { workspaceMention } from '../reference.ts'
@@ -18,7 +18,7 @@ interface InsertionActions {
 interface SessionFace { adapter?: { current?: { getSnapshot(): { key: unknown; props: { sessionId?: string; inputActions?: InsertionActions } } | undefined } } }
 const PANEL_ID = 'workspaces.browse-files' as PanelId
 /** All Modal, focus/search keys and layered Escape now belong to command-palette. */
-export function registerFileBrowser(ctx: Context, palette: PaletteService, workspaces: WorkspaceAdapter): () => void {
+export function registerFileBrowser(ctx: Context, palette: PaletteService, workspaces: WorkspaceAdapter, usage?: WorkspaceUsageSource): () => void {
   // Older palette versions remain usable; do not register a command with a missing target.
   if (typeof palette.registerPanel !== 'function') return () => {}
   let pendingWorkspaceId: string | undefined
@@ -31,6 +31,12 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
   const listeners = new Set<() => void>()
   const notify = () => { for (const listener of listeners) listener() }
   const text = () => ctx.locale.getSnapshot().active.toLowerCase().startsWith('zh') ? browserZh : browserEn
+  const track = (workspaceId: string, execute: (args: { signal: AbortSignal }) => OperationResult | Promise<OperationResult>) =>
+    async (args: { signal: AbortSignal }): Promise<OperationResult> => {
+      const result = await execute(args)
+      if (result.kind === 'completed' || result.kind === 'stay') usage?.record(workspaceId)
+      return result
+    }
   const current = () => (ctx.get('uiSession') as unknown as SessionFace | undefined)?.adapter?.current?.getSnapshot()
   const getSnapshot = (): PanelSnapshot => {
     const state = interaction?.getState()
@@ -86,17 +92,21 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
           if (!workspace) return false
           if (/[\u0000-\u001f\u007f-\u009f"]/u.test(path)) return false
           const mention = fileMention(path, directory)
-          return actions.insertReference({ source: 'reference', ref: mention,
+          const inserted = actions.insertReference({ source: 'reference', ref: mention,
             label: directory ? `${label}/` : label,
             appearance: directory ? 'folder' : 'file', clipboardText: mention }, span)
+          if (inserted) usage?.record(workspace.workspaceId)
+          return inserted
         },
         insertWorkspace: () => {
           if (!active || current()?.key !== binding?.key || !actions || span === undefined || typeof actions.insertReference !== 'function') return false
           const workspace = workspaces.getSnapshot().items.find(row => row.workspaceId === workspaceId)
           if (!workspace) return false
           const mention = workspaceMention(workspace.workspaceId, workspace.displayTitle)
-          return actions.insertReference({ source: 'reference', ref: mention, label: workspace.displayTitle,
+          const inserted = actions.insertReference({ source: 'reference', ref: mention, label: workspace.displayTitle,
             appearance: 'folder', clipboardText: mention }, span)
+          if (inserted) usage?.record(workspace.workspaceId)
+          return inserted
         },
       }
       return () => { active = false; adapter = undefined; interaction = undefined; if (current()?.key === binding?.key) actions?.focus?.() }
@@ -107,12 +117,13 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
       const capturedAdapter = adapter
       const generation = invocation
       if (!target || !state.workspaceId || !capturedAdapter) return []
+      const targetWorkspaceId = state.workspaceId
       const valid = (signal: AbortSignal) => !signal.aborted && adapter === capturedAdapter && invocation === generation
         && interaction?.getState().workspaceId === state.workspaceId && interaction?.getState().stage === state.stage
         && workspaces.getSnapshot().items.some(row => row.workspaceId === state.workspaceId)
       return [
         { id: 'create-new-session', title: text().createSession, iconId: 'create' as const,
-          aliases: ['new session', 'create session', '新建会话'], execute: async ({ signal }) => {
+          aliases: ['new session', 'create session', '新建会话'], execute: track(targetWorkspaceId, async ({ signal }) => {
             if (!valid(signal)) return { kind: 'cancelled' as const }
             if (!workspaces.isConnected()) return { kind: 'failed' as const, message: text().disconnected }
             if (workspaces.getSnapshot().phase !== 'ready') return { kind: 'failed' as const, message: text().unavailable }
@@ -123,9 +134,9 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
               return !valid(signal) ? { kind: 'cancelled' as const }
                 : { kind: 'failed' as const, message: error instanceof Error ? error.message : String(error) }
             }
-          } },
+          }) },
         { id: 'open-recent-session', title: text().openRecentSession, iconId: icons.id('recent', 'open'),
-          aliases: ['recent session', 'latest session', '最近会话', '进入会话'], execute: async ({ signal }) => {
+          aliases: ['recent session', 'latest session', '最近会话', '进入会话'], execute: track(targetWorkspaceId, async ({ signal }) => {
             if (!valid(signal)) return { kind: 'cancelled' }
             if (!workspaces.isConnected()) return { kind: 'failed', message: text().disconnected }
             if (workspaces.getSnapshot().phase !== 'ready') return { kind: 'failed', message: text().unavailable }
@@ -136,7 +147,7 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
               return !valid(signal) ? { kind: 'cancelled' }
                 : { kind: 'failed', message: error instanceof Error ? error.message : String(error) }
             }
-          } },
+          }) },
         ...(!target.selected ? [{ id: 'insert-workspace-reference', title: text().insertWorkspace, iconId: icons.id('workspaceReference', 'reference'),
           aliases: ['workspace ref', '工作区引用'], execute: ({ signal }: { signal: AbortSignal }) => {
             if (!valid(signal)) return { kind: 'cancelled' as const }
@@ -148,11 +159,11 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
           return capturedAdapter.insert(target.path, target.directory, target.label)
             ? { kind: 'completed' as const } : { kind: 'failed' as const, message: text().stale }
         } },
-        { id: 'copy-absolute-path', title: text().copy, iconId: 'copy', aliases: ['copy', 'path', '复制'], execute: async ({ signal }) => {
+        { id: 'copy-absolute-path', title: text().copy, iconId: 'copy', aliases: ['copy', 'path', '复制'], execute: track(targetWorkspaceId, async ({ signal }) => {
           if (!valid(signal)) return { kind: 'cancelled' as const }
           await capturedAdapter.copy(target.path)
           return valid(signal) ? { kind: 'stay' as const } : { kind: 'cancelled' as const }
-        } },
+        }) },
         { id: 'toggle-hidden-files', title: text().hidden, iconId: icons.id('hidden', 'search'),
           status: { kind: 'toggle', checked: state.hidden, label: state.hidden ? text().hiddenShown : text().hiddenHidden },
           aliases: ['hidden', 'dotfiles', '隐藏文件'], execute: ({ signal }) => {
@@ -183,7 +194,8 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
     ...createWorkspacePicker(workspaces, () => ({ ...defaultWorkspaceCopy,
       pickerTitle: text().title, placeholder: text().search,
       emptyText: text() === browserZh ? '尚无工作区' : 'No workspaces yet',
-      noResultsText: text().empty, disconnected: text().disconnected, unavailable: text().unavailable })),
+      noResultsText: text().empty, disconnected: text().disconnected, unavailable: text().unavailable,
+      recentSection: text().recentSection, resultsSection: text().resultsSection }), usage),
     accept: (id, { signal }) => {
       if (signal.aborted || disposed) return { kind: 'cancelled' }
       if (!workspaces.isConnected()) return { kind: 'failed', message: text().disconnected }
@@ -193,6 +205,7 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
       try {
         const opened = palette.openPanel(PANEL_ID)
         // openPanel deliberately aborts the originating accept signal.
+        if (opened) usage?.record(id)
         return opened ? { kind: 'stay' } : { kind: 'failed', message: text().unavailable }
       } finally { pendingWorkspaceId = undefined }
     },
@@ -224,7 +237,7 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
         return { kind: 'completed' }
       }
       return [
-        { id: 'create-new-session', title: text().createSession, iconId: 'create', execute: async ({ signal }) => {
+        { id: 'create-new-session', title: text().createSession, iconId: 'create', execute: track(id, async ({ signal }) => {
           if (!valid(signal)) return { kind: 'cancelled' }
           try {
             await workspaces.createNewSession(id, signal)
@@ -232,9 +245,9 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
           } catch (error) {
             return valid(signal) ? { kind: 'failed', message: error instanceof Error ? error.message : String(error) } : { kind: 'cancelled' }
           }
-        } },
+        }) },
         { id: 'open-recent-session', title: text().openRecentSession, iconId: icons.id('recent', 'open'),
-          aliases: ['recent session', 'latest session', '最近会话', '进入会话'], execute: async ({ signal }) => {
+          aliases: ['recent session', 'latest session', '最近会话', '进入会话'], execute: track(id, async ({ signal }) => {
             if (!valid(signal)) return { kind: 'cancelled' }
             try {
               await workspaces.openRecentSession(id, signal)
@@ -242,25 +255,25 @@ export function registerFileBrowser(ctx: Context, palette: PaletteService, works
             } catch (error) {
               return valid(signal) ? { kind: 'failed', message: error instanceof Error ? error.message : String(error) } : { kind: 'cancelled' }
             }
-          } },
-        { id: 'insert-reference', title: text().insertWorkspace, iconId: icons.id('workspaceReference', 'reference'), aliases: ['workspace ref', '工作区引用'], execute: ({ signal }) => {
+          }) },
+        { id: 'insert-reference', title: text().insertWorkspace, iconId: icons.id('workspaceReference', 'reference'), aliases: ['workspace ref', '工作区引用'], execute: track(id, ({ signal }) => {
           if (!valid(signal)) return { kind: 'cancelled' }
           if (current()?.key !== binding?.key || !actions || span === undefined) return { kind: 'failed', message: text().stale }
           const mention = workspaceMention(record.workspaceId, record.displayTitle)
           return commitReference(() => actions.insertReference?.({ source: 'reference', ref: mention, label: record.displayTitle, appearance: 'folder', clipboardText: mention }, span) ?? false)
-        } },
-        { id: 'insert-path-reference', title: text().insertPath, iconId: icons.id('pathReference', 'reference'), aliases: ['path ref', '路径引用'], execute: ({ signal }) => {
+        }) },
+        { id: 'insert-path-reference', title: text().insertPath, iconId: icons.id('pathReference', 'reference'), aliases: ['path ref', '路径引用'], execute: track(id, ({ signal }) => {
           if (!valid(signal)) return { kind: 'cancelled' }
           if (current()?.key !== binding?.key || !actions || span === undefined || /[\u0000-\u001f\u007f-\u009f"]/u.test(path)) return { kind: 'failed', message: text().stale }
           const mention = fileMention(path, true)
           return commitReference(() => actions.insertReference?.({ source: 'reference', ref: mention, label: `${record.displayTitle}/`,
             appearance: 'folder', clipboardText: mention }, span) ?? false)
-        } },
-        { id: 'copy-absolute-path', title: text().copy, iconId: 'copy', execute: async ({ signal }) => {
+        }) },
+        { id: 'copy-absolute-path', title: text().copy, iconId: 'copy', execute: track(id, async ({ signal }) => {
           if (!valid(signal)) return { kind: 'cancelled' }
           await navigator.clipboard.writeText(path)
           return valid(signal) ? { kind: 'stay' } : { kind: 'cancelled' }
-        } },
+        }) },
       ]
     },
   }

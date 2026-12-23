@@ -8,8 +8,9 @@ import { createPaletteController } from '@deepseek-ai/dsh-client-ui-command-pale
 import type { Panel, PaletteService, Picker, ItemId } from '@deepseek-ai/dsh-client-ui-command-palette/core'
 import { registerFileBrowser } from '../src/client/command-palette/install-file-browser.tsx'
 import { browserZh } from '../src/client/command-palette/FileBrowser.tsx'
-import type { WorkspaceAdapter } from '../src/client/command-palette/provider.ts'
+import type { WorkspaceAdapter, WorkspaceUsageSource } from '../src/client/command-palette/provider.ts'
 import type { BrowserRequest, BrowserResult } from '../src/shared/file-browser.ts'
+import { emptyPaletteUsage } from '../src/shared/palette-usage.ts'
 import type { ExplorerProps, ExplorerService } from '../src/client/command-palette/SidebarFileTree.tsx'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -154,7 +155,9 @@ describe('file browser palette panel', () => {
       getSnapshot: () => ({ phase: 'ready', items: [{ workspaceId: 'other', title: 'Other', displayTitle: 'Other', path: '/other project', sessionIds: [] }] }),
       subscribe: () => () => {}, isConnected: () => connected, createNewSession, openRecentSession: vi.fn(async () => {}),
     } as unknown as WorkspaceAdapter
-    const off = registerFileBrowser(ctx, palette, workspaces)
+    const usageRecord = vi.fn()
+    const usage: WorkspaceUsageSource = { getSnapshot: () => emptyPaletteUsage(), record: usageRecord, subscribe: () => () => {} }
+    const off = registerFileBrowser(ctx, palette, workspaces, usage)
     const container = document.createElement('div'); document.body.append(container)
     const root = createRoot(container)
     let exit: (() => void) | undefined
@@ -173,6 +176,8 @@ describe('file browser palette panel', () => {
       expect(createNewSession).toHaveBeenLastCalledWith('other', executeArgs.signal)
       expect(await workspaceActions[1]!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(workspaces.openRecentSession).toHaveBeenLastCalledWith('other', executeArgs.signal)
+      expect(usageRecord).toHaveBeenCalledTimes(2)
+      usageRecord.mockClear()
       expect(call).not.toHaveBeenCalled()
       // Creating a session leaves focus to the host; a reference insertion hands
       // the keyboard back to the composer so the caret lands after the chip
@@ -187,12 +192,17 @@ describe('file browser palette panel', () => {
       expect(inputActions.focus).toHaveBeenCalledTimes(2)
       expect(inputActions.insertReference).toHaveBeenLastCalledWith({ source: 'reference', ref: '@"/other project/',
         label: 'Other/', appearance: 'folder', clipboardText: '@"/other project/' }, span)
+      expect(usageRecord).toHaveBeenCalledTimes(2)
+      usageRecord.mockClear()
       key = 'changed'
       expect(await workspaceActions[3]!.execute(executeArgs)).toMatchObject({ kind: 'failed' })
       expect(await workspaceActions[2]!.execute(executeArgs)).toMatchObject({ kind: 'failed' })
+      expect(usageRecord).not.toHaveBeenCalled()
       expect(inputActions.focus).toHaveBeenCalledTimes(2) // failed insertions never steal the keyboard
       key = 'original'; inputActions.insertReference.mockClear()
       expect(await picker.accept('other' as ItemId, executeArgs)).toEqual({ kind: 'stay' })
+      expect(usageRecord).toHaveBeenCalledExactlyOnceWith('other')
+      usageRecord.mockClear()
       const render = () => root.render(panel.render())
       unsubscribe = panel.subscribe(render)
       await act(async () => render())
@@ -218,6 +228,8 @@ describe('file browser palette panel', () => {
       expect(await rootWorkspaceAction.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(inputActions.insertReference).toHaveBeenLastCalledWith({ source: 'reference', ref: workspaceRef,
         label: 'Other', appearance: 'folder', clipboardText: workspaceRef }, span)
+      expect(usageRecord).toHaveBeenCalledTimes(2)
+      usageRecord.mockClear()
       expect(close).not.toHaveBeenCalled() // The palette closes Actions returning completed.
       inputActions.insertReference.mockClear(); close.mockClear()
 
@@ -228,11 +240,14 @@ describe('file browser palette panel', () => {
       expect(await panel.getActions!().find(action => action.id === 'insert-reference')!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(inputActions.insertReference).toHaveBeenLastCalledWith({ source: 'reference', ref: '@"/other project/src/',
         label: 'src/', appearance: 'folder', clipboardText: '@"/other project/src/' }, span)
+      expect(usageRecord).toHaveBeenCalledExactlyOnceWith('other')
+      usageRecord.mockClear()
       inputActions.insertReference.mockClear()
       await accept()
       expect(explorer.accept).toHaveBeenCalledOnce() // Directory Enter delegates through picker.bind, never inserts.
       expect(explorer.props().picker.selectedPath).toBe('/other project/src')
       expect(inputActions.insertReference).not.toHaveBeenCalled()
+      expect(usageRecord).not.toHaveBeenCalled()
       await select('a.ts')
       expect(container.querySelector('[data-stage=tree]')).not.toBeNull()
       expect(container.querySelector('[data-stage=preview]')).toBeNull()
@@ -250,10 +265,13 @@ describe('file browser palette panel', () => {
       await act(async () => { expect(await actions[5]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
       expect(container.querySelector('section[data-file-preview]')).not.toBeNull()
       expect(panel.getActions!()[5]!.status?.checked).toBe(true)
+      expect(usageRecord).not.toHaveBeenCalled()
       expect(await actions[0]!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(createNewSession).toHaveBeenLastCalledWith('other', executeArgs.signal) // File actions use its parent workspace.
       expect(await actions[1]!.execute(executeArgs)).toEqual({ kind: 'completed' })
       expect(workspaces.openRecentSession).toHaveBeenLastCalledWith('other', executeArgs.signal)
+      expect(usageRecord).toHaveBeenCalledTimes(2)
+      usageRecord.mockClear()
       connected = false
       expect(await actions[0]!.execute(executeArgs)).toEqual({ kind: 'failed', message: browserZh.disconnected })
       connected = true
@@ -262,6 +280,7 @@ describe('file browser palette panel', () => {
       const cancellation = new AbortController()
       createNewSession.mockImplementationOnce(async () => { cancellation.abort() })
       expect(await actions[0]!.execute({ ...executeArgs, signal: cancellation.signal })).toEqual({ kind: 'cancelled' })
+      expect(usageRecord).not.toHaveBeenCalled()
       expect(container.querySelector('input[type=checkbox]')).toBeNull()
       expect(container.querySelector('[data-mock-path="/other project/.env"]')).toBeNull()
       expect(actions[4]).toMatchObject({ title: browserZh.hidden,
@@ -275,6 +294,7 @@ describe('file browser palette panel', () => {
       await act(async () => { expect(await panel.getActions!()[4]!.execute(executeArgs)).toEqual({ kind: 'stay' }) })
       expect(panel.getActions!()[4]!.status?.checked).toBe(false)
       expect(container.querySelector('[data-mock-path="/other project/.env"]')).toBeNull()
+      expect(usageRecord).not.toHaveBeenCalled()
       const aborted = new AbortController(); aborted.abort()
       expect(await panel.getActions!()[4]!.execute({ ...executeArgs, signal: aborted.signal })).toEqual({ kind: 'cancelled' })
       expect(panel.getActions!()[4]!.status?.checked).toBe(false)
@@ -290,6 +310,7 @@ describe('file browser palette panel', () => {
       await accept() // The palette routes Enter to the panel accept handler.
       expect(inputActions.insertReference).toHaveBeenCalledOnce()
       expect(inputActions.insertReference).toHaveBeenCalledWith({ source: 'reference', ref: '@"/other project/a.ts"', label: 'a.ts', appearance: 'file', clipboardText: '@"/other project/a.ts"' }, span)
+      expect(usageRecord).toHaveBeenCalledExactlyOnceWith('other')
       expect(close).toHaveBeenCalledOnce()
       expect(openPanelActions).not.toHaveBeenCalled()
 

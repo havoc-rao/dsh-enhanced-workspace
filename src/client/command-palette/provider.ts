@@ -1,6 +1,11 @@
 // Runtime collaboration uses the optional service; palette imports are erased.
 import { basename } from '../git-model.ts';
 import type { CommandId, Disposer, ItemId, PaletteService, Picker, PickerId } from '@deepseek-ai/dsh-client-ui-command-palette/core';
+import {
+  paletteUsageLastUsed,
+  paletteUsageScore,
+  type PaletteUsageSnapshot,
+} from '../../shared/palette-usage.ts';
 
 export interface WorkspaceRecord {
   readonly workspaceId: string;
@@ -29,6 +34,13 @@ export interface WorkspaceCopy {
   commandTitle: string; category: string; pickerTitle: string; placeholder: string;
   emptyText: string; noResultsText: string; unavailable: string; missing: string;
   disconnected: string; defaultName: string;
+  recentSection: string; resultsSection: string;
+}
+/** Optional ranking history owned by the palette installation. */
+export interface WorkspaceUsageSource {
+  getSnapshot(): PaletteUsageSnapshot;
+  record(workspaceId: string): void;
+  subscribe(listener: () => void): Disposer;
 }
 /** Stable domain tag shared by every workspace command; titles never include the tag. */
 export const workspaceTag = {
@@ -52,6 +64,7 @@ export const defaultWorkspaceCopy: WorkspaceCopy = {
   placeholder: '搜索工作区名称或路径…', emptyText: '尚无工作区', noResultsText: '没有匹配的工作区',
   unavailable: '工作区列表尚未就绪', missing: '该工作区已不存在',
   disconnected: '连接已断开', defaultName: '默认工作区',
+  recentSection: '最近使用', resultsSection: '工作区结果',
 };
 export const WORKSPACE_PICKER_ID = 'workspaces.find' as PickerId;
 export const WORKSPACE_COMMAND_ID = 'workspaces.find' as CommandId;
@@ -81,7 +94,8 @@ function score(record: WorkspaceRecord, tokens: readonly string[]): number | nul
 }
 
 export function createWorkspacePicker<C = unknown>(adapter: WorkspaceAdapter,
-  copy: () => WorkspaceCopy = () => defaultWorkspaceCopy): Picker<C> {
+  copy: () => WorkspaceCopy = () => defaultWorkspaceCopy,
+  usage?: WorkspaceUsageSource): Picker<C> {
   return {
     id: WORKSPACE_PICKER_ID,
     queryMode: 'local',
@@ -98,19 +112,48 @@ export function createWorkspacePicker<C = unknown>(adapter: WorkspaceAdapter,
       const normalized = normalize(query);
       const tokens = normalized ? normalized.split(' ') : [];
       const current = adapter.getCurrentSessionId();
+      const usageSnapshot = usage?.getSnapshot();
+      const usageNow = Date.now();
       const ranked = snapshot.items.flatMap((record, index) => {
         const value = score(record, tokens);
         return value === null ? [] : [{ record, index, score: value,
-          current: current !== undefined && record.sessionIds.includes(current) }];
+          current: current !== undefined && record.sessionIds.includes(current),
+          usage: usageSnapshot === undefined ? 0 : paletteUsageScore(usageSnapshot, record.workspaceId, usageNow),
+          lastUsedAt: usageSnapshot === undefined ? 0 : paletteUsageLastUsed(usageSnapshot, record.workspaceId) }];
       });
-      // Empty query prefers current; queried results prefer relevance. Ties retain host order.
-      ranked.sort((a, b) => (tokens.length ? a.score - b.score : Number(b.current) - Number(a.current))
-        || a.index - b.index || a.record.workspaceId.localeCompare(b.record.workspaceId));
       // Invalid bounds never accidentally expose an unbounded catalogue.
       const bound = Number.isFinite(limit) ? Math.max(0, Math.floor(limit)) : 0;
-      return { items: ranked.slice(0, bound).map(({ record }) => ({
+      let ordered = ranked;
+      let sectionFor: ((position: number) => string) | undefined;
+      if (tokens.length > 0) {
+        // Explicit search intent wins: relevance first, history only breaks ties.
+        ordered = ranked.sort((a, b) => a.score - b.score || b.usage - a.usage
+          || b.lastUsedAt - a.lastUsedAt || a.index - b.index
+          || a.record.workspaceId.localeCompare(b.record.workspaceId));
+      } else {
+        // Empty query: recent operations first, then the current workspace,
+        // then the Host catalogue order. Ties in the rest keep Host order.
+        const recent = ranked.filter(item => item.usage > 0)
+          .sort((a, b) => b.lastUsedAt - a.lastUsedAt || b.usage - a.usage
+            || a.index - b.index || a.record.workspaceId.localeCompare(b.record.workspaceId))
+          .slice(0, 5);
+        const recentIndexes = new Set(recent.map(item => item.index));
+        const rest = ranked.filter(item => !recentIndexes.has(item.index))
+          .sort((a, b) => Number(b.current) - Number(a.current)
+            || a.index - b.index || a.record.workspaceId.localeCompare(b.record.workspaceId));
+        ordered = [...recent, ...rest];
+        if (recent.length > 0) {
+          const text = copy();
+          const recentCount = recent.length;
+          const recentLabel = text.recentSection || defaultWorkspaceCopy.recentSection;
+          const resultsLabel = text.resultsSection || defaultWorkspaceCopy.resultsSection;
+          sectionFor = position => position < recentCount ? recentLabel : resultsLabel;
+        }
+      }
+      return { items: ordered.slice(0, bound).map(({ record }, position) => ({
         id: record.workspaceId as ItemId, label: record.displayTitle, detail: record.path,
         iconId: 'workspace',
+        ...(sectionFor === undefined ? {} : { section: sectionFor(position) }),
       })), hasMore: ranked.length > bound };
     },
     accept: async (id, { signal }) => {
@@ -124,7 +167,9 @@ export function createWorkspacePicker<C = unknown>(adapter: WorkspaceAdapter,
       try {
         await adapter.createNewSession(record.workspaceId, signal);
         // Cancellation never rolls back a session already created on the host.
-        return signal.aborted ? { kind: 'cancelled' } : { kind: 'completed' };
+        if (signal.aborted) return { kind: 'cancelled' };
+        usage?.record(record.workspaceId);
+        return { kind: 'completed' };
       } catch (error: unknown) {
         console.warn('dsh-enhanced-workspace: create session failed',
           { workspaceId: record.workspaceId, path: record.path }, error);
@@ -132,15 +177,20 @@ export function createWorkspacePicker<C = unknown>(adapter: WorkspaceAdapter,
         return { kind: 'failed', message: error instanceof Error ? error.message : String(error) };
       }
     },
-    subscribeInvalidation: listener => adapter.subscribe(listener),
+    subscribeInvalidation: listener => {
+      const offAdapter = adapter.subscribe(listener);
+      const offUsage = usage?.subscribe(listener);
+      return () => { try { offAdapter(); } finally { offUsage?.(); } };
+    },
   };
 }
 
 export function registerWorkspaceProvider<C = unknown>(
   palette: Pick<PaletteService<C>, 'registerCommand' | 'registerPicker'>,
   adapter: WorkspaceAdapter, copy: () => WorkspaceCopy = () => defaultWorkspaceCopy,
+  usage?: WorkspaceUsageSource,
 ): Disposer {
-  const removePicker = palette.registerPicker(createWorkspacePicker<C>(adapter, copy));
+  const removePicker = palette.registerPicker(createWorkspacePicker<C>(adapter, copy, usage));
   let removeCommand: Disposer;
   try {
     removeCommand = palette.registerCommand({

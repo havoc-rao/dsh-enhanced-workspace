@@ -218,6 +218,9 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `ctx.get('layout')` / `ctx.slots`（layout 包不是本仓库直接依赖）。不要改成
   `shell.overlay` 或修改 DSH 源码。设计见
   `docs/plan/2026-12-17-recents-full-panel-design.md`。
+- Cmd 工作区选择器的使用历史：按 Workspace ID 记录成功操作（进入文件浏览、新建/打开会话、插入工作区或路径引用、复制路径；文件浏览面板内的插入/复制按其所属工作区计数），不记录搜索、移动选中、视图开关、失败或取消。历史存于 Host 的
+  `~/.dsh/storages/dsh-enhanced-workspace-palette-usage.json`，经插件 RPC
+  `palette-usage/load` / `palette-usage/record` 读写；30 天窗口、7 天半衰期、最多 200 条，旧 Host 缺端点时只在内存降级，不写 localStorage。空查询先列最近使用（最多 5 条，`PickerItem.section` 分组）再列当前工作区与宿主顺序；有查询词时先按匹配分，仅用历史打破同分。面板打开期间的历史更新延迟到关闭后提交，避免 `stay` 动作（如复制路径）让列表跳动；`load` 完成或面板关闭时提交。旧版 CMD 不支持 `section` 时仍按排序生效但不显示分组。
 - 默认工作区兼容：`ForestView.defaultWorkspaceLabel` 走官方
   `workspaceDisplayTitle` 折叠（树行 / 最近使用 / 全部工作区 / 仓库分组 /
   搜索 / 重命名预填）；未分类桶标签由 `ForestView.ungroupedLabel` 注入（zh

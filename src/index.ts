@@ -66,6 +66,12 @@ import { ApprovalStatusSource } from './host/approval-status.ts'
 import { APPROVAL_PENDING_ENDPOINT } from './shared/approval-status.ts'
 import { prepareWorkSessionDirectory } from './host/work-session.ts'
 import { WORK_SESSION_ENDPOINT, type WorkSessionPrepareRequest } from './shared/work-session.ts'
+import {
+  PALETTE_USAGE_LOAD_ENDPOINT,
+  PALETTE_USAGE_RECORD_ENDPOINT,
+  isPaletteUsageId,
+} from './shared/palette-usage.ts'
+import { createPaletteUsageFile, paletteUsageFilePath } from './host/palette-usage.ts'
 
 /** Cordis plugin name (the cordis.patch.yml row references the package name). */
 export const name = 'dsh-enhanced-workspace'
@@ -98,6 +104,9 @@ export function apply(ctx: Context): void {
     ctx.logger.warn('dsh-enhanced-workspace: no Connection service; durable envelope persistence disabled')
     return
   }
+  // Workspace usage history is Host-owned and separate from the view-state
+  // envelope. One store instance serializes read-modify-write requests.
+  const paletteUsage = createPaletteUsageFile(paletteUsageFilePath(resolveDshHome()))
   // Live open-approval ledger: `approval/asked` → `approval/decided` audit
   // events off the session/event firehose. Registered before the channel so
   // the first poll already sees every ask that happened since mount.
@@ -276,6 +285,45 @@ export function apply(ctx: Context): void {
           ok: true,
           value: { asks: approvalStatus.snapshot() },
         } as const
+      }
+      if (endpoint === PALETTE_USAGE_LOAD_ENDPOINT) {
+        try {
+          return { ok: true, value: await paletteUsage.load() } as const
+        } catch (error) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: `dsh-enhanced-workspace: palette usage load failed: ${String(error)}`,
+              details: {},
+            },
+          } as const
+        }
+      }
+      if (endpoint === PALETTE_USAGE_RECORD_ENDPOINT) {
+        const id = (payload as { id?: unknown } | null | undefined)?.id
+        if (!isPaletteUsageId(id)) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: 'dsh-enhanced-workspace: palette-usage/record expects { id: string }',
+              details: {},
+            },
+          } as const
+        }
+        try {
+          return { ok: true, value: await paletteUsage.record(id) } as const
+        } catch (error) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: `dsh-enhanced-workspace: palette usage record failed: ${String(error)}`,
+              details: {},
+            },
+          } as const
+        }
       }
       return {
         ok: false,
