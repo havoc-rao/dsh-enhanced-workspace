@@ -66,6 +66,7 @@
 }
 
 .title {
+  position: relative;
   display: flex;
   gap: 10px;
   font-weight: 600;
@@ -80,9 +81,20 @@
   font: inherit;
   white-space: nowrap;
 }
+.title button {
+  transition: color 120ms ease;
+}
 .title button[aria-pressed='true'] {
   color: inherit;
-  box-shadow: inset 0 -2px currentColor;
+}
+.titleIndicator {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: currentColor;
+  pointer-events: none;
+  transition: transform 160ms var(--ds-ease-in-out, ease-in-out), width 160ms var(--ds-ease-in-out, ease-in-out);
 }
 .chatActions {
   display: flex;
@@ -757,6 +769,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .titleIndicator {
+    transition: none;
+  }
   .sessionTodoLetters,
   .sessionTodoConfirm,
   .sessionTodoCheckHalo,

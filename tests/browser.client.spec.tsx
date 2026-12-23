@@ -3461,6 +3461,26 @@ describe('hover cards (built-in ui-workspace parity)', () => {
 describe('default workspace compatibility', () => {
   const defaultWorkspace = (sessionIds: string[] = []): WorkspaceView => workspace('w-default', 'default-workspace', sessionIds)
 
+  it('slides the shared header indicator to the active tab', async () => {
+    await renderBrowser()
+    const title = container.querySelector<HTMLElement>(`.${css.title}`)!
+    const [workspacesTab, chatsTab] = [...title.querySelectorAll<HTMLButtonElement>('button')]
+    Object.defineProperty(workspacesTab, 'offsetLeft', { configurable: true, value: 0 })
+    Object.defineProperty(workspacesTab, 'offsetWidth', { configurable: true, value: 42 })
+    Object.defineProperty(chatsTab, 'offsetLeft', { configurable: true, value: 52 })
+    Object.defineProperty(chatsTab, 'offsetWidth', { configurable: true, value: 28 })
+    const indicator = () => title.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="scope-indicator"]')!
+    // jsdom has no layout, so the mount measurement was 0×0; the tab switch
+    // re-measures against the stubbed boxes.
+    click(chatsTab!)
+    expect(indicator().getAttribute('aria-hidden')).toBe('true')
+    expect(indicator().style.transform).toBe('translateX(52px)')
+    expect(indicator().style.width).toBe('28px')
+    click(workspacesTab!)
+    expect(indicator().style.transform).toBe('translateX(0px)')
+    expect(indicator().style.width).toBe('42px')
+  })
+
   it('uses the existing default workspace for chats even before a work root is saved', async () => {
     workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace(['s1'])] }
     sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }

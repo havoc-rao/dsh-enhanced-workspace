@@ -32,7 +32,7 @@
  * @module dsh-enhanced-workspace/client/Browser
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {
   IconArchiveOutlineRegular,
   IconBranchOutlineRegular,
@@ -542,6 +542,41 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const [projectQuery, setProjectQuery] = useState('')
   const [chats, setChats] = useState(false)
   const [chatQuery, setChatQuery] = useState('')
+  // The header tab underline is one shared bar measured against the active
+  // button, so switching tabs slides it instead of repainting two box-shadows.
+  const titleRef = useRef<HTMLDivElement | null>(null)
+  const workspacesTabRef = useRef<HTMLButtonElement | null>(null)
+  const chatsTabRef = useRef<HTMLButtonElement | null>(null)
+  const [tabIndicator, setTabIndicator] = useState<{ left: number; width: number } | null>(null)
+  const activeTab = chats ? 1 : 0
+  useLayoutEffect(() => {
+    if (!wide) {
+      // The header unmounts in the rail; drop the measurement so the next
+      // expand paints the bar at its tab instead of sliding in from stale
+      // geometry.
+      setTabIndicator(null)
+      return
+    }
+    const container = titleRef.current
+    const active = activeTab === 1 ? chatsTabRef.current : workspacesTabRef.current
+    if (!container || !active) return
+    const measure = () => {
+      const next = { left: active.offsetLeft, width: active.offsetWidth }
+      setTabIndicator(previous => (
+        previous && previous.left === next.left && previous.width === next.width ? previous : next
+      ))
+    }
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    // Font swaps and sidebar resizes can change the active label's box
+    // without a React render; keep the bar pinned to the real geometry.
+    const observer = new ResizeObserver(measure)
+    observer.observe(container)
+    for (const button of [workspacesTabRef.current, chatsTabRef.current]) {
+      if (button) observer.observe(button)
+    }
+    return () => observer.disconnect()
+  }, [wide, activeTab])
   const query = chats ? chatQuery : projectQuery
   const setQuery = chats ? setChatQuery : setProjectQuery
   const [creating, setCreating] = useState<'chat' | 'work' | null>(null)
@@ -1749,9 +1784,32 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       )}
       {wide && (
         <header className={css.header}>
-          <div className={css.title}>
-            <button type="button" aria-pressed={!chats} onClick={() => { setChats(false); setSearchOpen(false) }}>{t('workspaces')}</button>
-            <button type="button" aria-pressed={chats} data-dsh-enhanced-workspace="chats" onClick={() => { setChats(true); setSearchOpen(false) }}>{t('chats')}</button>
+          <div className={css.title} ref={titleRef}>
+            <button
+              ref={workspacesTabRef}
+              type="button"
+              aria-pressed={!chats}
+              onClick={() => { setChats(false); setSearchOpen(false) }}
+            >
+              {t('workspaces')}
+            </button>
+            <button
+              ref={chatsTabRef}
+              type="button"
+              aria-pressed={chats}
+              data-dsh-enhanced-workspace="chats"
+              onClick={() => { setChats(true); setSearchOpen(false) }}
+            >
+              {t('chats')}
+            </button>
+            {tabIndicator && (
+              <span
+                className={css.titleIndicator}
+                aria-hidden="true"
+                data-dsh-enhanced-workspace="scope-indicator"
+                style={{ transform: `translateX(${tabIndicator.left}px)`, width: tabIndicator.width }}
+              />
+            )}
           </div>
           <div className={css.headerActions}>
             {!chats && <Tooltip label={t('collapseEverything')} side="bottom" delayMs={500}>
