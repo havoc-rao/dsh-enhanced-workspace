@@ -404,6 +404,12 @@ export interface EnhancedWorkspaceInjected {
    * error when the connected DSH version has no relocation capability.
    */
   relocateWorkspace: (workspaceId: WorkspaceId, path: string, title?: string) => Promise<void>
+  /**
+   * Force-terminate the sessions a relocation refusal named as live or still
+   * running. The Host stops every activity family and releases live Agents;
+   * rejects when any session remains so the caller keeps its warning open.
+   */
+  killSessions: (sessionIds: readonly SessionId[]) => Promise<void>
   /** Delete only a Host Workspace registration; directory and Session logs remain. */
   deleteWorkspace: (workspaceId: WorkspaceId) => Promise<void>
   /** Reorder a Workspace in the durable registry display order (omitted anchor appends). */

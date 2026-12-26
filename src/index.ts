@@ -66,6 +66,12 @@ import { ApprovalStatusSource } from './host/approval-status.ts'
 import { APPROVAL_PENDING_ENDPOINT } from './shared/approval-status.ts'
 import { prepareWorkSessionDirectory } from './host/work-session.ts'
 import { WORK_SESSION_ENDPOINT, type WorkSessionPrepareRequest } from './shared/work-session.ts'
+import { SESSION_KILL_ENDPOINT, isSessionKillRequest } from './shared/session-kill.ts'
+import {
+  killWorkspaceSessions,
+  SessionKillUnsupportedError,
+  type SessionKillHostContext,
+} from './host/session-kill.ts'
 import {
   PALETTE_USAGE_LOAD_ENDPOINT,
   PALETTE_USAGE_RECORD_ENDPOINT,
@@ -268,6 +274,44 @@ export function apply(ctx: Context): void {
             error: {
               code: 'internal',
               message: `dsh-enhanced-workspace: work-session directory preparation failed: ${String(error)}`,
+              details: {},
+            },
+          } as const
+        }
+      }
+      if (endpoint === SESSION_KILL_ENDPOINT) {
+        if (!isSessionKillRequest(payload)) {
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: 'dsh-enhanced-workspace: workspace/kill-sessions expects { sessionIds: string[] }',
+              details: {},
+            },
+          } as const
+        }
+        try {
+          const value = await killWorkspaceSessions(
+            ctx as unknown as SessionKillHostContext,
+            payload.sessionIds,
+          )
+          return { ok: true, value } as const
+        } catch (error) {
+          if (error instanceof SessionKillUnsupportedError) {
+            return {
+              ok: false,
+              error: {
+                code: 'internal',
+                message: `dsh-enhanced-workspace: ${error.message}`,
+                details: { reason: 'unsupported' },
+              },
+            } as const
+          }
+          return {
+            ok: false,
+            error: {
+              code: 'internal',
+              message: `dsh-enhanced-workspace: session termination failed: ${String(error)}`,
               details: {},
             },
           } as const

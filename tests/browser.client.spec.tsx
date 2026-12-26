@@ -54,6 +54,7 @@ import { sessionMention, workspaceMention } from '../src/client/reference.ts'
 import { WORKSPACE_SEARCH_COMMAND_ID, workspaceSearchCommand } from '../src/client/search-hotkey.ts'
 import { expectStablePinnedDragLayout } from './pinned-drag-layout.ts'
 import { revealPaletteSession } from '../src/client/command-palette/navigation.ts'
+import { SessionKillError } from '../src/client/session-kill.ts'
 
 const W = (id: string): WorkspaceId => id as WorkspaceId
 
@@ -228,6 +229,7 @@ async function renderBrowser(
     unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     relocateWorkspace: vi.fn(async () => undefined),
+    killSessions: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),
     createWorkspace: vi.fn(async () => {
@@ -1331,6 +1333,116 @@ describe('enhanced workspace browser', () => {
     click(relocateConfirm()!)
     await act(async () => { await Promise.resolve() })
     expect(document.body.textContent).toContain(zh.relocateErrorActive)
+  })
+
+  it('opens a strong terminate confirmation for an active-session relocation refusal and restores the path draft on cancel', async () => {
+    const props = await renderBrowser()
+    const activeError = Object.assign(new Error('busy'), {
+      rpcError: {
+        code: 'workspace/relocation-active',
+        details: {
+          workspaceId: W('w-docs'),
+          sessions: [{ sessionId: 's7', live: true, activity: [{ kind: 'turn' }] }],
+        },
+      },
+    })
+    vi.mocked(props.relocateWorkspace).mockRejectedValueOnce(activeError)
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    const relocateInput = (): HTMLInputElement | undefined =>
+      [...document.body.querySelectorAll<HTMLInputElement>('input')]
+        .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    typeText(relocateInput()!, '/Users/havoc/projects/other-docs')
+    const relocateConfirm = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.relocateConfirm)
+    click(relocateConfirm!)
+    await act(async () => { await Promise.resolve() })
+
+    // The warning names the workspace and session, explains the loss, and
+    // replaces the path dialog rather than stacking another modal.
+    expect(document.body.textContent).toContain(zh.relocateKillTitle.replace('{name}', '文档'))
+    expect(document.body.textContent).toContain(zh.relocateKillDescription)
+    expect(document.body.textContent).toContain(zh.relocateKillWarning)
+    expect(document.body.textContent).toContain('README 整理')
+    expect(document.body.textContent).toContain(zh.relocateActivityTurn)
+    expect(relocateInput(), 'path input hidden while the warning is open').toBeUndefined()
+    expect(props.killSessions).not.toHaveBeenCalled()
+
+    // Cancel returns to the path dialog with the attempted draft intact.
+    const cancel = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.cancel)
+    click(cancel!)
+    await act(async () => { await Promise.resolve() })
+    expect(props.killSessions).not.toHaveBeenCalled()
+    expect(relocateInput()?.value).toBe('/Users/havoc/projects/other-docs')
+    expect(document.body.textContent).toContain(zh.relocateErrorActive)
+  })
+
+  it('terminates the named sessions on confirmation and retries the relocation', async () => {
+    const props = await renderBrowser()
+    const activeError = Object.assign(new Error('busy'), {
+      rpcError: {
+        code: 'workspace/relocation-active',
+        details: {
+          workspaceId: W('w-docs'),
+          sessions: [{ sessionId: 's7', live: true, activity: [{ kind: 'job' }] }],
+        },
+      },
+    })
+    vi.mocked(props.relocateWorkspace).mockRejectedValueOnce(activeError)
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    const relocateInput = [...document.body.querySelectorAll<HTMLInputElement>('input')]
+      .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    typeText(relocateInput!, '/Users/havoc/projects/other-docs')
+    click([...document.body.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.relocateConfirm)!)
+    await act(async () => { await Promise.resolve() })
+
+    const killConfirm = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.relocateKillConfirm)
+    expect(killConfirm, 'destructive confirm button').toBeDefined()
+    click(killConfirm!)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+
+    expect(props.killSessions).toHaveBeenCalledTimes(1)
+    expect(props.killSessions).toHaveBeenCalledWith(['s7'])
+    expect(props.relocateWorkspace).toHaveBeenCalledTimes(2)
+    expect(props.relocateWorkspace).toHaveBeenLastCalledWith(
+      W('w-docs'), '/Users/havoc/projects/other-docs', 'other-docs',
+    )
+    expect(document.querySelector('[role="dialog"]'), 'both dialogs close after migration').toBeNull()
+  })
+
+  it('keeps the warning open and names the sessions that could not be terminated', async () => {
+    const props = await renderBrowser()
+    vi.mocked(props.relocateWorkspace).mockRejectedValueOnce(Object.assign(new Error('busy'), {
+      rpcError: {
+        code: 'workspace/relocation-active',
+        details: {
+          workspaceId: W('w-docs'),
+          sessions: [{ sessionId: 's7', live: true, activity: [] }],
+        },
+      },
+    }))
+    vi.mocked(props.killSessions).mockRejectedValueOnce(new SessionKillError([
+      { sessionId: 's7', reason: 'live' },
+    ]))
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    const relocateInput = [...document.body.querySelectorAll<HTMLInputElement>('input')]
+      .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    typeText(relocateInput!, '/Users/havoc/projects/other-docs')
+    click([...document.body.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.relocateConfirm)!)
+    await act(async () => { await Promise.resolve() })
+    click([...document.body.querySelectorAll<HTMLButtonElement>('button')]
+      .find(button => button.textContent === zh.relocateKillConfirm)!)
+    await act(async () => { await Promise.resolve() })
+
+    expect(document.body.textContent).toContain(zh.relocateKillFailed.replace('{names}', 'README 整理'))
+    expect(props.relocateWorkspace).toHaveBeenCalledTimes(1)
+    expect(document.body.textContent).toContain(zh.relocateKillTitle.replace('{name}', '文档'))
   })
 
   it('renders five ordinary recent workspace rows with a section total, expandable and without per-row counts', async () => {

@@ -185,7 +185,17 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `relocateWorkspace` 调用新宿主的 `ctx.workspaces.relocate`；旧宿主没有该
   方法时抛 `WorkspaceRelocateUnavailableError` 并提示升级。目标路径/同名冲突
   在客户端先校验，宿主拒绝码（活动会话、路径已存在、跨卷等）映射为本地文案。
-  实际目录 mv + DSH session 迁移、活动会话拒绝与回滚由宿主
+  宿主以 `workspace/relocation-active`（details 含 sessionId / live / activity）
+  拒绝时，路径输入框切换为强提醒确认（`RelocateKillDialog`，列出会话与运行/打开
+  状态）；确认后经插件 Host 端点 `workspace/kill-sessions`
+  （`src/host/session-kill.ts`）先派发 `workspace/session-stop` 停止
+  turn/subagent/job/schedule，再经公开的临时 AgentFactory + `switchAgentFactory`
+  释放 live Agent（switch 先 dispose 旧 Agent，临时工厂返回同一句柄而不创建新
+  Agent；处置发生在 switch 内，抑制 `api-session/removed`，保留客户端会话行），
+  随后重试 `relocate`。取消确认会回到带原路径草稿的输入框；仍有会话
+  残留时确认框保持打开并列出剩余会话。DSH 没有公开的关闭会话 RPC，该端点只用
+  公开服务与事件，不改 DSH 源码；旧宿主缺 switch API 时返回 unsupported 并提示
+  升级。实际目录 mv + DSH session 迁移、活动会话拒绝与回滚由宿主
   `workspaceRegistry.relocate` 完成；外部 agy 等第三方会话不迁移。
 - 完整最近使用列表：recents 标题栏的展开全部按钮（`IconFlatListOutlineRegular` 列表图标）
   （`data-dsh-enhanced-workspace="recents-more"`，仅在活跃工作区数大于侧栏显示

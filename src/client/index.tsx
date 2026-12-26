@@ -76,6 +76,7 @@ import { createEnhancedWorkspaceStore } from './store.ts'
 import { createSharedViewState } from './view-state.ts'
 import { createWorkspaceTerminalSource } from './workspace-terminals.tsx'
 import { relocateWorkspaceThroughService } from './workspace-relocate.ts'
+import { createSessionKiller } from './session-kill.ts'
 
 export type { EnhancedWorkspaceBrowserProps, EnhancedWorkspaceInjected } from './contract.ts'
 export type { EnhancedWorkspaceKey } from './locales.ts'
@@ -278,6 +279,9 @@ export function apply(ctx: ClientContext): void {
   const prepareWorkSessionDirectory = createWorkSessionDirectoryPreparer(
     () => ctx.get('connection') as ConnectionHandle | undefined,
   )
+  const killSessions = createSessionKiller(
+    () => ctx.get('connection') as ConnectionHandle | undefined,
+  )
   // Remote-mirror git markers: the browser half fetches the dsh-remote
   // endpoint directly (same origin); the source owns the per-path memo/TTL
   // and the silent-degrade posture.
@@ -384,6 +388,17 @@ export function apply(ctx: ClientContext): void {
     renameWorkspace: async (workspaceId, title) => { await ctx.workspaces.rename(workspaceId, title) },
     relocateWorkspace: async (workspaceId, path, title) => {
       await relocateWorkspaceThroughService(ctx.workspaces, workspaceId, path, title)
+    },
+    killSessions: async (sessionIds) => {
+      await killSessions(sessionIds)
+      // Reconcile the session list after the Host released Agents. The public
+      // switch path suppresses the removal frame, so this is normally a no-op;
+      // a compatibility Host that emitted one needs a second refresh to clear
+      // the recorded removal mutation.
+      await ctx.sessions.refresh()
+      if (sessionIds.some(sessionId => ctx.sessions.list.getSnapshot().byId[sessionId] === undefined)) {
+        await ctx.sessions.refresh()
+      }
     },
     deleteWorkspace: async (workspaceId) => { await ctx.workspaces.delete(workspaceId) },
     insertWorkspaceBefore: async (workspaceId, beforeWorkspaceId) => {

@@ -7,6 +7,7 @@
  */
 
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
 /** The connected DSH client workspace service has no `relocate` verb. */
 export class WorkspaceRelocateUnavailableError extends Error {
@@ -23,6 +24,57 @@ export interface RelocatableWorkspaceService {
     path: string,
     options?: { readonly title?: string },
   ) => Promise<unknown>
+}
+
+/** One running-work family reported by the Host's relocation refusal. */
+export interface RelocationActivity {
+  /** Stable activity family (`turn`, `subagent`, `job`, `schedule`, or a future kind). */
+  readonly kind: string
+}
+
+/** One session the Host named as blocking a relocation. */
+export interface RelocationActiveSession {
+  readonly sessionId: SessionId
+  /** Whether the Host still has a live Agent for the session. */
+  readonly live: boolean
+  /** Running-work families reported for the session. */
+  readonly activity: readonly RelocationActivity[]
+}
+
+/**
+ * Extract the blocking sessions from a `workspace/relocation-active` refusal.
+ * Older Hosts or other failures carry no usable details and yield an empty
+ * list, so callers fall back to the plain error copy.
+ * @param error - rejection from the injected relocate action.
+ * @returns blocking session descriptors in Host order.
+ */
+export function relocationActiveSessions(error: unknown): readonly RelocationActiveSession[] {
+  const rpcError = (error as {
+    readonly rpcError?: { readonly code?: unknown; readonly details?: unknown }
+  } | null)?.rpcError
+  if (rpcError?.code !== 'workspace/relocation-active') return []
+  const details = rpcError.details
+  if (typeof details !== 'object' || details === null) return []
+  const rawSessions = (details as { readonly sessions?: unknown }).sessions
+  if (!Array.isArray(rawSessions)) return []
+  const sessions: RelocationActiveSession[] = []
+  for (const raw of rawSessions) {
+    if (typeof raw !== 'object' || raw === null) continue
+    const sessionId = (raw as { readonly sessionId?: unknown }).sessionId
+    if (typeof sessionId !== 'string' || sessionId.length === 0) continue
+    const live = (raw as { readonly live?: unknown }).live === true
+    const rawActivity = (raw as { readonly activity?: unknown }).activity
+    const activity: RelocationActivity[] = []
+    if (Array.isArray(rawActivity)) {
+      for (const item of rawActivity) {
+        if (typeof item !== 'object' || item === null) continue
+        const kind = (item as { readonly kind?: unknown }).kind
+        if (typeof kind === 'string' && kind.length > 0) activity.push({ kind })
+      }
+    }
+    sessions.push({ sessionId: sessionId as SessionId, live, activity })
+  }
+  return sessions
 }
 
 /**

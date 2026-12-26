@@ -175,6 +175,7 @@ async function renderBrowser(probe: GitProbeResultJSON | null = PROBE, markers: 
     unarchiveSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     relocateWorkspace: vi.fn(async () => undefined),
+    killSessions: vi.fn(async () => undefined),
     deleteWorkspace: vi.fn(async () => undefined),
     insertWorkspaceBefore: vi.fn(async () => undefined),
     createWorkspace: createWorkspaceMock,
