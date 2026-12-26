@@ -2197,6 +2197,28 @@ describe('enhanced workspace browser', () => {
     act(() => { row.dispatchEvent(dragEvent('dragend', 0)) })
   })
 
+  it('paints the move-into drop state with the same accent strength as the insert border', () => {
+    const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
+    const ruleFor = (selector: string): string => {
+      const start = stylesheet.indexOf(selector)
+      expect(start, `${selector} rule exists`).toBeGreaterThanOrEqual(0)
+      return stylesheet.slice(start, stylesheet.indexOf('}', start) + 1)
+    }
+    const builtIn = ruleFor('.folderRow.dropOn,')
+    expect(builtIn, 'hover must not swallow the drop state').toContain('.folderRow.dropOn:hover')
+    expect(builtIn, 'selected rows keep the drop state').toContain('.folderRow.rowSelected.dropOn:hover')
+    expect(builtIn).toContain('background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff)')
+    expect(builtIn).toContain('box-shadow: inset 0 0 0 1.5px')
+    expect(builtIn, 'the plain hover fill would wash out the target').not.toContain('interactive-bg-hover-accent')
+
+    const framework = ruleFor(".region [role='treeitem'][class*='rowDropOn'],")
+    expect(framework, 'selected+current framework rows keep the drop state').toContain(
+      ".region [role='treeitem'][class*='rowDropOn'][class*='rowSelected'][class*='rowCurrent']:hover",
+    )
+    expect(framework).toContain('background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff)')
+    expect(framework).toContain('box-shadow: inset 0 0 0 1.5px')
+  })
+
   it('drags a workspace onto a folder row: the drop moves it into that folder (appended)', async () => {
     await renderBrowser()
     act(() => { instance.actions.createFolder(ROOT_FOLDER_ID, '产品组') })

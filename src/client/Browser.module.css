@@ -867,7 +867,11 @@
 /* Drag & drop indicators: a top/bottom accent line for anchor inserts, a
  * selection fill for folder targets ("move into"). All three keep the
  * row's own pill radius (--dsw-row-radius — the same corner the regular
- * hover fill draws), so a drop-target row never changes fillet. */
+ * hover fill draws), so a drop-target row never changes fillet.
+ * The "move into" target must read at the same strength as the insert
+ * line: a business-blue wash plus a full inset ring. Its selectors outrank
+ * (and follow) the row's hover / current / selected washes so none of them
+ * can swallow the drop state while the pointer is over the target. */
 .dropBefore,
 .dropAfter,
 .dropOn {
@@ -882,8 +886,35 @@
   box-shadow: inset 0 -2px 0 0 var(--dsw-alias-state-business-primary, #4c8dff);
 }
 
-.dropOn {
-  background: var(--dsw-alias-interactive-bg-hover-accent, rgba(128, 128, 128, 0.22));
+.folderRow.dropOn,
+.workspaceRow.dropOn,
+.folderRow.dropOn:hover,
+.workspaceRow.dropOn:hover,
+.folderRow.rowSelected.dropOn,
+.workspaceRow.rowSelected.dropOn,
+.folderRow.rowSelected.dropOn:hover,
+.workspaceRow.rowSelected.dropOn:hover,
+.folderRow.rowSelected.folderRowCurrent.dropOn,
+.workspaceRow.rowSelected.workspaceRowCurrent.dropOn,
+.folderRow.rowSelected.folderRowCurrent.dropOn:hover,
+.workspaceRow.rowSelected.workspaceRowCurrent.dropOn:hover {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 22%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 80%, transparent);
+}
+
+/* The fileTreeUi framework path paints its own hashed drop classes; keep the
+ * same accent contract there so both row providers preview "move into" with
+ * equal prominence (and beat the framework's selected+current hover rule). */
+.region [role='treeitem'][class*='rowDropOn'],
+.region [role='treeitem'][class*='rowDropOn']:hover,
+.region [role='treeitem'][class*='rowDropOn'][class*='rowSelected'],
+.region [role='treeitem'][class*='rowDropOn'][class*='rowSelected']:hover,
+.region [role='treeitem'][class*='rowDropOn'][class*='rowCurrent'],
+.region [role='treeitem'][class*='rowDropOn'][class*='rowCurrent']:hover,
+.region [role='treeitem'][class*='rowDropOn'][class*='rowSelected'][class*='rowCurrent'],
+.region [role='treeitem'][class*='rowDropOn'][class*='rowSelected'][class*='rowCurrent']:hover {
+  background-color: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 22%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--dsw-alias-state-business-primary, #4c8dff) 80%, transparent);
 }
 
 /* Row action menus and the plus button: revealed on row hover. */
