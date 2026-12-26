@@ -47,7 +47,7 @@ import { GIT_PROBE_ENDPOINT } from './shared/git.ts'
 import { AVAILABILITY_ENDPOINT } from './shared/availability.ts'
 import { probeMissingPaths } from './host/availability.ts'
 import { FILE_BROWSER_ENDPOINT, type BrowserRequest } from './shared/file-browser.ts'
-import { browseWorkspace, type BrowserRegistry } from './host/file-browser.ts'
+import { browseWorkspace, workspacePathOf, type BrowserRegistry } from './host/file-browser.ts'
 import {
   probeGitIndex,
   serializeGitRepoIndex,
@@ -244,9 +244,10 @@ export function apply(ctx: Context): void {
         // creates directories, so it must not accept an arbitrary absolute
         // path from a connected browser.
         const registry = ctx.get('workspaceRegistry' as never) as unknown as {
-          list(): readonly { readonly path: string }[]
+          list(): readonly { readonly path?: string; readonly defaultEnvironmentId?: string }[]
+          readonly environments?: { mainDirectory?(id: string): string }
         } | undefined
-        if (registry === undefined || !registry.list().some(workspace => workspace.path === request.root)) {
+        if (registry === undefined || !registry.list().some(workspace => workspacePathOf(registry, workspace) === request.root)) {
           return {
             ok: false,
             error: {
