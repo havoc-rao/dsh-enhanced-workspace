@@ -74,7 +74,7 @@ test.afterAll(async () => {
 /** Strip the first-run onboarding takeover that holds `#root` inert. */
 async function stripOnboarding(page: Page): Promise<void> {
   let clean = 0
-  for (let attempt = 0; attempt < 40 && clean < 3; attempt++) {
+  for (let attempt = 0; attempt < 40 && clean < 5; attempt++) {
     const remaining = await page.evaluate(() => {
       for (const root of document.querySelectorAll<HTMLElement>('[role="presentation"]')) root.remove()
       document.querySelector<HTMLElement>('[class*="onboardingOverlay"]')?.remove()
@@ -113,6 +113,7 @@ test('active-session relocation opens the terminate warning and completes after 
   await searchInput.fill(sourceName)
   const row = region.locator('[role="treeitem"]').filter({ hasText: sourceName }).first()
   await expect(row).toBeVisible({ timeout: 15_000 })
+  await stripOnboarding(page)
 
   // Row menu → Relocate workspace (match either locale's label).
   await row.hover()
@@ -121,24 +122,25 @@ test('active-session relocation opens the terminate warning and completes after 
   await expect(relocateItem).toBeVisible({ timeout: 10_000 })
   await relocateItem.click()
 
-  // Path dialog: fill the target, confirm.
-  const pathDialog = page.locator('[role="dialog"]').last()
-  await expect(pathDialog).toBeVisible({ timeout: 10_000 })
-  await pathDialog.locator('input').fill(TARGET_PATH)
-  await pathDialog.locator('button').last().click()
+  // Single window: path step → warning step → progress → done.
+  const dialog = page.locator('[role="dialog"]').last()
+  await expect(dialog).toBeVisible({ timeout: 10_000 })
+  await dialog.locator('input').fill(TARGET_PATH)
+  await dialog.locator('button').last().click()
 
-  // The Host refuses with relocation-active; the strong terminate warning
-  // replaces the path dialog and names the live session.
-  const killDialog = page.locator('[role="dialog"]').last()
-  await expect(killDialog).toContainText(/迁移.*前终止会话|Terminate sessions before relocating/, { timeout: 20_000 })
-  const killConfirm = killDialog.locator('button[class*="dangerAction"]')
+  // The Host refuses with relocation-active; the same window switches to the
+  // strong terminate warning and names the live session.
+  await expect(dialog).toContainText(/正在运行或打开|running or open/i, { timeout: 20_000 })
+  await expect(dialog.locator('ul li').first(), 'warning lists the blocking session').toBeVisible()
+  const killConfirm = dialog.getByRole('button', { name: /终止会话并迁移|Terminate and relocate/ })
   await expect(killConfirm).toBeVisible()
-  await expect(killConfirm).toContainText(/终止会话并迁移|Terminate and relocate/)
   await killConfirm.click()
 
-  // Kill + retry relocation: both dialogs close and the workspace row follows
-  // the new basename.
-  await expect(page.locator('[role="dialog"]')).toHaveCount(0, { timeout: 30_000 })
+  // Kill + retry relocation: the window advances to the done panel; Done
+  // closes it and the workspace row follows the new basename.
+  await expect(dialog).toContainText(/迁移完成|Relocation complete/i, { timeout: 30_000 })
+  await dialog.getByRole('button', { name: /^完成$|^Done$/ }).click()
+  await expect(page.locator('[role="dialog"]')).toHaveCount(0, { timeout: 10_000 })
   await searchInput.fill(targetName)
   const movedRow = region.locator('[role="treeitem"]').filter({ hasText: targetName }).first()
   await expect(movedRow).toBeVisible({ timeout: 20_000 })

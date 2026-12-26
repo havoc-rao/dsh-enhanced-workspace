@@ -76,8 +76,7 @@ import {
   type EnhancedWorkspaceGlobal,
 } from './contract.ts'
 import { workspaceSearchShortcutEntry } from './search-hotkey.ts'
-import { WorkspaceRelocateUnavailableError, relocationActiveSessions, workspaceNameFromPath, type RelocationActiveSession } from './workspace-relocate.ts'
-import { SessionKillError, SessionKillUnavailableError } from './session-kill.ts'
+import { WorkspaceRelocateUnavailableError, workspaceNameFromPath } from './workspace-relocate.ts'
 // Type-only (erased — never reaches the purity gate): the optional
 // fileTreeUi v2 client service provided by dsh-file-tree-ui (v2 = the
 // provider owns the tree FRAMEWORK — container/subtrees/guides/chevron
@@ -106,13 +105,12 @@ import {
   ConfirmDialog,
   InputDialog,
   MoveToDialog,
-  RelocateKillDialog,
   folderErrorMessage,
   type ConfirmDialogState,
   type InputDialogState,
   type MoveToDialogState,
-  type RelocateKillDialogState,
 } from './Dialogs.tsx'
+import { RelocateDialog } from './RelocateDialog.tsx'
 import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
 import { SessionFavoriteHeart, SessionTodoMark } from './SessionMarks.tsx'
@@ -140,6 +138,7 @@ import {
   orderDeltas,
   pendingInteractionOf,
   RECENT_GROUP_KEY_PREFIX,
+  recentGroupKey,
   REPO_GROUP_KEY_PREFIX,
   PINNED_GROUP_KEY_PREFIX,
   pinnedGroupKey,
@@ -505,36 +504,6 @@ function relocateErrorMessage(error: unknown, t: EnhancedWorkspaceBrowserProps['
     }
   }
   return error instanceof Error ? error.message : String(error)
-}
-
-/**
- * Localize the running-work/open state of one session named by a relocation
- * refusal: the live-Agent fact plus every reported activity family, without
- * repeating the same label twice.
- * @param session - blocking session descriptor from the Host.
- * @param t - the browser's locale seat.
- * @returns user-facing state label, e.g. "Open · Running".
- */
-function relocationActivityLabel(
-  session: RelocationActiveSession,
-  t: EnhancedWorkspaceBrowserProps['t'],
-): string {
-  const labels: string[] = []
-  const add = (label: string): void => {
-    if (!labels.includes(label)) labels.push(label)
-  }
-  if (session.live) add(t('relocateActivityLive'))
-  for (const activity of session.activity) {
-    switch (activity.kind) {
-      case 'turn': add(t('relocateActivityTurn')); break
-      case 'subagent': add(t('relocateActivitySubagent')); break
-      case 'job': add(t('relocateActivityJob')); break
-      case 'schedule': add(t('relocateActivitySchedule')); break
-      default: add(t('relocateActivityUnknown')); break
-    }
-  }
-  if (labels.length === 0) add(t('relocateActivityUnknown'))
-  return labels.join(' · ')
 }
 
 /**
@@ -1511,17 +1480,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   interface FolderDeleteTarget extends ConfirmDialogState { folderId: FolderId }
   interface FolderMoveTarget extends MoveToDialogState { folderId: FolderId }
   interface WorkspaceRenameTarget extends InputDialogState { workspaceId: WorkspaceId }
-  interface WorkspaceRelocateTarget extends InputDialogState { workspaceId: WorkspaceId }
-  interface WorkspaceRelocateKillTarget {
+  interface WorkspaceRelocateTarget {
     workspaceId: WorkspaceId
-    /** The attempted target path, kept so cancel restores the input draft. */
-    path: string
-    /** Derived workspace title for the attempted target path. */
-    title: string
-    /** Sessions the Host named as live or still running. */
-    sessions: readonly RelocationActiveSession[]
-    error: string | null
-    busy: boolean
+    /** Current display title shown in the dialog header. */
+    workspaceTitle: string
+    /** Current workspace directory shown as the source path. */
+    currentPath: string
   }
   interface WorkspaceDeleteTarget extends ConfirmDialogState { workspaceId: WorkspaceId }
   interface WorkspaceMoveTarget extends MoveToDialogState { workspaceId: WorkspaceId }
@@ -1533,8 +1497,6 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const [moveFolderTarget, setMoveFolderTarget] = useState<FolderMoveTarget | null>(null)
   const [renameWorkspaceTarget, setRenameWorkspaceTarget] = useState<WorkspaceRenameTarget | null>(null)
   const [relocateWorkspaceTarget, setRelocateWorkspaceTarget] = useState<WorkspaceRelocateTarget | null>(null)
-  const [relocateKillTarget, setRelocateKillTarget] = useState<WorkspaceRelocateKillTarget | null>(null)
-  const relocateKillInFlight = useRef(false)
   const [deleteWorkspaceTarget, setDeleteWorkspaceTarget] = useState<WorkspaceDeleteTarget | null>(null)
   const [moveWorkspaceTarget, setMoveWorkspaceTarget] = useState<WorkspaceMoveTarget | null>(null)
   const [renameSessionTarget, setRenameSessionTarget] = useState<SessionRenameTarget | null>(null)
@@ -1651,113 +1613,45 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const sessionTitleOf = (sessionId: SessionId): string =>
     sessions.byId[sessionId]?.displayTitle ?? sessionId
 
-  /** Current workspace title for the warning heading (falls back to the target leaf). */
-  const workspaceTitleOf = (workspaceId: WorkspaceId, path: string): string =>
-    workspaces.items.find(item => item.workspaceId === workspaceId)?.title
-    ?? workspaceNameFromPath(path)
-    ?? path
+  /** Current workspace title for the relocation dialog header. */
+  const workspaceTitleOf = (workspaceId: WorkspaceId, path: string): string => {
+    const workspace = workspaces.items.find(item => item.workspaceId === workspaceId)
+    return workspace === undefined
+      ? workspaceNameFromPath(path) ?? path
+      : workspaceDisplayTitle(workspace.title, t('defaultWorkspaceName'))
+  }
 
-  /** Localize a forced-termination failure for the warning dialog. */
-  const killSessionsErrorMessage = (error: unknown): string => {
-    if (error instanceof SessionKillUnavailableError) return t('relocateKillUnsupported')
-    if (error instanceof SessionKillError) {
-      const names = error.remaining
-        .map(item => sessionTitleOf(item.sessionId as SessionId))
-        .join(t('relocateKillListSeparator'))
-      return t('relocateKillFailed', { names })
+  /**
+   * Reveal the relocated workspace: clear filters, expand its folders/groups,
+   * and expand the sidebar when the shell is folded.
+   */
+  const revealWorkspace = (workspaceId: WorkspaceId): void => {
+    const workspace = workspaces.items.find(item => item.workspaceId === workspaceId)
+    if (workspace === undefined) return
+    setChats(false)
+    setProjectQuery('')
+    setChatQuery('')
+    actions.setGroupExpanded(workspaceId, true)
+    const recentKey = recentGroupKey(workspaceId)
+    actions.setGroupExpanded(recentKey, true)
+    let folderId = folderOfWorkspace(state.folders, workspaceId)
+    const seen = new Set<string>()
+    while (folderId !== undefined && folderId !== ROOT_FOLDER_ID && !seen.has(folderId)) {
+      seen.add(folderId)
+      actions.setFolderExpanded(folderId, true)
+      folderId = state.folders[folderId]?.parentFolderId ?? undefined
     }
-    return error instanceof Error ? error.message : String(error)
-  }
-
-  const confirmRelocateWorkspace = (workspaceId: WorkspaceId, draft: string): void => {
-    const path = draft.trim()
-    const name = workspaceNameFromPath(path)
-    if (name === undefined) return
-    // Same frame-capture posture as renameWorkspace: the seat's confirm
-    // closure predates the dialog render; functional updates own freshness.
-    setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
-      ? current
-      : { ...current, busy: true, error: null })
-    void relocateWorkspace(workspaceId, path, name)
-      .then(() => {
-        setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
-          ? current
-          : null)
-      })
-      .catch((error: unknown) => {
-        const active = relocationActiveSessions(error)
-        if (active.length > 0) {
-          // The path dialog stays mounted in state (hidden while the warning
-          // is open) with the attempted path so cancel restores the draft.
-          setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
-            ? current
-            : { ...current, initial: path, busy: false, error: relocateErrorMessage(error, t) })
-          setRelocateKillTarget({
-            workspaceId,
-            path,
-            title: name,
-            sessions: active,
-            error: null,
-            busy: false,
-          })
-          return
+    if (gitIndex !== null && gitIndex !== undefined) {
+      const tree = treeOfCwd(gitIndex, workspace.path)
+      if (tree !== undefined) actions.setGroupExpanded(`${REPO_GROUP_KEY_PREFIX}${tree.repoKey}`, true)
+      const members = workspace.sessionIds.flatMap(id => sessions.byId[id] ? [sessions.byId[id]!] : [])
+      for (const group of deriveSubworkspaceGroups(workspace.path, members, gitIndex)) {
+        for (const rowKey of [workspaceId, recentKey]) {
+          actions.setGroupExpanded(`${SUBWS_GROUP_KEY_PREFIX}${rowKey}:${group.key}`, true)
         }
-        setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
-          ? current
-          : { ...current, busy: false, error: relocateErrorMessage(error, t) })
-      })
-  }
-
-  const confirmRelocateKill = (
-    workspaceId: WorkspaceId,
-    path: string,
-    title: string,
-    sessionIds: readonly SessionId[],
-  ): void => {
-    if (relocateKillInFlight.current) return
-    relocateKillInFlight.current = true
-    // Freshness lives in the functional updater, like the other async dialogs.
-    setRelocateKillTarget(current => current === null || current.workspaceId !== workspaceId
-      ? current
-      : { ...current, busy: true, error: null })
-    void (async () => {
-      try {
-        await killSessions(sessionIds)
-      } catch (error: unknown) {
-        setRelocateKillTarget(current => current === null || current.workspaceId !== workspaceId
-          ? current
-          : { ...current, busy: false, error: killSessionsErrorMessage(error) })
-        return
       }
-      try {
-        await relocateWorkspace(workspaceId, path, title)
-      } catch (error: unknown) {
-        const active = relocationActiveSessions(error)
-        if (active.length > 0) {
-          setRelocateKillTarget(current => current === null || current.workspaceId !== workspaceId
-            ? current
-            : { ...current, sessions: active, busy: false, error: t('relocateKillStillActive') })
-          return
-        }
-        // The sessions were released but relocation was refused for another
-        // reason: return to the path dialog so the user can adjust the target.
-        setRelocateKillTarget(current => current === null || current.workspaceId !== workspaceId
-          ? current
-          : null)
-        setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
-          ? current
-          : { ...current, initial: path, busy: false, error: relocateErrorMessage(error, t) })
-        return
-      }
-      setRelocateKillTarget(current => current === null || current.workspaceId !== workspaceId
-        ? current
-        : null)
-      setRelocateWorkspaceTarget(current => current === null || current.workspaceId !== workspaceId
-        ? current
-        : null)
-    })().finally(() => {
-      relocateKillInFlight.current = false
-    })
+    }
+    if (!wide) expandSidebar()
   }
   const confirmDeleteWorkspace = (workspaceId: WorkspaceId): void => {
     // Same frame-capture trap as renameWorkspace above: the confirmation
@@ -1838,15 +1732,9 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       confirm: draft => confirmRenameWorkspace(workspaceId, draft),
     }),
     onRelocateWorkspace: (workspaceId, currentPath) => setRelocateWorkspaceTarget({
-      workspaceId, title: t('relocateWorkspaceTitle'), label: t('relocatePathLabel'),
-      placeholder: t('relocatePathPlaceholder'), initial: currentPath, confirmLabel: t('relocateConfirm'),
-      conflict: workspaceRelocateConflict(workspaceId, currentPath),
-      hint: draft => {
-        const name = workspaceNameFromPath(draft.trim())
-        return name === undefined ? undefined : t('relocateNameHint', { name })
-      },
-      error: null, busy: false,
-      confirm: draft => confirmRelocateWorkspace(workspaceId, draft),
+      workspaceId,
+      workspaceTitle: workspaceTitleOf(workspaceId, currentPath),
+      currentPath,
     }),
     onDeleteWorkspace: (workspaceId, title) => setDeleteWorkspaceTarget({
       workspaceId, title: t('deleteWorkspaceTitle'), description: t('deleteWorkspaceDescription'),
@@ -2229,34 +2117,24 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       {renameWorkspaceTarget !== null && (
         <InputDialog state={renameWorkspaceTarget} onCancel={() => setRenameWorkspaceTarget(null)} t={t} />
       )}
-      {relocateKillTarget !== null ? (
-        <RelocateKillDialog
-          state={{
-            title: t('relocateKillTitle', {
-              name: workspaceTitleOf(relocateKillTarget.workspaceId, relocateKillTarget.path),
-            }),
-            description: t('relocateKillDescription'),
-            warning: t('relocateKillWarning'),
-            sessions: relocateKillTarget.sessions.map(session => ({
-              sessionId: session.sessionId,
-              title: sessionTitleOf(session.sessionId),
-              status: relocationActivityLabel(session, t),
-            })),
-            confirmLabel: t('relocateKillConfirm'),
-            error: relocateKillTarget.error,
-            busy: relocateKillTarget.busy,
-            confirm: () => confirmRelocateKill(
-              relocateKillTarget.workspaceId,
-              relocateKillTarget.path,
-              relocateKillTarget.title,
-              relocateKillTarget.sessions.map(session => session.sessionId),
-            ),
-          } satisfies RelocateKillDialogState}
-          onCancel={() => { setRelocateKillTarget(null) }}
+      {relocateWorkspaceTarget !== null && (
+        <RelocateDialog
+          key={relocateWorkspaceTarget.workspaceId}
+          workspaceId={relocateWorkspaceTarget.workspaceId}
+          workspaceTitle={relocateWorkspaceTarget.workspaceTitle}
+          currentPath={relocateWorkspaceTarget.currentPath}
+          validatePath={workspaceRelocateConflict(
+            relocateWorkspaceTarget.workspaceId,
+            relocateWorkspaceTarget.currentPath,
+          )}
+          sessionTitleOf={sessionTitleOf}
+          relocateWorkspace={relocateWorkspace}
+          killSessions={killSessions}
+          localizeRelocateError={error => relocateErrorMessage(error, t)}
+          onRevealWorkspace={revealWorkspace}
+          onClose={() => { setRelocateWorkspaceTarget(null) }}
           t={t}
         />
-      ) : relocateWorkspaceTarget !== null && (
-        <InputDialog state={relocateWorkspaceTarget} onCancel={() => setRelocateWorkspaceTarget(null)} t={t} />
       )}
       {deleteWorkspaceTarget !== null && (
         <ConfirmDialog state={deleteWorkspaceTarget} onCancel={() => setDeleteWorkspaceTarget(null)} t={t} />

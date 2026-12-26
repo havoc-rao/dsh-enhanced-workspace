@@ -377,6 +377,12 @@ function buttonByAria(label: string): HTMLButtonElement | undefined {
     .find(button => button.getAttribute('aria-label') === label)
 }
 
+/** A button (anywhere, including portals) whose exact text matches. */
+function buttonByText(text: string): HTMLButtonElement | undefined {
+  return [...document.body.querySelectorAll<HTMLButtonElement>('button')]
+    .find(button => button.textContent === text)
+}
+
 function click(target: Element): void {
   act(() => { target.dispatchEvent(new MouseEvent('click', { bubbles: true })) })
 }
@@ -387,6 +393,11 @@ function typeText(input: HTMLInputElement, value: string): void {
     setter?.call(input, value)
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
+}
+
+/** Let the relocation dialog's 100% beat settle into the done panel. */
+async function waitForRelocateDone(): Promise<void> {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)) })
 }
 
 /** A native drag event (jsdom ships no DragEvent/DataTransfer; the row
@@ -1297,9 +1308,7 @@ describe('enhanced workspace browser', () => {
     const relocateInput = (): HTMLInputElement | undefined =>
       [...document.body.querySelectorAll<HTMLInputElement>('input')]
         .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
-    const relocateConfirm = (): HTMLButtonElement | undefined =>
-      [...document.body.querySelectorAll<HTMLButtonElement>('button')]
-        .find(button => button.textContent === zh.relocateConfirm)
+    const relocateStart = (): HTMLButtonElement | undefined => buttonByText(zh.relocateStart)
 
     openRowMenu('文档')
     click(menuItemByText(zh.relocateWorkspace)!)
@@ -1310,32 +1319,41 @@ describe('enhanced workspace browser', () => {
     // Relative paths are blocked with the localized warning.
     typeText(input!, 'new-docs')
     expect(document.body.textContent).toContain(zh.relocatePathInvalid)
-    expect(relocateConfirm()!.disabled).toBe(true)
+    expect(relocateStart()!.disabled).toBe(true)
 
     // A fully qualified path shows the derived name and submits path + name.
     typeText(input!, '/Users/havoc/projects/new-docs/')
     expect(document.body.textContent).toContain(zh.relocateNameHint.replace('{name}', 'new-docs'))
-    expect(relocateConfirm()!.disabled).toBe(false)
-    click(relocateConfirm()!)
+    expect(relocateStart()!.disabled).toBe(false)
+    click(relocateStart()!)
     expect(props.relocateWorkspace).toHaveBeenCalledWith(
       W('w-docs'), '/Users/havoc/projects/new-docs/', 'new-docs',
     )
     await act(async () => { await Promise.resolve() })
-    expect(document.querySelector('[role="dialog"]'), 'dialog closes after the committed relocation').toBeNull()
+    // The same window now shows the staged progress bar.
+    expect(document.body.querySelector('[role="progressbar"]'), 'progress bar while in flight').not.toBeNull()
+    expect(document.body.textContent).toContain(zh.relocateProgressFooter)
+    await waitForRelocateDone()
+    expect(document.body.textContent).toContain(zh.relocateDoneTitle)
+    click(buttonByText(zh.relocateDoneClose)!)
+    expect(document.querySelector('[role="dialog"]'), 'dialog closes after Done').toBeNull()
 
-    // A Host refusal keeps the dialog open and maps the stable RPC code.
+    // A Host refusal without active-session details keeps the window open and
+    // maps the stable RPC code in the error panel.
     vi.mocked(props.relocateWorkspace).mockRejectedValueOnce(Object.assign(new Error('busy'), {
       rpcError: { code: 'workspace/relocation-active' },
     }))
     openRowMenu('文档')
     click(menuItemByText(zh.relocateWorkspace)!)
     typeText(relocateInput()!, '/Users/havoc/projects/other-docs')
-    click(relocateConfirm()!)
+    click(relocateStart()!)
     await act(async () => { await Promise.resolve() })
     expect(document.body.textContent).toContain(zh.relocateErrorActive)
+    expect(document.body.textContent).toContain(zh.relocateErrorTitle)
+    expect(document.querySelector('[role="dialog"]'), 'error keeps the window open').not.toBeNull()
   })
 
-  it('opens a strong terminate confirmation for an active-session relocation refusal and restores the path draft on cancel', async () => {
+  it('opens a strong terminate confirmation for an active-session relocation refusal in the same window', async () => {
     const props = await renderBrowser()
     const activeError = Object.assign(new Error('busy'), {
       rpcError: {
@@ -1353,32 +1371,27 @@ describe('enhanced workspace browser', () => {
       [...document.body.querySelectorAll<HTMLInputElement>('input')]
         .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
     typeText(relocateInput()!, '/Users/havoc/projects/other-docs')
-    const relocateConfirm = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent === zh.relocateConfirm)
-    click(relocateConfirm!)
+    click(buttonByText(zh.relocateStart)!)
     await act(async () => { await Promise.resolve() })
 
-    // The warning names the workspace and session, explains the loss, and
-    // replaces the path dialog rather than stacking another modal.
-    expect(document.body.textContent).toContain(zh.relocateKillTitle.replace('{name}', '文档'))
-    expect(document.body.textContent).toContain(zh.relocateKillDescription)
-    expect(document.body.textContent).toContain(zh.relocateKillWarning)
+    // The warning step replaces the path content inside the same window.
+    expect(document.body.textContent).toContain(zh.relocateWarningTitle.replace('{n}', '1'))
+    expect(document.body.textContent).toContain(zh.relocateWarningDesc)
+    expect(document.body.textContent).toContain(zh.relocateWarningNote)
     expect(document.body.textContent).toContain('README 整理')
+    expect(document.body.textContent).toContain(zh.relocateActivityLive)
     expect(document.body.textContent).toContain(zh.relocateActivityTurn)
-    expect(relocateInput(), 'path input hidden while the warning is open').toBeUndefined()
+    expect(relocateInput(), 'path input hidden in the warning step').toBeUndefined()
     expect(props.killSessions).not.toHaveBeenCalled()
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
 
-    // Cancel returns to the path dialog with the attempted draft intact.
-    const cancel = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent === zh.cancel)
-    click(cancel!)
-    await act(async () => { await Promise.resolve() })
+    // Cancel aborts the single window.
+    click(buttonByText(zh.cancel)!)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(props.killSessions).not.toHaveBeenCalled()
-    expect(relocateInput()?.value).toBe('/Users/havoc/projects/other-docs')
-    expect(document.body.textContent).toContain(zh.relocateErrorActive)
   })
 
-  it('terminates the named sessions on confirmation and retries the relocation', async () => {
+  it('terminates the named sessions on confirmation and completes the relocation in the same window', async () => {
     const props = await renderBrowser()
     const activeError = Object.assign(new Error('busy'), {
       rpcError: {
@@ -1395,12 +1408,10 @@ describe('enhanced workspace browser', () => {
     const relocateInput = [...document.body.querySelectorAll<HTMLInputElement>('input')]
       .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
     typeText(relocateInput!, '/Users/havoc/projects/other-docs')
-    click([...document.body.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent === zh.relocateConfirm)!)
+    click(buttonByText(zh.relocateStart)!)
     await act(async () => { await Promise.resolve() })
 
-    const killConfirm = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent === zh.relocateKillConfirm)
+    const killConfirm = buttonByText(zh.relocateKillConfirm)
     expect(killConfirm, 'destructive confirm button').toBeDefined()
     click(killConfirm!)
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
@@ -1411,10 +1422,14 @@ describe('enhanced workspace browser', () => {
     expect(props.relocateWorkspace).toHaveBeenLastCalledWith(
       W('w-docs'), '/Users/havoc/projects/other-docs', 'other-docs',
     )
-    expect(document.querySelector('[role="dialog"]'), 'both dialogs close after migration').toBeNull()
+    await waitForRelocateDone()
+    expect(document.body.textContent).toContain(zh.relocateDoneTitle)
+    expect(document.body.textContent).toContain(zh.relocateDoneTerminated.replace('{n}', '1'))
+    click(buttonByText(zh.relocateDoneClose)!)
+    expect(document.querySelector('[role="dialog"]'), 'dialog closes after Done').toBeNull()
   })
 
-  it('keeps the warning open and names the sessions that could not be terminated', async () => {
+  it('shows a retryable error when sessions could not be terminated', async () => {
     const props = await renderBrowser()
     vi.mocked(props.relocateWorkspace).mockRejectedValueOnce(Object.assign(new Error('busy'), {
       rpcError: {
@@ -1433,16 +1448,92 @@ describe('enhanced workspace browser', () => {
     const relocateInput = [...document.body.querySelectorAll<HTMLInputElement>('input')]
       .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
     typeText(relocateInput!, '/Users/havoc/projects/other-docs')
-    click([...document.body.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent === zh.relocateConfirm)!)
+    click(buttonByText(zh.relocateStart)!)
     await act(async () => { await Promise.resolve() })
-    click([...document.body.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent === zh.relocateKillConfirm)!)
+    click(buttonByText(zh.relocateKillConfirm)!)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+
+    expect(document.body.textContent).toContain(zh.relocateErrorTitle)
+    expect(document.body.textContent).toContain(zh.relocateKillFailed.replace('{names}', 'README 整理'))
+    expect(document.body.textContent).toContain(zh.relocateErrorNoteKill)
+    expect(props.relocateWorkspace).toHaveBeenCalledTimes(1)
+    const retry = buttonByText(zh.relocateRetry)
+    expect(retry, 'retry action').toBeDefined()
+
+    // The default kill mock resolves on retry; the same window reaches done.
+    click(retry!)
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
+    expect(props.killSessions).toHaveBeenCalledTimes(2)
+    expect(props.relocateWorkspace).toHaveBeenCalledTimes(2)
+    await waitForRelocateDone()
+    expect(document.body.textContent).toContain(zh.relocateDoneTitle)
+  })
+
+  it('reveals the relocated workspace from the done panel', async () => {
+    const props = await renderBrowser()
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    const relocateInput = [...document.body.querySelectorAll<HTMLInputElement>('input')]
+      .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    typeText(relocateInput!, '/Users/havoc/projects/other-docs')
+    click(buttonByText(zh.relocateStart)!)
+    await act(async () => { await Promise.resolve() })
+    await waitForRelocateDone()
+    expect(document.body.textContent).toContain(zh.relocateDoneTitle)
+
+    click(buttonByText(zh.relocateDoneOpen)!)
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
+    expect(instance.store.getSnapshot().groupExpansion[W('w-docs')]).toBe(true)
+    expect(instance.store.getSnapshot().groupExpansion[recentGroupKey(W('w-docs'))]).toBe(true)
+    expect(props.relocateWorkspace).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders the staged progress bar while relocation is in flight', async () => {
+    const props = await renderBrowser()
+    let resolveRelocate: (() => void) | undefined
+    vi.mocked(props.relocateWorkspace).mockImplementationOnce(() => new Promise<void>((resolve) => {
+      resolveRelocate = resolve
+    }))
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    const relocateInput = [...document.body.querySelectorAll<HTMLInputElement>('input')]
+      .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    typeText(relocateInput!, '/Users/havoc/projects/other-docs')
+    click(buttonByText(zh.relocateStart)!)
+
+    expect(document.body.querySelector('[role="progressbar"]'), 'progress bar shown').not.toBeNull()
+    expect(document.body.textContent).toContain(zh.relocateProgressChecking)
+    expect(document.body.textContent).toContain(zh.relocateProgressFooter)
+    expect(buttonByText(zh.relocateProgressButton)?.disabled).toBe(true)
+    expect(document.body.textContent).not.toContain(zh.relocateDoneTitle)
+
+    await act(async () => { resolveRelocate?.() })
+    await waitForRelocateDone()
+    expect(document.body.textContent).toContain(zh.relocateDoneTitle)
+  })
+
+  it('returns to the path step with the draft after a non-active relocation failure', async () => {
+    const props = await renderBrowser()
+    vi.mocked(props.relocateWorkspace).mockRejectedValueOnce(Object.assign(new Error('exists'), {
+      rpcError: { code: 'workspace/relocation-target-exists' },
+    }))
+    openRowMenu('文档')
+    click(menuItemByText(zh.relocateWorkspace)!)
+    const relocateInput = (): HTMLInputElement | undefined =>
+      [...document.body.querySelectorAll<HTMLInputElement>('input')]
+        .find(field => field.getAttribute('aria-label') === zh.relocatePathLabel)
+    typeText(relocateInput()!, '/Users/havoc/projects/existing')
+    click(buttonByText(zh.relocateStart)!)
     await act(async () => { await Promise.resolve() })
 
-    expect(document.body.textContent).toContain(zh.relocateKillFailed.replace('{names}', 'README 整理'))
-    expect(props.relocateWorkspace).toHaveBeenCalledTimes(1)
-    expect(document.body.textContent).toContain(zh.relocateKillTitle.replace('{name}', '文档'))
+    expect(document.body.textContent).toContain(zh.relocateErrorTitle)
+    expect(document.body.textContent).toContain(zh.relocateErrorTargetExists)
+    expect(document.body.textContent).toContain(zh.relocateErrorNoteOriginal)
+    expect(relocateInput(), 'path input replaced by the error panel').toBeUndefined()
+
+    click(buttonByText(zh.relocateBackToPath)!)
+    expect(relocateInput()?.value).toBe('/Users/havoc/projects/existing')
+    expect(document.body.textContent).not.toContain(zh.relocateErrorTitle)
   })
 
   it('renders five ordinary recent workspace rows with a section total, expandable and without per-row counts', async () => {

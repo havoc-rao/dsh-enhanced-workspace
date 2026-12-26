@@ -180,20 +180,25 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   探针冻住其它工作区的终端与 git。非鉴权的「工作区不可用」
   （`WORKSPACE_TERMINAL_UNAVAILABLE` 或 `status: 400`）是静默态且**不**计入
   policy 阻塞（否则目录恢复后永不重订阅）；401/403 仍按 policy error 告警。
-- 工作区迁移（行菜单「迁移工作区」）：输入目标路径，标题固定取路径最后一段
+- 工作区迁移（行菜单「迁移工作区」）：单窗 `RelocateDialog`
+  （`src/client/RelocateDialog.tsx`）按方案 A 步骤式推进——目标路径 → 处理会话 →
+  迁移中 → 完成/失败，始终同一个 Modal。标题固定取路径最后一段
   （`src/client/workspace-relocate.ts` 的 `workspaceNameFromPath`），经
   `relocateWorkspace` 调用新宿主的 `ctx.workspaces.relocate`；旧宿主没有该
   方法时抛 `WorkspaceRelocateUnavailableError` 并提示升级。目标路径/同名冲突
   在客户端先校验，宿主拒绝码（活动会话、路径已存在、跨卷等）映射为本地文案。
   宿主以 `workspace/relocation-active`（details 含 sessionId / live / activity）
-  拒绝时，路径输入框切换为强提醒确认（`RelocateKillDialog`，列出会话与运行/打开
-  状态）；确认后经插件 Host 端点 `workspace/kill-sessions`
+  拒绝时，同一窗口切到强提醒步骤（列出会话与运行/打开状态，红色 destructive
+  按钮）；确认后经插件 Host 端点 `workspace/kill-sessions`
   （`src/host/session-kill.ts`）先派发 `workspace/session-stop` 停止
   turn/subagent/job/schedule，再经公开的临时 AgentFactory + `switchAgentFactory`
   释放 live Agent（switch 先 dispose 旧 Agent，临时工厂返回同一句柄而不创建新
   Agent；处置发生在 switch 内，抑制 `api-session/removed`，保留客户端会话行），
-  随后重试 `relocate`。取消确认会回到带原路径草稿的输入框；仍有会话
-  残留时确认框保持打开并列出剩余会话。DSH 没有公开的关闭会话 RPC，该端点只用
+  随后重试 `relocate`。迁移中显示分阶段进度条与阶段清单；`relocate` 是单个
+  RPC，进度按阶段动画推进（停止会话是真实 kill RPC，目录移动与会话迁移共享
+  relocate 调用），完成前保留 350ms 的 100% 状态。仍有会话残留时回到强提醒步骤
+  并列出剩余会话；终止失败或迁移失败进入错误步骤，提供重试或返回修改路径；
+  完成步骤可关闭或展开并定位工作区。DSH 没有公开的关闭会话 RPC，该端点只用
   公开服务与事件，不改 DSH 源码；旧宿主缺 switch API 时返回 unsupported 并提示
   升级。实际目录 mv + DSH session 迁移、活动会话拒绝与回滚由宿主
   `workspaceRegistry.relocate` 完成；外部 agy 等第三方会话不迁移。

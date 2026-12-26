@@ -427,7 +427,7 @@ describe('framework workspace pin integration', () => {
     typeText(input!, '/Users/havoc/projects/renamed-docs')
     expect(document.body.textContent).toContain(zh.relocateNameHint.replace('{name}', 'renamed-docs'))
     const confirm = [...document.body.querySelectorAll<HTMLButtonElement>('button')]
-      .find(button => button.textContent === zh.relocateConfirm)
+      .find(button => button.textContent === zh.relocateStart)
     expect(confirm, 'relocate confirm button').toBeDefined()
     click(confirm!)
     expect(props.relocateWorkspace).toHaveBeenCalledWith(
