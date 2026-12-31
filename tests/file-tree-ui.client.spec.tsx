@@ -617,7 +617,13 @@ describe('framework session pin integration', () => {
     expect(pinned.querySelector('[data-session-pin]')?.getAttribute('aria-label')).toBe(zh.sessionPinned)
     expect(ordinary.querySelector('[data-session-pin]')).toBeNull()
 
-    const first = ordinary
+    click(container.querySelector<HTMLButtonElement>(`button[aria-label="${zh.collapsePinnedSessions}"]`)!)
+    expect(sessionRowByText('配色研究')).toBeUndefined()
+    expect(sessionRowByText('画布草图')).toBeDefined()
+    click(container.querySelector<HTMLButtonElement>(`button[aria-label="${zh.expandPinnedSessions}"]`)!)
+    expect(sessionRowByText('配色研究')).toBeDefined()
+
+    const first = sessionRowByText('画布草图')!
     click(first.querySelector('button[aria-label]')!)
     expect(menuItemByText(zh.sessionPin)).toBeDefined()
     click(menuItemByText(zh.sessionPin)!)

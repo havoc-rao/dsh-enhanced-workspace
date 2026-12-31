@@ -36,6 +36,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import {
   IconArchiveOutlineRegular,
   IconBranchOutlineRegular,
+  IconChevronDownOutlineRegular,
   IconChevronUpOutlineRegular,
   IconCloseOutlineRegular,
   IconEditOutlineRegular,
@@ -768,6 +769,18 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // browser header's collapse-everything can reset both sections' overflows
   // in one shot; GroupedView renders the rows against this state.
   const [sessionsOverflow, setSessionsOverflow] = useState<string[]>([])
+  // Pinned-session sublists fold independently from the workspace row. This
+  // is browser-local view state (like "show more"): reloading the browser
+  // starts with pinned rows expanded, and section collapses prune it.
+  const [pinnedSessionsCollapsed, setPinnedSessionsCollapsed] = useState<ReadonlySet<string>>(() => new Set())
+  const togglePinnedSessions = useCallback((key: string): void => {
+    setPinnedSessionsCollapsed(previous => {
+      const next = new Set(previous)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }, [])
 
   // Rail search = expand + land in the search box: the flag arms before the
   // expand request; once the shell flips wide the input mounts and takes
@@ -1766,6 +1779,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const collapsePinned = (): void => {
     actions.collapsePinned()
     setSessionsOverflow(keys => keys.filter(key => !key.startsWith(PINNED_GROUP_KEY_PREFIX)))
+    setPinnedSessionsCollapsed(keys => new Set([...keys].filter(key => !key.startsWith(PINNED_GROUP_KEY_PREFIX))))
   }
   // The recents header's collapse: only the recency module's rows fold (its
   // `recent:` keyspace) — the workspace list below keeps its expansion, and
@@ -1773,6 +1787,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const collapseRecents = (): void => {
     actions.collapseRecents()
     setSessionsOverflow(keys => keys.filter(key => !key.startsWith(RECENT_GROUP_KEY_PREFIX)))
+    setPinnedSessionsCollapsed(keys => new Set([...keys].filter(key => !key.startsWith(RECENT_GROUP_KEY_PREFIX))))
   }
   // The "all" header's collapse: only this section's expandable rows — the
   // folder forest and the tree/ungrouped session groups — fold back; recency
@@ -1780,12 +1795,14 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const collapseAll = (): void => {
     actions.collapseAll()
     setSessionsOverflow(keys => keys.filter(key => key.startsWith(RECENT_GROUP_KEY_PREFIX) || key.startsWith(PINNED_GROUP_KEY_PREFIX)))
+    setPinnedSessionsCollapsed(keys => new Set([...keys].filter(key => key.startsWith(RECENT_GROUP_KEY_PREFIX) || key.startsWith(PINNED_GROUP_KEY_PREFIX))))
   }
   // The browser header folds pinned, recent and workspace-list rows,
   // including folders, and resets every section's show-more overflow.
   const collapseEverything = (): void => {
     actions.collapseEverything()
     setSessionsOverflow([])
+    setPinnedSessionsCollapsed(new Set())
   }
 
   return (
@@ -2054,6 +2071,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
                 openers={openers}
                 sessionsOverflow={sessionsOverflow}
                 onToggleOverflow={toggleOverflow}
+                pinnedSessionsCollapsed={pinnedSessionsCollapsed}
+                onTogglePinnedSessions={togglePinnedSessions}
                  onCollapseWorkspaceSessions={collapseWorkspaceSessions}
                 onCollapseRecents={collapseRecents}
                 onCollapsePinned={collapsePinned}
@@ -2076,6 +2095,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               openers={openers}
               sessionsOverflow={sessionsOverflow}
               onToggleOverflow={toggleOverflow}
+              pinnedSessionsCollapsed={pinnedSessionsCollapsed}
+              onTogglePinnedSessions={togglePinnedSessions}
                  onCollapseWorkspaceSessions={collapseWorkspaceSessions}
               onCollapseRecents={collapseRecents}
               onCollapsePinned={collapsePinned}
@@ -2172,6 +2193,8 @@ interface RowCallbacks {
   onToggleGroup: (key: string) => void
   onToggleFolder: (folderId: FolderId) => void
   onWorkspaceClick: (key: string) => void
+  isPinnedSessionsCollapsed: (key: string) => boolean
+  onTogglePinnedSessions: (key: string) => void
   onCollapseWorkspaceSessions: (key: string) => void
   onMarkWorkspaceRead: (workspaceIds: readonly WorkspaceId[]) => void
   hasUnreadCompletions: (workspaceIds: readonly WorkspaceId[]) => boolean
@@ -2286,6 +2309,8 @@ function GroupedView(props: {
   openers: RowOpeners
   sessionsOverflow: readonly string[]
   onToggleOverflow: (key: string) => void
+  pinnedSessionsCollapsed: ReadonlySet<string>
+  onTogglePinnedSessions: (key: string) => void
   onCollapseWorkspaceSessions: (key: string) => void
   onCollapseRecents: () => void
   onCollapsePinned: () => void
@@ -2468,6 +2493,8 @@ function GroupedView(props: {
     onWorkspaceClick: key => {
       actions.setGroupExpanded(key, !state.groupExpansion[key])
     },
+    isPinnedSessionsCollapsed: key => props.pinnedSessionsCollapsed.has(key),
+    onTogglePinnedSessions: props.onTogglePinnedSessions,
     onSessionOpen: sessionId => props.props.open(sessionId),
     onStartSessionInDefault: props.onStartSessionInDefault,
     onCreateWorkSession: props.onCreateWorkSession,
@@ -3416,6 +3443,54 @@ function LeafRow(props: {
       {children}
     </div>
   )
+  /**
+   * Render one session list slice: pinned rows, the clickable divider, then
+   * ordinary rows. The divider exists only when both sides have rows; folding
+   * hides the pinned side but leaves the ordinary recent budget untouched.
+   */
+  const renderSessionRows = (sessions: readonly SessionNode[], indent: number, keyPrefix: string): ReactNode => {
+    const pinned = sessions.filter(session => session.pinned)
+    const ordinary = sessions.filter(session => !session.pinned)
+    const withDivider = pinned.length > 0 && ordinary.length > 0
+    const collapsed = withDivider && callbacks.isPinnedSessionsCollapsed(leaf.key)
+    return (
+      <>
+        {!collapsed && pinned.map(session => (
+          <SessionRow
+            key={session.id}
+            session={session}
+            seat={props.sessionSeat}
+            onOpen={props.sessionSeat.onOpen}
+            indent={indent}
+            columns={sessionColumns}
+            guide={props.guide}
+            now={props.now}
+          />
+        ))}
+        {withDivider && (
+          <PinnedSessionsDivider
+            key={`pinned-sessions-divider:${keyPrefix}`}
+            collapsed={collapsed}
+            onToggle={() => { callbacks.onTogglePinnedSessions(leaf.key) }}
+            t={callbacks.t}
+            style={{ marginLeft: `${overflowButtonMarginLeft(indent)}px` }}
+          />
+        )}
+        {ordinary.map(session => (
+          <SessionRow
+            key={session.id}
+            session={session}
+            seat={props.sessionSeat}
+            onOpen={props.sessionSeat.onOpen}
+            indent={indent}
+            columns={sessionColumns}
+            guide={props.guide}
+            now={props.now}
+          />
+        ))}
+      </>
+    )
+  }
   // Workspace drags copyMove an `application/x-dsh-reference+json` reference
   // plus the canonical workspace reference as `text/plain`. workspace-chain
   // owns composer insertion; tree drop-zone judgement (rowDropZone) stays
@@ -3741,9 +3816,7 @@ function LeafRow(props: {
                     </div>
                     {groupOpen && (
                       <>
-                        {shown.map(session => (
-                          <SessionRow key={session.id} session={session} seat={props.sessionSeat} onOpen={props.sessionSeat.onOpen} indent={indentPx + 16} columns={sessionColumns} guide={props.guide} now={props.now} />
-                        ))}
+                        {renderSessionRows(shown, indentPx + 16, subKey)}
                         {groupSessions.length > compactGroup.length && (
                           <button
                             type="button"
@@ -3768,9 +3841,7 @@ function LeafRow(props: {
           )
           : sessionListLayer(
             <>
-              {shownSessions.map(session => (
-                <SessionRow key={session.id} session={session} seat={props.sessionSeat} onOpen={props.sessionSeat.onOpen} indent={indentPx} columns={sessionColumns} guide={props.guide} now={props.now} />
-              ))}
+              {renderSessionRows(shownSessions, indentPx, leaf.key)}
               {leaf.sessions.length > compactSessions.length && (
                 <button
                   type="button"
@@ -3817,6 +3888,37 @@ function EscalationMark({ label }: { label: string }): ReactNode {
 }
 
 /** One session row (status dot + title + row action menu) with its hover card. */
+/**
+ * The clickable hairline between a workspace's pinned rows and its ordinary
+ * recent rows. Collapsing hides only the pinned rows; the ordinary recent
+ * budget and the "show remaining" count stay unchanged.
+ */
+function PinnedSessionsDivider(props: {
+  collapsed: boolean
+  onToggle: () => void
+  t: EnhancedWorkspaceBrowserProps['t']
+  style?: CSSProperties
+}): ReactNode {
+  const label = props.t(props.collapsed ? 'expandPinnedSessions' : 'collapsePinnedSessions')
+  return (
+    <button
+      type="button"
+      className={css.pinnedSessionsDivider}
+      data-pinned-sessions-divider="true"
+      aria-expanded={!props.collapsed}
+      aria-label={label}
+      title={label}
+      onClick={props.onToggle}
+      style={props.style}
+    >
+      <span className={css.pinnedSessionsDividerLine} aria-hidden="true" />
+      <span className={css.pinnedSessionsDividerChevron} aria-hidden="true">
+        {props.collapsed ? <IconChevronDownOutlineRegular size={12} /> : <IconChevronUpOutlineRegular size={12} />}
+      </span>
+    </button>
+  )
+}
+
 function SessionRow(props: {
   workChat?: boolean
   session: SessionNode
@@ -4860,13 +4962,19 @@ function leafRowModel(props: {
         now: props.now,
         onToggleGroup: callbacks.onToggleGroup,
         onToggleOverflow: props.onToggleOverflow,
+        pinnedCollapsed: callbacks.isPinnedSessionsCollapsed(leaf.key),
+        onTogglePinned: () => { callbacks.onTogglePinnedSessions(leaf.key) },
         ...(group.tree === undefined ? {} : { tree: group.tree }),
         menu: props.menu,
         fileTreeUi: props.fileTreeUi,
       }))
     }
   } else {
-    for (const session of shownSessions) {
+    const pinned = shownSessions.filter(session => session.pinned)
+    const ordinary = shownSessions.filter(session => !session.pinned)
+    const withDivider = pinned.length > 0 && ordinary.length > 0
+    const collapsed = withDivider && callbacks.isPinnedSessionsCollapsed(leaf.key)
+    const pushSession = (session: SessionNode): void => {
       children.push(sessionRowModel({
         session,
         seat: props.sessionSeat,
@@ -4879,6 +4987,19 @@ function leafRowModel(props: {
         fileTreeUi: props.fileTreeUi,
       }))
     }
+    if (!collapsed) pinned.forEach(pushSession)
+    if (withDivider) {
+      children.push(
+        <PinnedSessionsDivider
+          key={`pinned-sessions-divider:${leaf.key}`}
+          collapsed={collapsed}
+          onToggle={() => { callbacks.onTogglePinnedSessions(leaf.key) }}
+          t={callbacks.t}
+          style={{ marginLeft: `${overflowButtonMarginLeft(indentPx)}px` }}
+        />,
+      )
+    }
+    ordinary.forEach(pushSession)
     const overflow = overflowButtonNode({
       key: `overflow:${leaf.key}`,
       total: leaf.sessions.length,
@@ -5057,13 +5178,19 @@ function subwsRowModel(props: {
   onToggleOverflow: (key: string) => void
   /** The group's tree (git pill in the trailing slot). */
   tree?: GitTreeInfoJSON
+  pinnedCollapsed: boolean
+  onTogglePinned: () => void
   menu: MenuSeat
   fileTreeUi: FileTreeUiServiceV2
 }): FileTreeRowModel {
   const compactSessions = compactWorkspaceSessions(props.groupSessions, props.compact)
   const shown = props.overflowExpanded ? props.groupSessions : compactSessions
   const children: FileTreeNode[] = []
-  for (const session of shown) {
+  const pinned = shown.filter(session => session.pinned)
+  const ordinary = shown.filter(session => !session.pinned)
+  const withDivider = pinned.length > 0 && ordinary.length > 0
+  const collapsed = withDivider && props.pinnedCollapsed
+  const pushSession = (session: SessionNode): void => {
     children.push(sessionRowModel({
       session,
       seat: props.seat,
@@ -5076,6 +5203,19 @@ function subwsRowModel(props: {
       fileTreeUi: props.fileTreeUi,
     }))
   }
+  if (!collapsed) pinned.forEach(pushSession)
+  if (withDivider) {
+    children.push(
+      <PinnedSessionsDivider
+        key={`pinned-sessions-divider:${props.subKey}`}
+        collapsed={collapsed}
+        onToggle={props.onTogglePinned}
+        t={props.seat.t}
+        style={{ marginLeft: `${overflowButtonMarginLeft(props.workspaceIndentPx + 16)}px` }}
+      />,
+    )
+  }
+  ordinary.forEach(pushSession)
   const overflow = overflowButtonNode({
     key: `overflow:${props.subKey}`,
     total: props.groupSessions.length,

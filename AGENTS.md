@@ -152,7 +152,10 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   全部 pinned 行，再照常保留 limit 条普通行；因此 2 置顶 + 3 最近 = 5。
   `SessionNode.pinned` / `WorkspaceLeaf.pinnedCount`
   是派生字段；归档、blank 行永不计作置顶，「显示其余」按 total − visible 计算。
-  宿主缺 pin 方法时动作 reject 并 console.warn，不伪装成功。
+  置顶行与普通行之间有可点击的分隔条，点击可临时折叠 / 展开该工作区的置顶行
+  （普通最近名额与「显示其余」计数不变）；折叠状态是浏览器瞬态，不写持久化
+  信封，分区 / 全部收起时清理。宿主缺 pin 方法时动作 reject 并 console.warn，
+  不伪装成功。
 - 顶部「视图选项」集成标记筛选：全部 / TODO / 收藏。按工作区内有效顶层
   会话的标记筛 workspace，排除归档、blank、subagent；保留目录祖先和原顺序，
   不改变展开状态，命中工作区仍展示其全部会话。与搜索叠加，置顶、仓库分组、

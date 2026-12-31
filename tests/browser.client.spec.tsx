@@ -1071,7 +1071,7 @@ describe('session favorites', () => {
 describe('session pinning', () => {
   it('leads with pinned sessions, shows the workspace count, and keeps them outside the five-row budget', async () => {
     workspacesState = { ...WORKSPACES_STATE, pinnedSessionIds: ['s6', 's5'] as SessionId[] }
-    await renderBrowser()
+    const props = await renderBrowser()
 
     const workspaceRow = () => treeRowByText('绘画收集')!
     expect(workspaceRow().querySelector('[data-workspace-pin-count]')?.textContent).toContain('2')
@@ -1084,6 +1084,17 @@ describe('session pinning', () => {
     expect(allSectionSessionRows()[1]!.querySelector('[data-session-pin]')).not.toBeNull()
     expect(allSectionSessionRows()[2]!.querySelector('[data-session-pin]')).toBeNull()
     expect(container.querySelector('[class*="overflowButton"]')).toBeNull()
+
+    const collapse = buttonByAria(zh.collapsePinnedSessions)!
+    expect(collapse.getAttribute('aria-expanded')).toBe('true')
+    click(collapse)
+    expect(allSectionSessionRows().map(row => row.textContent?.trim())).toEqual([
+      '画布草图', '配色研究', '构图笔记', '笔刷测试',
+    ])
+    expect(buttonByAria(zh.expandPinnedSessions)?.getAttribute('aria-expanded')).toBe('false')
+    click(buttonByAria(zh.expandPinnedSessions)!)
+    expect(allSectionSessionRows()).toHaveLength(6)
+    expect(props.open).not.toHaveBeenCalled()
   })
 
   it('keeps the compact recency section at three recent rows plus the pinned rows', async () => {
@@ -1101,6 +1112,13 @@ describe('session pinning', () => {
     expect(recentsSectionSessionRows()[0]!.querySelector('[data-session-pin]')).not.toBeNull()
     expect(recentsSectionSessionRows()[1]!.querySelector('[data-session-pin]')).not.toBeNull()
     expect(recentsSectionSessionRows()[2]!.querySelector('[data-session-pin]')).toBeNull()
+    expect(container.querySelector('[class*="overflowButton"]')?.textContent)
+      .toBe(zh.sessionsExpand.replace('{n}', '1'))
+
+    click(buttonByAria(zh.collapsePinnedSessions)!)
+    expect(recentsSectionSessionRows().map(row => row.textContent?.trim())).toEqual([
+      '画布草图', '配色研究', '构图笔记',
+    ])
     expect(container.querySelector('[class*="overflowButton"]')?.textContent)
       .toBe(zh.sessionsExpand.replace('{n}', '1'))
   })
