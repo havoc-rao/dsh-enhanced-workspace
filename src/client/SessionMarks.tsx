@@ -6,6 +6,7 @@
  */
 
 import { useState, type ReactNode } from 'react'
+import { IconPinFillRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './Browser.module.css'
 
 /** A fixed-width red heart; shared by both session rendering paths. */
@@ -15,6 +16,17 @@ export function SessionFavoriteHeart({ label }: { label: string }): ReactNode {
       role="img" aria-label={label} focusable="false" data-session-favorite="true">
       <path fill="currentColor" d="M12 20.8C10.9 19.8 3.2 13.2 3.2 8.4C3.2 5.5 5.4 3.2 8.2 3.2C9.8 3.2 11.2 4 12 5.4C12.8 4 14.2 3.2 15.8 3.2C18.6 3.2 20.8 5.5 20.8 8.4C20.8 13.2 13.1 19.8 12 20.8Z" />
     </svg>
+  )
+}
+
+/** Neutral pin marker shared by the sidebar rows and the complete recents
+ *  panel. It is a status mark, not a second action: the row remains the only
+ *  click target. */
+export function SessionPinMark({ label, size = 14 }: { label: string; size?: number }): ReactNode {
+  return (
+    <span className={css.sessionPinMark} role="img" aria-label={label} title={label} data-session-pin="true">
+      <IconPinFillRegular size={size} />
+    </span>
   )
 }
 

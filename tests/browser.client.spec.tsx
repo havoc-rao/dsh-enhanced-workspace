@@ -117,6 +117,7 @@ const SESSIONS_STATE = {
 const WORKSPACES_STATE = {
   items: WORKSPACES,
   archivedSessionIds: [],
+  pinnedSessionIds: [] as SessionId[],
   state: 'ready',
   phase: 'ready',
   baselinesReady: true,
@@ -227,6 +228,8 @@ async function renderBrowser(
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
     unarchiveSession: vi.fn(async () => undefined),
+    pinSession: vi.fn(async () => undefined),
+    unpinSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     relocateWorkspace: vi.fn(async () => undefined),
     killSessions: vi.fn(async () => undefined),
@@ -363,6 +366,12 @@ function sessionRowByText(text: string): HTMLElement | undefined {
   return [...container.querySelectorAll<HTMLElement>('[class*="sessionRow"]')]
     .find(row => row.closest('section')?.querySelector('h3')?.textContent !== zh.recents
       && row.textContent?.includes(text))
+}
+
+/** Session rows inside the ordinary "all" tree section (no recents copies). */
+function allSectionSessionRows(): HTMLElement[] {
+  return [...container.querySelectorAll<HTMLElement>('[class*="sessionRow"]')]
+    .filter(row => row.closest('section')?.querySelector('h3')?.textContent === zh.all)
 }
 
 /** One menu item (portal seat) whose text contains `text`, or undefined. */
@@ -1050,6 +1059,62 @@ describe('session favorites', () => {
     expect(instance.getSnapshot().favoriteSessionIds).toEqual([])
     expect(row().querySelector('[data-session-favorite]')).toBeNull()
     expect(props.open).not.toHaveBeenCalled()
+  })
+})
+
+describe('session pinning', () => {
+  it('leads with pinned sessions, shows the workspace count, and keeps the default five-row budget', async () => {
+    workspacesState = { ...WORKSPACES_STATE, pinnedSessionIds: ['s6', 's5'] as SessionId[] }
+    await renderBrowser()
+
+    const workspaceRow = () => treeRowByText('绘画收集')!
+    expect(workspaceRow().querySelector('[data-workspace-pin-count]')?.textContent).toContain('2')
+
+    click(workspaceRow())
+    expect(allSectionSessionRows().map(row => row.textContent?.trim())).toEqual([
+      '导出脚本', '参考图收集', '画布草图', '配色研究', '构图笔记',
+    ])
+    expect(allSectionSessionRows()[0]!.querySelector('[data-session-pin]')).not.toBeNull()
+    expect(allSectionSessionRows()[1]!.querySelector('[data-session-pin]')).not.toBeNull()
+    expect(allSectionSessionRows()[2]!.querySelector('[data-session-pin]')).toBeNull()
+    expect(container.querySelector('[class*="overflowButton"]')?.textContent)
+      .toBe(zh.sessionsExpand.replace('{n}', '1'))
+  })
+
+  it('pins and unpins through the session menu using the host pin actions', async () => {
+    const props = await renderBrowser()
+    click(treeRowByText('绘画收集')!)
+    const row = () => sessionRowByText('画布草图')!
+
+    click(row().querySelector('button')!)
+    expect(menuItemByText(zh.sessionPin)).toBeDefined()
+    click(menuItemByText(zh.sessionPin)!)
+    expect(props.pinSession).toHaveBeenCalledWith('s1')
+    expect(props.open).not.toHaveBeenCalled()
+
+    workspacesState = { ...WORKSPACES_STATE, pinnedSessionIds: ['s1'] as SessionId[] }
+    await rerenderWith({})
+    expect(row().querySelector('[data-session-pin]')?.getAttribute('aria-label')).toBe(zh.sessionPinned)
+    expect(treeRowByText('绘画收集')!.querySelector('[data-workspace-pin-count]')?.textContent).toContain('1')
+
+    click(row().querySelector('button')!)
+    expect(menuItemByText(zh.sessionUnpin)).toBeDefined()
+    click(menuItemByText(zh.sessionUnpin)!)
+    expect(props.unpinSession).toHaveBeenCalledWith('s1')
+    expect(props.open).not.toHaveBeenCalled()
+  })
+
+  it('shares the pin order and marker with the flat list', async () => {
+    workspacesState = { ...WORKSPACES_STATE, pinnedSessionIds: ['s6'] as SessionId[] }
+    await renderBrowser()
+    act(() => { instance.actions.setGroupBy('flat') })
+
+    const rows = [...container.querySelectorAll<HTMLElement>('[class*="sessionRow"]')]
+    expect(rows.map(row => row.textContent?.trim())).toEqual([
+      '导出脚本', '画布草图', '配色研究', '构图笔记', '笔刷测试', '参考图收集', 'README 整理',
+    ])
+    expect(rows[0]!.querySelector('[data-session-pin]')).not.toBeNull()
+    expect(rows[1]!.querySelector('[data-session-pin]')).toBeNull()
   })
 })
 
@@ -1929,6 +1994,7 @@ describe('enhanced workspace browser', () => {
             title: '画布草图',
             blank: false,
             archived: false,
+            pinned: false,
             pendingInteraction: 'escalation',
             running: false,
             runningSubagentCount: 0,

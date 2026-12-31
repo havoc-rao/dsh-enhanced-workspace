@@ -106,6 +106,7 @@ const SESSIONS_STATE = {
 const WORKSPACES_STATE = {
   items: WORKSPACES,
   archivedSessionIds: [],
+  pinnedSessionIds: [] as SessionId[],
   state: 'ready',
   phase: 'ready',
   baselinesReady: true,
@@ -173,6 +174,8 @@ async function renderBrowser(probe: GitProbeResultJSON | null = PROBE, markers: 
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
     unarchiveSession: vi.fn(async () => undefined),
+    pinSession: vi.fn(async () => undefined),
+    unpinSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     relocateWorkspace: vi.fn(async () => undefined),
     killSessions: vi.fn(async () => undefined),

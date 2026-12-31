@@ -114,6 +114,7 @@ const SESSIONS_STATE = {
 const WORKSPACES_STATE = {
   items: WORKSPACES,
   archivedSessionIds: [],
+  pinnedSessionIds: [] as SessionId[],
   state: 'ready',
   phase: 'ready',
   baselinesReady: true,
@@ -221,6 +222,8 @@ async function renderBrowser(probe: GitProbeResultJSON | null = null): Promise<E
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
     unarchiveSession: vi.fn(async () => undefined),
+    pinSession: vi.fn(async () => undefined),
+    unpinSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     relocateWorkspace: vi.fn(async () => undefined),
     killSessions: vi.fn(async () => undefined),
@@ -594,6 +597,32 @@ describe('framework workspace terminal integration', () => {
     expect(document.body.textContent).toContain('运行中的 CLI')
     expect(document.body.textContent).toContain('codex')
     expect(getWorkspaceTerminalSummary).toHaveBeenCalledTimes(WORKSPACES.length)
+  })
+})
+
+describe('framework session pin integration', () => {
+  it('leads with pinned sessions, shows the count and marker, and pins through the provider menu', async () => {
+    workspacesState = { ...WORKSPACES_STATE, pinnedSessionIds: ['s2'] as SessionId[] }
+    const props = await renderBrowser()
+    fileTreeUiSeat = makeFileTreeUiService()
+    await rerender()
+
+    const workspace = treeRowByText('绘画收集')!
+    expect(workspace.querySelector('[data-workspace-pin-count]')?.textContent).toContain('1')
+    click(workspace)
+
+    const pinned = sessionRowByText('配色研究')!
+    const ordinary = sessionRowByText('画布草图')!
+    expect(pinned.compareDocumentPosition(ordinary) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(pinned.querySelector('[data-session-pin]')?.getAttribute('aria-label')).toBe(zh.sessionPinned)
+    expect(ordinary.querySelector('[data-session-pin]')).toBeNull()
+
+    const first = ordinary
+    click(first.querySelector('button[aria-label]')!)
+    expect(menuItemByText(zh.sessionPin)).toBeDefined()
+    click(menuItemByText(zh.sessionPin)!)
+    expect(props.pinSession).toHaveBeenCalledWith('s1')
+    expect(props.open).not.toHaveBeenCalled()
   })
 })
 

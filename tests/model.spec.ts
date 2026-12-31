@@ -809,7 +809,7 @@ describe('deriveRecentWorkspaces', () => {
     ]
     const sessions = sessionState([])
     const view: ForestView = { folderExpansion: {}, groupExpansion: {} }
-    const rows = deriveRecentWorkspaces(workspaces, sessions, {}, 1, view, [], undefined, new Map(), 1000,
+    const rows = deriveRecentWorkspaces(workspaces, sessions, {}, 1, view, [], undefined, [], new Map(), 1000,
       new Set(['term-a', 'term-b', 'recent', 'deleted']))
     expect(rows.map(row => row.workspaceId)).toEqual([W('recent'), W('term-b'), W('term-a')])
     expect(rows.every(row => Object.values(row.status).every(count => count === 0))).toBe(true)

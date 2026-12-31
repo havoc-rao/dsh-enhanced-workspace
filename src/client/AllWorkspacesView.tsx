@@ -42,7 +42,7 @@ import {
   type WorkspaceLeaf,
 } from './model.ts'
 import { overlayRemoteMarkers, type WorkspaceMachineMarkers } from './remote-git.ts'
-import { SessionItem, StatusChips, type RecentsTranslate } from './RecentsRows.tsx'
+import { PinnedCountChip, SessionItem, StatusChips, type RecentsTranslate } from './RecentsRows.tsx'
 import { SessionTodoMark } from './SessionMarks.tsx'
 import type { EnhancedWorkspaceState } from './store.ts'
 import css from './RecentsPanel.module.css'
@@ -171,6 +171,7 @@ function WorkspaceRow(props: {
           )}
           <span className={css.workspaceMeta}>
             {hasTodo && <SessionTodoMark label={t('sessionTodo')} />}
+            <PinnedCountChip count={leaf.pinnedCount} t={t} />
             <StatusChips sessions={leaf.sessions} t={t} />
             <span className={css.sessionCount}>
               {t('recentsPanelSessionCount', { n: leaf.sessionCount })}
@@ -293,6 +294,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   // visible sessions (status chips, search, and expansion share that list);
   // the rendered expansion is panel-local (or the search override below), so
   // the sidebar's expansion state never leaks into this view.
+  const pinnedSessionIds = workspaces.pinnedSessionIds ?? []
   const view = useMemo(() => ({
     folderExpansion: {},
     groupExpansion: {
@@ -308,8 +310,8 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   // Account for all memberships before hiding leaves: otherwise chat sessions
   // would reappear in the ungrouped bucket.
   const forest = useMemo(
-    () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
-    [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],
+    () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses, pinnedSessionIds),
+    [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses, pinnedSessionIds],
   )
   const scopedIds = useMemo(
     () => new Set<string>(scopedList.map(workspace => workspace.workspaceId)),
@@ -340,11 +342,11 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   )
   const flat = useMemo(
     () => scopeFlatRows(
-      deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter),
+      deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter, pinnedSessionIds),
       flatScopeIds,
       markFilter === 'archived',
     ),
-    [sessions, workspaces.archivedSessionIds, statuses, archivedFilter, flatScopeIds, markFilter],
+    [sessions, workspaces.archivedSessionIds, statuses, archivedFilter, pinnedSessionIds, flatScopeIds, markFilter],
   )
   const markedFlat = useMemo(() => {
     if (markedWorkspaceIds === undefined) return flat
@@ -498,7 +500,7 @@ export function AllWorkspacesView(props: AllWorkspacesViewProps): ReactNode {
   const renderRepoWorkspace = (workspaceId: WorkspaceId, showAllSessions = false): ReactNode => {
     const workspace = workspaceById.get(workspaceId)
     if (workspace === undefined) return null
-    const leaf = deriveWorkspaceLeaf(sessions, workspace, workspaces.archivedSessionIds, view, statuses)
+    const leaf = deriveWorkspaceLeaf(sessions, workspace, workspaces.archivedSessionIds, view, statuses, pinnedSessionIds)
     const searchKey = workspaceSearchKey(workspaceId)
     return renderWorkspace(leaf, searchKey, showAllSessions)
   }

@@ -44,6 +44,8 @@ import {
   IconFolderCloseRegular,
   IconFolderOpenRegular,
   IconFolderOpenOutlineRegular,
+  IconPinFillRegular,
+  IconPinOutlineRegular,
   IconPlusOutlineRegular,
   IconProjectAddOutlineRegular,
   IconRightUpOutlineRegular,
@@ -113,7 +115,7 @@ import {
 import { RelocateDialog } from './RelocateDialog.tsx'
 import { WorkspaceTerminalButton, WorkspaceTerminalsContext, useWorkspaceTerminals } from './workspace-terminals.tsx'
 import { WorkspaceFolderIcon, WorkspaceIconBadgeContext } from './WorkspaceFolderIcon.tsx'
-import { SessionFavoriteHeart, SessionTodoMark } from './SessionMarks.tsx'
+import { SessionFavoriteHeart, SessionPinMark, SessionTodoMark } from './SessionMarks.tsx'
 import { SpacePinIcon } from './SpacePinIcon.tsx'
 import { ViewOptionsMenu } from './ViewOptionsMenu.tsx'
 import { currentPathRemaining, currentPathStyle } from './current-path.ts'
@@ -136,6 +138,7 @@ import {
   folderOfWorkspace,
   observeSessionActivity,
   orderDeltas,
+  orderPinnedFirst,
   pendingInteractionOf,
   RECENT_GROUP_KEY_PREFIX,
   recentGroupKey,
@@ -538,6 +541,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     viewState,
   } = props
   const workspaces = props.useWorkspaces(identity)
+  const pinnedSessionIds = workspaces.pinnedSessionIds ?? []
   const sessions = props.useSessions(identity)
   const state = useStore(identity)
   const statuses = sessionStatusTableOf(props.useSessionStatus(identity), state.completionReadAtById, sessions)
@@ -1337,8 +1341,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     [state.folderExpansion, state.groupExpansion, archivedFilter, state.orderBy, state.sessionOrderByAccount, t],
   )
   const forest = useMemo(
-    () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses),
-    [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses],
+    () => deriveFolderForest(sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses, pinnedSessionIds),
+    [sessions, workspaces.items, state.folders, workspaces.archivedSessionIds, view, statuses, pinnedSessionIds],
   )
   // Work-session Workspaces start with a Host-local time placeholder title
   // (or the path-derived session id). Once the session receives its real
@@ -1391,8 +1395,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     [terminalEntries],
   )
   const retentionRows = useMemo(
-    () => deriveRecentWorkspaces(activeList, sessions, state.recentTouchById, Infinity, view, workspaces.archivedSessionIds, statuses),
-    [activeList, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses],
+    () => deriveRecentWorkspaces(activeList, sessions, state.recentTouchById, Infinity, view, workspaces.archivedSessionIds, statuses, pinnedSessionIds),
+    [activeList, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, pinnedSessionIds],
   )
   useEffect(() => {
     setRecentRetention(previous => observeRecentRetention(previous, retentionRows, Date.now(), busyTerminalWorkspaceIds))
@@ -1404,11 +1408,11 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     return () => clearTimeout(timer)
   }, [recentRetention])
   const recents = useMemo(
-    () => deriveRecentWorkspaces(activeList, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, recentRetention, Date.now(), busyTerminalWorkspaceIds),
-    [activeList, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, recentRetention, recentClock, busyTerminalWorkspaceIds],
+    () => deriveRecentWorkspaces(activeList, sessions, state.recentTouchById, RECENTS_LIMIT, view, workspaces.archivedSessionIds, statuses, pinnedSessionIds, recentRetention, Date.now(), busyTerminalWorkspaceIds),
+    [activeList, sessions, state.recentTouchById, view, workspaces.archivedSessionIds, statuses, pinnedSessionIds, recentRetention, recentClock, busyTerminalWorkspaceIds],
   )
-  const visibleSessions = useMemo(() => deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter),
-    [sessions, workspaces.archivedSessionIds, statuses, archivedFilter])
+  const visibleSessions = useMemo(() => deriveFlat(sessions, workspaces.archivedSessionIds, statuses, archivedFilter, pinnedSessionIds),
+    [sessions, workspaces.archivedSessionIds, statuses, archivedFilter, pinnedSessionIds])
   const chatRows = useMemo(() => {
     if (!chats) return []
     const hidden = new Set(archivedList.flatMap(item => item.sessionIds))
@@ -2260,6 +2264,8 @@ interface SessionRowSeat {
   onFork: (sessionId: SessionId) => void
   onArchive: (sessionId: SessionId) => void
   onUnarchive: (sessionId: SessionId) => void
+  isPinned: (sessionId: SessionId) => boolean
+  onTogglePin: (sessionId: SessionId) => void
   isFavorite: (sessionId: SessionId) => boolean
   onToggleFavorite: (sessionId: SessionId) => void
   isTodo: (sessionId: SessionId) => boolean
@@ -2308,6 +2314,7 @@ function GroupedView(props: {
   // runtime; the jsdom fixtures hide it because their selectors are plain
   // functions).
   const workspaceList = props.props.useWorkspaces(identity)
+  const pinnedSessionIds = workspaceList.pinnedSessionIds ?? []
   const sessionList = props.props.useSessions(identity)
   const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity), state.completionReadAtById, sessionList)
   const unreadRevisions = (workspaceIds: readonly WorkspaceId[]): Record<string, number> => {
@@ -2400,6 +2407,7 @@ function GroupedView(props: {
       defaultWorkspaceLabel: t('defaultWorkspaceName'),
     },
     statuses,
+    pinnedSessionIds,
   )
   const leavesById = new Map<WorkspaceId, WorkspaceLeaf>()
   const collectLeaves = (rows: readonly FolderRowNode[]): void => {
@@ -2496,6 +2504,14 @@ function GroupedView(props: {
     },
   }
   const sessionSeat: SessionRowSeat = {
+    isPinned: id => pinnedSessionIds.includes(id),
+    onTogglePin: id => {
+      const pinned = pinnedSessionIds.includes(id)
+      const action = pinned ? props.props.unpinSession(id) : props.props.pinSession(id)
+      action.catch((error: unknown) => {
+        console.warn(`dsh-enhanced-workspace: session ${pinned ? 'unpin' : 'pin'} rejected`, error)
+      })
+    },
     isFavorite: id => (state.favoriteSessionIds ?? []).includes(id),
     onToggleFavorite: id => actions.setSessionFavorite(id, !(state.favoriteSessionIds ?? []).includes(id)),
     isTodo: id => (state.todoSessionIds ?? []).includes(id),
@@ -3488,6 +3504,16 @@ function LeafRow(props: {
         <WorkspaceFolderIcon workspaceId={leaf.workspaceId} path={leaf.cwd} expanded={leaf.expanded} />
       </span>
       <span className={css.rowLabel}>{leaf.label}</span>
+      {leaf.pinnedCount > 0 && (
+        <span
+          className={css.workspacePinCount}
+          data-workspace-pin-count={leaf.pinnedCount}
+          title={callbacks.t('sessionPinnedCount', { n: leaf.pinnedCount })}
+        >
+          <SessionPinMark label={callbacks.t('sessionPinned')} size={12} />
+          <span>{leaf.pinnedCount}</span>
+        </span>
+      )}
       {!archivedRow && <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />}
       {gitAggregate.kind === 'multi' && (
         <span className={css.gitPillMulti} title={`${gitAggregate.trees.length} 棵树的会话`}>
@@ -3833,8 +3859,16 @@ function SessionRow(props: {
   const highlightCol = guideHighlightColumn(props.guide?.hover ?? null, props.columns ?? [])
   // The row menu entries (rename / fork / archive) — one shared business
   // list for both rendering paths (built-in Menu / service RowMenu).
+  const pinned = seat.isPinned(session.id)
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
+    ...(session.archived
+      ? []
+      : [{
+        id: 'pin',
+        label: seat.t(pinned ? 'sessionUnpin' : 'sessionPin'),
+        icon: pinned ? <IconPinFillRegular size={16} /> : <IconPinOutlineRegular size={16} />,
+      }]),
     { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteHeart label={seat.t('sessionFavorited')} /> },
     { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
@@ -3848,6 +3882,7 @@ function SessionRow(props: {
   const onMenuSelect = (id: string): void => {
     setMenuOpen(false)
     if (id === 'rename') seat.onRename(session.id, session.title)
+    else if (id === 'pin') seat.onTogglePin(session.id)
     else if (id === 'favorite') seat.onToggleFavorite(session.id)
     else if (id === 'todo') seat.onToggleTodo(session.id)
     else if (id === 'fork') seat.onFork(session.id)
@@ -3877,7 +3912,7 @@ function SessionRow(props: {
       </span>
     )
     : undefined
-  const hasMarks = (!session.blank && (seat.isTodo(session.id) || seat.isFavorite(session.id)))
+  const hasMarks = (!session.blank && (session.pinned || seat.isTodo(session.id) || seat.isFavorite(session.id)))
     || session.pendingInteraction === 'escalation'
     || dotMark !== undefined
   const ownRow = (
@@ -3903,6 +3938,7 @@ function SessionRow(props: {
         <span className={css.rowLabel}>{session.blank || !session.title ? seat.t('newSession') : session.title}</span>
         {hasMarks && (
           <span className={css.sessionMarks}>
+            {!session.blank && session.pinned && <SessionPinMark label={seat.t('sessionPinned')} />}
             {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
             {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
             {session.pendingInteraction === 'escalation' && (
@@ -3966,7 +4002,17 @@ function FlatList(props: {
   fileTreeUi: FileTreeUiServiceV2 | undefined
 }): ReactNode {
   const state = props.props.useStore(identity)
+  const workspaces = props.props.useWorkspaces(identity)
+  const pinnedSessionIds = workspaces.pinnedSessionIds ?? []
   const seat: SessionRowSeat = {
+    isPinned: id => pinnedSessionIds.includes(id),
+    onTogglePin: id => {
+      const pinned = pinnedSessionIds.includes(id)
+      const action = pinned ? props.props.unpinSession(id) : props.props.pinSession(id)
+      action.catch((error: unknown) => {
+        console.warn(`dsh-enhanced-workspace: session ${pinned ? 'unpin' : 'pin'} rejected`, error)
+      })
+    },
     isFavorite: id => (state.favoriteSessionIds ?? []).includes(id),
     onToggleFavorite: id => props.props.actions.setSessionFavorite(id, !(state.favoriteSessionIds ?? []).includes(id)),
     isTodo: id => (state.todoSessionIds ?? []).includes(id),
@@ -4086,6 +4132,7 @@ function RepoForestView(props: {
   const { t, actions } = props.props
   const state = props.props.useStore(identity)
   const workspaces = props.props.useWorkspaces(identity)
+  const pinnedSessionIds = workspaces.pinnedSessionIds ?? []
   const sessions = props.props.useSessions(identity)
   const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity), state.completionReadAtById, sessions)
   const probe = props.git.probe
@@ -4105,7 +4152,7 @@ function RepoForestView(props: {
   // workspace without an archived session contributes no row below.
   const archivedOnlyIds = archivedFilter === 'only'
     ? new Set(workspaces.items
-      .filter(workspace => sessionLeafOf(workspace, sessions, state, workspaces.archivedSessionIds, new Map(), t('defaultWorkspaceName')) !== undefined)
+      .filter(workspace => sessionLeafOf(workspace, sessions, state, workspaces.archivedSessionIds, new Map(), t('defaultWorkspaceName'), pinnedSessionIds) !== undefined)
       .map(workspace => workspace.workspaceId))
     : undefined
   const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace =>
@@ -4143,6 +4190,7 @@ function RepoForestView(props: {
           workspaceById={workspaceById}
           sessions={sessions}
           archivedSessionIds={workspaces.archivedSessionIds}
+          pinnedSessionIds={pinnedSessionIds}
           state={state}
           callbacks={callbacks}
           sessionSeat={sessionSeat}
@@ -4163,7 +4211,7 @@ function RepoForestView(props: {
         <>
           <div className={css.gitNote}>{t('noGitWorkspaces')}</div>
           {nogit.map(workspaceId => {
-            const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, state, workspaces.archivedSessionIds, statuses, t('defaultWorkspaceName'))
+            const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, state, workspaces.archivedSessionIds, statuses, t('defaultWorkspaceName'), pinnedSessionIds)
             if (leaf === undefined) return null
             return (
               <LeafRow
@@ -4201,6 +4249,8 @@ function RepoGroupRow(props: {
   sessions: SessionListState
   /** Registry-global archive set: the member rows follow the archived filter. */
   archivedSessionIds: readonly SessionId[]
+  /** Registry-global pin set, most recently pinned first. */
+  pinnedSessionIds: readonly SessionId[]
   state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean>; archivedFilter?: ArchivedFilter }
   callbacks: RowCallbacks
   sessionSeat: SessionRowSeat
@@ -4271,7 +4321,7 @@ function RepoGroupRow(props: {
       {open && (
         <div className={css.repoChildren}>
           {props.repo.workspaceIds.map((workspaceId: WorkspaceId) => {
-            const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds, new Map(), props.t('defaultWorkspaceName'))
+            const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds, new Map(), props.t('defaultWorkspaceName'), props.pinnedSessionIds)
             if (leaf === undefined) return null
             return (
               <LeafRow
@@ -4307,6 +4357,7 @@ function sessionLeafOf(
   archivedSessionIds: readonly SessionId[] = [],
   statuses: SessionStatusTable = new Map(),
   defaultWorkspaceLabel?: string,
+  pinnedSessionIds: readonly SessionId[] = [],
 ): WorkspaceLeaf | undefined {
   if (workspace === undefined) return undefined
   const current = currentSessionIdOf(sessions)
@@ -4321,6 +4372,9 @@ function sessionLeafOf(
     .filter(summary => !summary.blank && sessionVisible(summary, current, archived, archivedFilter))
   // The archived-only view lists archives, not the Workspace inventory.
   if (archivedFilter === 'only' && members.length === 0) return undefined
+  const ordered = orderPinnedFirst(members, pinnedSessionIds, archived)
+  const pinnedSet = new Set(pinnedSessionIds)
+  const pinnedCount = ordered.filter(summary => pinnedSet.has(summary.id) && !archived.has(summary.id)).length
   return {
     key: workspace.workspaceId,
     workspaceId: workspace.workspaceId,
@@ -4330,13 +4384,14 @@ function sessionLeafOf(
       ? workspace.title
       : workspaceDisplayTitle(workspace.title, defaultWorkspaceLabel),
     sessionCount: members.length,
+    pinnedCount,
     expanded,
     containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
     // Repo-group leaves carry no subagent descendant index (their session
     // rows render runningSubagentCount: 0 too) — own activity only.
     status: workspaceSessionStatus(members, undefined, statuses, archived),
     sessions: expanded
-      ? members.map((summary): SessionNode => {
+      ? ordered.map((summary): SessionNode => {
         const status = statuses.get(summary.id)
         const pendingInteraction = pendingInteractionOf(status?.pendingInteraction)
         return {
@@ -4345,6 +4400,7 @@ function sessionLeafOf(
           title: summary.blank ? '' : summary.displayTitle,
           blank: summary.blank,
           archived: archived.has(summary.id),
+          pinned: pinnedSet.has(summary.id) && !archived.has(summary.id),
           running: summary.running,
           runningSubagentCount: 0,
           // Built-in parity: only the completion reminder renders green.
@@ -4470,8 +4526,16 @@ function sessionRowModel(props: {
         : dot === 'done' ? seat.t('sessionStatusDone') : undefined
   // The row menu entries (rename / fork / archive) — the same business list
   // the built-in path renders through its own Menu.
+  const pinned = seat.isPinned(session.id)
   const menuEntries = [
     { id: 'rename', label: seat.t('rename'), icon: <IconEditOutlineRegular /> },
+    ...(session.archived
+      ? []
+      : [{
+        id: 'pin',
+        label: seat.t(pinned ? 'sessionUnpin' : 'sessionPin'),
+        icon: pinned ? <IconPinFillRegular size={16} /> : <IconPinOutlineRegular size={16} />,
+      }]),
     { id: 'favorite', label: seat.t(seat.isFavorite(session.id) ? 'sessionUnfavorite' : 'sessionFavorite'), icon: <SessionFavoriteHeart label={seat.t('sessionFavorited')} /> },
     { id: 'todo', label: seat.t(seat.isTodo(session.id) ? 'sessionTodoRead' : 'sessionMarkTodo'), icon: <SessionTodoMark label={seat.t('sessionTodo')} /> },
     { id: 'fork', label: seat.t('sessionFork'), icon: <IconBranchOutlineRegular /> },
@@ -4482,6 +4546,7 @@ function sessionRowModel(props: {
   const onMenuSelect = (id: string): void => {
     props.menu.onOpenChange(menuKey, false)
     if (id === 'rename') seat.onRename(session.id, session.title)
+    else if (id === 'pin') seat.onTogglePin(session.id)
     else if (id === 'favorite') seat.onToggleFavorite(session.id)
     else if (id === 'todo') seat.onToggleTodo(session.id)
     else if (id === 'fork') seat.onFork(session.id)
@@ -4511,7 +4576,7 @@ function sessionRowModel(props: {
       </span>
     )
     : undefined
-  const hasMarks = (!session.blank && (seat.isTodo(session.id) || seat.isFavorite(session.id)))
+  const hasMarks = (!session.blank && (session.pinned || seat.isTodo(session.id) || seat.isFavorite(session.id)))
     || session.pendingInteraction === 'escalation'
     || dotMark !== undefined
   const menuOpen = props.menu.open(menuKey)
@@ -4544,6 +4609,7 @@ function sessionRowModel(props: {
     ...(hasMarks
       ? { trailing: (
         <span className={css.sessionMarks}>
+          {!session.blank && session.pinned && <SessionPinMark label={seat.t('sessionPinned')} />}
           {!session.blank && seat.isTodo(session.id) && <SessionTodoMark label={seat.t('sessionTodoReadHint')} onRead={() => seat.onToggleTodo(session.id)} />}
           {!session.blank && seat.isFavorite(session.id) && <SessionFavoriteHeart label={seat.t('sessionFavorited')} />}
           {session.pendingInteraction === 'escalation' && <EscalationMark label={seat.t('sessionStatusEscalation')} />}
@@ -4878,6 +4944,16 @@ function leafRowModel(props: {
       }
       : {}),
     trailing: <>
+      {leaf.pinnedCount > 0 && (
+        <span
+          className={css.workspacePinCount}
+          data-workspace-pin-count={leaf.pinnedCount}
+          title={callbacks.t('sessionPinnedCount', { n: leaf.pinnedCount })}
+        >
+          <SessionPinMark label={callbacks.t('sessionPinned')} size={12} />
+          <span>{leaf.pinnedCount}</span>
+        </span>
+      )}
       {!archivedRow && <WorkspaceTerminalButton workspaceId={leaf.workspaceId} t={callbacks.t} />}{gitPillMulti}
     </>,
     ...(dropZone === undefined ? {} : { dropState: dropZone }),
@@ -5270,6 +5346,8 @@ function repoGroupRowModel(props: {
   sessions: SessionListState
   /** Registry-global archive set: the member rows follow the archived filter. */
   archivedSessionIds: readonly SessionId[]
+  /** Registry-global pin set, most recently pinned first. */
+  pinnedSessionIds: readonly SessionId[]
   state: { groupExpansion: Record<string, boolean>; folderExpansion: Record<string, boolean>; archivedFilter?: ArchivedFilter }
   callbacks: RowCallbacks
   sessionSeat: SessionRowSeat
@@ -5296,7 +5374,7 @@ function repoGroupRowModel(props: {
   )
   const children: FileTreeNode[] = []
   for (const workspaceId of props.repo.workspaceIds) {
-    const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds, new Map(), props.t('defaultWorkspaceName'))
+    const leaf = sessionLeafOf(props.workspaceById.get(workspaceId), props.sessions, props.state, props.archivedSessionIds, new Map(), props.t('defaultWorkspaceName'), props.pinnedSessionIds)
     if (leaf === undefined) continue
     children.push(leafRowModel({
       leaf,
@@ -5394,6 +5472,7 @@ function ServiceGroupedView(props: {
   // (repo mode reads them; the degree of
   // git-gated rendering varies but the hook order never may).
   const workspaces = props.props.useWorkspaces(identity)
+  const pinnedSessionIds = workspaces.pinnedSessionIds ?? []
   const sessions = props.props.useSessions(identity)
   const statuses = sessionStatusTableOf(props.props.useSessionStatus(identity), props.state.completionReadAtById, sessions)
   const [openMenus, setOpenMenus] = useState<Record<string, boolean>>({})
@@ -5435,7 +5514,7 @@ function ServiceGroupedView(props: {
       // The archived-only view lists archives, not every registered repo.
       const archivedOnlyIds = archivedFilter === 'only'
         ? new Set(workspaces.items
-          .filter(workspace => sessionLeafOf(workspace, sessions, props.state, workspaces.archivedSessionIds, new Map(), t('defaultWorkspaceName')) !== undefined)
+          .filter(workspace => sessionLeafOf(workspace, sessions, props.state, workspaces.archivedSessionIds, new Map(), t('defaultWorkspaceName'), pinnedSessionIds) !== undefined)
           .map(workspace => workspace.workspaceId))
         : undefined
       const { repos, nogit } = deriveRepoGroups(probe, workspaces.items.filter(workspace =>
@@ -5472,6 +5551,7 @@ function ServiceGroupedView(props: {
           workspaceById,
           sessions,
           archivedSessionIds: workspaces.archivedSessionIds,
+          pinnedSessionIds,
           state: props.state,
           callbacks: props.callbacks,
           sessionSeat: props.sessionSeat,
@@ -5492,7 +5572,7 @@ function ServiceGroupedView(props: {
       if (nogit.length > 0) {
         allRows.push(<div key="git-note" className={css.gitNote}>{t('noGitWorkspaces')}</div>)
         for (const workspaceId of nogit) {
-          const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, props.state, workspaces.archivedSessionIds, statuses, t('defaultWorkspaceName'))
+          const leaf = sessionLeafOf(workspaceById.get(workspaceId), sessions, props.state, workspaces.archivedSessionIds, statuses, t('defaultWorkspaceName'), pinnedSessionIds)
           if (leaf === undefined) continue
           allRows.push(leafRowModel({
             leaf,

@@ -18,7 +18,7 @@ import {
   type SessionNode,
   type WorkspaceStatusChipKind,
 } from './model.ts'
-import { SessionFavoriteHeart, SessionTodoMark } from './SessionMarks.tsx'
+import { SessionFavoriteHeart, SessionPinMark, SessionTodoMark } from './SessionMarks.tsx'
 import css from './RecentsPanel.module.css'
 
 /** Translate seat accepted by the shared row helpers (the browser/panel locale prop). */
@@ -91,6 +91,24 @@ export function StatusChips(props: {
   )
 }
 
+/** Compact workspace-row summary of its pinned sessions. */
+export function PinnedCountChip({ count, t }: {
+  count: number
+  t: RecentsTranslate
+}): ReactNode {
+  if (count <= 0) return null
+  return (
+    <span
+      className={css.pinnedCountChip}
+      data-workspace-pin-count={count}
+      title={t('sessionPinnedCount', { n: count })}
+    >
+      <SessionPinMark label={t('sessionPinned')} size={12} />
+      <span>{count}</span>
+    </span>
+  )
+}
+
 /** Session-row status dot label (same mapping as the sidebar's session rows). */
 export function sessionDotLabel(session: SessionNode, dot: StateDotState, t: RecentsTranslate): string {
   if (dot === 'warning') {
@@ -129,6 +147,7 @@ export function SessionItem(props: {
         {dotLabel !== undefined && <span className={css.visuallyHidden}>{dotLabel}</span>}
       </span>
       <span className={css.sessionTitle}>{session.blank ? t('newSession') : session.title}</span>
+      {!session.blank && session.pinned && <SessionPinMark label={t('sessionPinned')} />}
       {!session.blank && todo && <SessionTodoMark label={t('sessionTodo')} />}
       {!session.blank && favorite && <SessionFavoriteHeart label={t('sessionFavorited')} />}
       {session.archived && <span className={css.archivedBadge}>{t('sessionArchived')}</span>}

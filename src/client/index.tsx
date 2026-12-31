@@ -406,6 +406,16 @@ export function apply(ctx: ClientContext): void {
     },
     archiveSession: async (sessionId) => { await ctx.workspaces.archiveSession(sessionId) },
     unarchiveSession: async (sessionId) => { await ctx.workspaces.unarchiveSession(sessionId) },
+    pinSession: async (sessionId) => {
+      const pin = ctx.workspaces.pinSession
+      if (typeof pin !== 'function') throw new Error('session pinning is unavailable in this DSH version')
+      await pin.call(ctx.workspaces, sessionId)
+    },
+    unpinSession: async (sessionId) => {
+      const unpin = ctx.workspaces.unpinSession
+      if (typeof unpin !== 'function') throw new Error('session unpinning is unavailable in this DSH version')
+      await unpin.call(ctx.workspaces, sessionId)
+    },
     insertSessionBefore: async (workspaceId, sessionId, beforeSessionId) => {
       await ctx.workspaces.insertSessionBefore(workspaceId, sessionId, beforeSessionId)
     },

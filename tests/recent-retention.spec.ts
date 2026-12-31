@@ -19,6 +19,7 @@ function workspace(
     createdAt: 0,
     label: id,
     sessionCount: 0,
+    pinnedCount: 0,
     expanded: false,
     containsCurrent: false,
     status,

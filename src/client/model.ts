@@ -1225,6 +1225,9 @@ export interface SessionNode {
   blank: boolean
   /** Archived membership: the row renders muted and is not openable (native parity). */
   archived: boolean
+  /** Registry-global pin membership: pinned rows lead their group and render
+   *  the neutral pin marker. Blank/archived rows never carry a pin. */
+  pinned: boolean
   pendingInteraction?: PendingInteractionStatus
   running: boolean
   runningSubagentCount: number
@@ -1364,6 +1367,9 @@ export interface WorkspaceLeaf {
   createdAt: number | undefined
   label: string
   sessionCount: number
+  /** Visible pinned sessions in this group; computed from members so a
+   *  collapsed leaf still shows the workspace-row pin count. */
+  pinnedCount: number
   expanded: boolean
   containsCurrent: boolean
   /** Aggregated session-status counts of the group's visible sessions (the
@@ -1486,6 +1492,32 @@ function orderedMembers(
 }
 
 /**
+ * Promote pinned rows ahead of the rest in registry pin order (most recently
+ * pinned first), preserving caller order within both partitions. Blank and
+ * excluded (archived) rows never lead; callers pass the archive set so a stale
+ * pin on an archived row cannot outrank live rows.
+ */
+export function orderPinnedFirst<T extends { id: SessionId; blank?: boolean }>(
+  rows: readonly T[],
+  pinnedSessionIds: readonly SessionId[],
+  excluded: ReadonlySet<SessionId> = new Set(),
+): T[] {
+  if (pinnedSessionIds.length === 0) return [...rows]
+  const byId = new Map(rows.map(row => [row.id, row]))
+  const seen = new Set<SessionId>()
+  const leading: T[] = []
+  for (const id of pinnedSessionIds) {
+    if (seen.has(id)) continue
+    const row = byId.get(id)
+    if (row === undefined || row.blank === true || excluded.has(id)) continue
+    leading.push(row)
+    seen.add(id)
+  }
+  if (leading.length === 0) return [...rows]
+  return [...leading, ...rows.filter(row => !seen.has(row.id))]
+}
+
+/**
  * Projection-table local contract of the session-stats domain package (a
  * plugin-side peer, not a peer dependency here): its key merges into
  * {@link SessionProjectionMap} at the host deployment, so consumers read the
@@ -1511,6 +1543,7 @@ function sessionNode(
   current: SessionId | undefined,
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
   archived = false,
+  pinned = false,
 ): SessionNode {
   const stats = projectionSessionStats(session.projectionValues)
   const status = statuses.get(session.id)
@@ -1521,6 +1554,7 @@ function sessionNode(
     title: sessionTitle(session),
     blank: session.blank,
     archived,
+    pinned: pinned && !archived && !session.blank,
     running: session.running,
     runningSubagentCount: descendants.get(session.id)?.runningCount ?? 0,
     // Built-in parity: ONLY the completion reminder (an observed stop outside
@@ -1678,6 +1712,8 @@ export function workspaceStatusChips(sessions: readonly SessionNode[]): Workspac
  * @param descendants - subagent descendant index ({@link indexSubagentDescendants}).
  * @param statuses - per-session UI-status facts (pending interaction +
  *   completion reminder; defaults to none).
+ * @param pinnedSessionIds - registry-global pin set, most recently pinned
+ *   first; pinned members lead the session rows and feed the leaf count.
  * @param rowKey - the group key this row's expansion reads/writes; defaults to
  *   the workspace id (the tree rows), the recency module passes its prefixed
  *   key ({@link recentGroupKey}) so its rows expand independently.
@@ -1691,6 +1727,7 @@ function buildLeaf(
   view: ForestView,
   descendants: ReadonlyMap<SessionId, SubagentDescendantSummary>,
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  pinnedSessionIds: readonly SessionId[] = [],
   rowKey: string = workspace.workspaceId,
 ): WorkspaceLeaf {
   const archivedFilter = view.archivedFilter ?? 'default'
@@ -1705,7 +1742,13 @@ function buildLeaf(
   const expanded = expandedGroups.has(key)
   // The stored session order belongs to the workspace, not to the row's
   // expansion key: tree rows and recency rows share one account order.
-  const ordered = orderedMembers(members, view.sessionOrderBy?.[workspace.workspaceId], view.orderBy ?? 'updated')
+  const ordered = orderPinnedFirst(
+    orderedMembers(members, view.sessionOrderBy?.[workspace.workspaceId], view.orderBy ?? 'updated'),
+    pinnedSessionIds,
+    archived,
+  )
+  const pinnedSet = new Set(pinnedSessionIds)
+  const pinnedCount = ordered.filter(member => pinnedSet.has(member.id) && !archived.has(member.id) && !member.blank).length
   const workSession = view.workRoot === undefined
     ? undefined
     : workSessionLocationOf(workspace.path, view.workRoot)
@@ -1722,11 +1765,19 @@ function buildLeaf(
     ...(defaultWorkspace ? { defaultWorkspace: true as const } : {}),
     ...(workSession === undefined ? {} : { workSession }),
     sessionCount: members.length,
+    pinnedCount,
     expanded,
     containsCurrent: current !== undefined && workspace.sessionIds.includes(current),
     status: workspaceSessionStatus(members, descendants, statuses, archived),
     sessions: expanded
-      ? ordered.map(member => sessionNode(member, descendants, current, statuses, archived.has(member.id)))
+      ? ordered.map(member => sessionNode(
+        member,
+        descendants,
+        current,
+        statuses,
+        archived.has(member.id),
+        pinnedSet.has(member.id),
+      ))
       : [],
   }
 }
@@ -1747,6 +1798,8 @@ function expandedGroupKeys(view: ForestView): ReadonlySet<string> {
  * @param workspace - the real workspace view.
  * @param archivedSessionIds - registry-global archive set.
  * @param view - expansion state and per-account session orders.
+ * @param statuses - per-session UI-status facts (defaults to none).
+ * @param pinnedSessionIds - registry-global pin set, most recently pinned first.
  */
 export function deriveWorkspaceLeaf(
   list: SessionListState,
@@ -1754,8 +1807,19 @@ export function deriveWorkspaceLeaf(
   archivedSessionIds: readonly SessionId[],
   view: ForestView,
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  pinnedSessionIds: readonly SessionId[] = [],
 ): WorkspaceLeaf {
-  return buildLeaf(workspace, list, currentSessionIdOf(list), new Set(archivedSessionIds), expandedGroupKeys(view), view, indexSubagentDescendants(list.byId), statuses)
+  return buildLeaf(
+    workspace,
+    list,
+    currentSessionIdOf(list),
+    new Set(archivedSessionIds),
+    expandedGroupKeys(view),
+    view,
+    indexSubagentDescendants(list.byId),
+    statuses,
+    pinnedSessionIds,
+  )
 }
 
 /**
@@ -1770,6 +1834,7 @@ export function deriveWorkspaceLeaf(
  * @param archivedSessionIds - registry-global archive set.
  * @param view - expansion state and the browser-local ungrouped order.
  * @param statuses - per-session UI-status facts (defaults to none).
+ * @param pinnedSessionIds - registry-global pin set, most recently pinned first.
  * @returns top-level rows in render order plus the ungrouped bucket.
  */
 export function deriveFolderForest(
@@ -1779,6 +1844,7 @@ export function deriveFolderForest(
   archivedSessionIds: readonly SessionId[],
   view: ForestView,
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  pinnedSessionIds: readonly SessionId[] = [],
 ): ForestResult {
   const archived = new Set(archivedSessionIds)
   const archivedFilter = view.archivedFilter ?? 'default'
@@ -1838,7 +1904,7 @@ export function deriveFolderForest(
         } else {
           const workspace = workspaceById.get(child.id)
           if (workspace === undefined || workAreaWorkspaceIds.has(workspace.workspaceId)) continue
-          const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses)
+          const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses, pinnedSessionIds)
           if (archivedFilter === 'only' && leaf.sessionCount === 0) continue
           rows.push({ kind: 'workspace', leaf })
           sessionCount += leaf.sessionCount
@@ -1868,7 +1934,7 @@ export function deriveFolderForest(
   if (workRoot !== undefined) {
     const workAreaRows: FolderRowNode[] = []
     if (workAreaChat !== undefined) {
-      const leaf = buildLeaf(workAreaChat, list, current, archived, expandedGroups, view, descendants, statuses)
+      const leaf = buildLeaf(workAreaChat, list, current, archived, expandedGroups, view, descendants, statuses, pinnedSessionIds)
       if (!(archivedFilter === 'only' && leaf.sessionCount === 0)) {
         workAreaRows.push({
           kind: 'workspace',
@@ -1886,7 +1952,7 @@ export function deriveFolderForest(
         Date.parse(right.createdAt) - Date.parse(left.createdAt)
         || String(left.workspaceId).localeCompare(String(right.workspaceId)))
       for (const workspace of group) {
-        const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses)
+        const leaf = buildLeaf(workspace, list, current, archived, expandedGroups, view, descendants, statuses, pinnedSessionIds)
         if (archivedFilter === 'only' && leaf.sessionCount === 0) continue
         const location = workSessionLocationOf(workspace.path, workRoot)
         if (location === undefined) continue
@@ -1953,7 +2019,7 @@ export function deriveFolderForest(
       session !== undefined && !accounted.has(session.id) && sessionVisible(session, current, archived, archivedFilter))
   let ungrouped: WorkspaceLeaf | undefined
   if (stray.length > 0) {
-    const ordered = ungroupedOrder === undefined
+    const baseOrdered = ungroupedOrder === undefined
       ? [...stray].sort(byRecency)
       : (() => {
         const byId = new Map(stray.map(session => [session.id as string, session]))
@@ -1971,6 +2037,9 @@ export function deriveFolderForest(
         }
         return out
       })()
+    const ordered = orderPinnedFirst(baseOrdered, pinnedSessionIds, archived)
+    const pinnedSet = new Set(pinnedSessionIds)
+    const pinnedCount = ordered.filter(session => pinnedSet.has(session.id) && !archived.has(session.id) && !session.blank).length
     ungrouped = {
       key: UNGROUPED_KEY,
       workspaceId: undefined,
@@ -1978,11 +2047,19 @@ export function deriveFolderForest(
       createdAt: undefined,
       label: view.ungroupedLabel ?? UNGROUPED_LABEL,
       sessionCount: ordered.length,
+      pinnedCount,
       expanded: expandedGroups.has(UNGROUPED_KEY),
       containsCurrent: currentGroup === UNGROUPED_KEY,
       status: workspaceSessionStatus(ordered, descendants, statuses),
       sessions: expandedGroups.has(UNGROUPED_KEY)
-        ? ordered.map(session => sessionNode(session, descendants, current, statuses))
+        ? ordered.map(session => sessionNode(
+          session,
+          descendants,
+          current,
+          statuses,
+          archived.has(session.id),
+          pinnedSet.has(session.id),
+        ))
         : [],
     }
   }
@@ -1996,6 +2073,7 @@ export function deriveFolderForest(
  * @param archivedSessionIds - registry-global archive set.
  * @param statuses - per-session UI-status facts (defaults to none).
  * @param archivedFilter - archived-row visibility choice (default: hide).
+ * @param pinnedSessionIds - registry-global pin set, most recently pinned first.
  * @returns flat rows in render order.
  */
 export function deriveFlat(
@@ -2003,6 +2081,7 @@ export function deriveFlat(
   archivedSessionIds: readonly SessionId[],
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
   archivedFilter: ArchivedFilter = 'default',
+  pinnedSessionIds: readonly SessionId[] = [],
 ): SessionNode[] {
   const archived = new Set(archivedSessionIds)
   const descendants = indexSubagentDescendants(list.byId)
@@ -2014,7 +2093,16 @@ export function deriveFlat(
     rows.push(session)
   }
   rows.sort(byRecency)
-  return rows.map(session => sessionNode(session, descendants, current, statuses, archived.has(session.id)))
+  const ordered = orderPinnedFirst(rows, pinnedSessionIds, archived)
+  const pinnedSet = new Set(pinnedSessionIds)
+  return ordered.map(session => sessionNode(
+    session,
+    descendants,
+    current,
+    statuses,
+    archived.has(session.id),
+    pinnedSet.has(session.id),
+  ))
 }
 
 /**
@@ -2172,14 +2260,21 @@ export function observeSessionActivity(
 
 /** Compact session names in a workspace: compact sections (recents and
  * pinned) use a three-row base plus every status-bearing session; ordinary
- * tree rows keep their five-row budget. Filtering the original order avoids
- * duplicates and status jumps. */
+ * tree rows keep their five-row budget. Pinned rows are always kept and lead
+ * the result; the remaining rows fill the default budget. Filtering the
+ * original order avoids duplicates and status jumps. */
 export function compactWorkspaceSessions(
   sessions: readonly SessionNode[],
   compact: boolean,
 ): readonly SessionNode[] {
   const limit = compact ? 3 : 5
-  return sessions.filter((session, index) => index < limit || (compact && sessionStatusDot({ ...session, pendingInteraction: session.pendingInteraction }) !== undefined))
+  const pinned = sessions.filter(session => session.pinned)
+  const ordinary = sessions.filter(session => !session.pinned)
+  const ordinaryLimit = Math.max(0, limit - pinned.length)
+  const shownOrdinary = ordinary.filter((session, index) =>
+    index < ordinaryLimit
+    || (compact && sessionStatusDot({ ...session, pendingInteraction: session.pendingInteraction }) !== undefined))
+  return [...pinned, ...shownOrdinary]
 }
 
 /** Grace period after a workspace's last status indicator clears. */
@@ -2242,6 +2337,7 @@ export interface RecentsNode extends WorkspaceLeaf {
  * @param view - expansion state and per-account session orders.
  * @param archivedSessionIds - registry-global archive set.
  * @param statuses - per-session UI-status facts (defaults to none).
+ * @param pinnedSessionIds - registry-global pin set, most recently pinned first.
  * @param retention - transient status observations / grace deadlines.
  * @param now - current time for expiry (injected by timer/tests).
  * @param busyTerminalWorkspaceIds - terminal-busy workspaces retained like session
@@ -2256,6 +2352,7 @@ export function deriveRecentWorkspaces(
   view: ForestView,
   archivedSessionIds: readonly SessionId[] = [],
   statuses: SessionStatusTable = EMPTY_STATUS_TABLE,
+  pinnedSessionIds: readonly SessionId[] = [],
   retention: ReadonlyMap<string, number | null> = new Map(),
   now: number = Date.now(),
   busyTerminalWorkspaceIds: ReadonlySet<string> = new Set(),
@@ -2275,7 +2372,7 @@ export function deriveRecentWorkspaces(
       node: {
         // The prefixed row key keeps the recency module's expand/collapse
         // independent from the workspace list's rows (no linkage).
-        ...buildLeaf(workspace, sessions, current, archived, expandedGroups, view, descendants, statuses, recentGroupKey(workspace.workspaceId)),
+        ...buildLeaf(workspace, sessions, current, archived, expandedGroups, view, descendants, statuses, pinnedSessionIds, recentGroupKey(workspace.workspaceId)),
         updatedAt: score,
       },
       score,

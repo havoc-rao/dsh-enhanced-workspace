@@ -68,6 +68,7 @@ const SESSIONS: SessionSummary[] = [
 const WORKSPACES_STATE = {
   items: WORKSPACES,
   archivedSessionIds: ['s-arch'] as SessionId[],
+  pinnedSessionIds: [] as SessionId[],
   phase: 'ready',
   state: 'ready',
   baselinesReady: true,
@@ -231,6 +232,26 @@ describe('RecentsPanel', () => {
     expect(container.textContent).toContain('暂无会话')
     expect(open).toHaveBeenCalledTimes(1)
     expect(startSession).toHaveBeenCalledTimes(1)
+  })
+
+  it('leads with pinned sessions and shows the workspace pin count and marker', async () => {
+    const previous = WORKSPACES_STATE.pinnedSessionIds
+    WORKSPACES_STATE.pinnedSessionIds = ['s-today-2'] as SessionId[]
+    try {
+      await renderPanel()
+      const toggle = buttonByLabel('展开「今日项目」的会话')!
+      const item = toggle.closest('li')!
+      expect(toggle.querySelector('[data-workspace-pin-count]')?.textContent).toContain('1')
+
+      click(toggle)
+      const sessionButtons = [...item.querySelectorAll<HTMLButtonElement>(':scope > ul button')]
+      expect(sessionButtons.map(button => button.querySelector('[class*="sessionTitle"]')?.textContent))
+        .toEqual(['Alpha 计划', '今日会话'])
+      expect(sessionButtons[0]!.querySelector('[data-session-pin]')).not.toBeNull()
+      expect(sessionButtons[1]!.querySelector('[data-session-pin]')).toBeNull()
+    } finally {
+      WORKSPACES_STATE.pinnedSessionIds = previous
+    }
   })
 
   it('searches workspace titles/paths and session titles, auto-expanding matches', async () => {

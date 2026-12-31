@@ -43,7 +43,7 @@ import {
   type RecentsTimeBucket,
   type SessionNode,
 } from './model.ts'
-import { relativeTimeLabel, SessionItem, StatusChips } from './RecentsRows.tsx'
+import { PinnedCountChip, relativeTimeLabel, SessionItem, StatusChips } from './RecentsRows.tsx'
 import { SessionTodoMark } from './SessionMarks.tsx'
 import type { createEnhancedWorkspaceStore } from './store.ts'
 import { ViewOptionsMenu } from './ViewOptionsMenu.tsx'
@@ -195,8 +195,9 @@ export function RecentsPanel({
       recentsView,
       workspaces.archivedSessionIds,
       statuses,
+      workspaces.pinnedSessionIds ?? [],
     ),
-    [filteredRecentsList, sessions, state.recentTouchById, recentsView, workspaces.archivedSessionIds, statuses],
+    [filteredRecentsList, sessions, state.recentTouchById, recentsView, workspaces.archivedSessionIds, statuses, workspaces.pinnedSessionIds],
   )
   const searching = query.trim().length > 0
   const searched = useMemo(() => searchRecentWorkspaces(rows, query), [rows, query])
@@ -439,6 +440,7 @@ export function RecentsPanel({
                               )}
                               <span className={css.workspaceMeta}>
                                 {hasTodo && <SessionTodoMark label={t('sessionTodo')} />}
+                                <PinnedCountChip count={node.pinnedCount} t={t} />
                                 <StatusChips sessions={node.sessions} t={t} />
                                 <span className={css.sessionCount}>
                                   {t('recentsPanelSessionCount', { n: node.sessionCount })}

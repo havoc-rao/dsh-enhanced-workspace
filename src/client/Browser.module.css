@@ -705,6 +705,42 @@
   vertical-align: middle;
 }
 
+.sessionPinMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--dsw-alias-label-caption, var(--dsw-alias-label-tertiary, rgba(128, 128, 128, 0.9)));
+  vertical-align: middle;
+}
+
+/* Workspace-row pin count: a compact, non-interactive summary of the group's
+ * pinned sessions. It sits in the trailing strip so a collapsed workspace
+ * still advertises the pins hidden behind it. */
+.workspacePinCount {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  gap: 3px;
+  height: 18px;
+  padding: 0 5px;
+  margin-right: 2px;
+  border-radius: 5px;
+  background: var(--dsw-alias-bg-layer-2, rgba(128, 128, 128, 0.12));
+  color: var(--dsw-alias-label-secondary, inherit);
+  font-size: 10px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.workspacePinCount .sessionPinMark {
+  width: 12px;
+  height: 12px;
+}
+
 .sessionTodoMark {
   display: inline-block;
   flex: none;

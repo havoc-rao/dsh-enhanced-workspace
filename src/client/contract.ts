@@ -418,6 +418,10 @@ export interface EnhancedWorkspaceInjected {
   archiveSession: (sessionId: SessionId) => Promise<void>
   /** Restore an archived Session to the live grouping surfaces (native unarchive). */
   unarchiveSession: (sessionId: SessionId) => Promise<void>
+  /** Pin a Session ahead of unpinned Sessions in its grouping surfaces. */
+  pinSession: (sessionId: SessionId) => Promise<void>
+  /** Remove a Session's pin without changing its saved order. */
+  unpinSession: (sessionId: SessionId) => Promise<void>
   /** Reorder a session inside its Workspace account (DOM-insertBefore semantics). */
   insertSessionBefore: (
     workspaceId: WorkspaceId,

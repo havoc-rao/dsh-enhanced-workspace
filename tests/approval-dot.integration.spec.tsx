@@ -145,9 +145,10 @@ function makeProps(
   return {
     wide: true,
     expandSidebar: vi.fn(),
-    useWorkspaces: (selector: (snapshot: { items: WorkspaceView[]; archivedSessionIds: never[]; state: string; phase: string; baselinesReady: boolean }) => unknown) => selector({
+    useWorkspaces: (selector: (snapshot: { items: WorkspaceView[]; archivedSessionIds: never[]; pinnedSessionIds: never[]; state: string; phase: string; baselinesReady: boolean }) => unknown) => selector({
       items: WORKSPACES,
       archivedSessionIds: [],
+      pinnedSessionIds: [],
       state: 'ready',
       phase: 'ready',
       baselinesReady: true,
@@ -173,6 +174,8 @@ function makeProps(
     forkSession: vi.fn(),
     archiveSession: vi.fn(async () => undefined),
     unarchiveSession: vi.fn(async () => undefined),
+    pinSession: vi.fn(async () => undefined),
+    unpinSession: vi.fn(async () => undefined),
     renameWorkspace: vi.fn(async () => undefined),
     relocateWorkspace: vi.fn(async () => undefined),
     killSessions: vi.fn(async () => undefined),

@@ -27,7 +27,7 @@ function freeze<T>(value: T): T {
 function leaf(id: string, expanded = false): FolderRowNode {
   return { kind: 'workspace', leaf: {
     key: id, workspaceId: W(id), cwd: `/${id}`, createdAt: 1, label: id,
-    sessionCount: 2, expanded, containsCurrent: false, status: { ongoing: 1 }, sessions: [],
+    sessionCount: 2, pinnedCount: 0, expanded, containsCurrent: false, status: { ongoing: 1 }, sessions: [],
   } }
 }
 function folder(id: string, rows: readonly FolderRowNode[], expanded = false, depth = 1): FolderRowNode {

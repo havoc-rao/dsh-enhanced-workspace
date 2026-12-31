@@ -142,6 +142,16 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   打开会话不自动清除，不与运行完成的已阅状态混用，不改变排序。
   内置 / fileTreeUi、分组 / 平铺共用状态；不按 workspace 基线修剪，操作立即
   保存。旧 Host 拒绝新增字段时沿用保留前缀兼容写盘，读取后解码清理。
+- Session 置顶直接使用宿主 `ctx.workspaces.pinnedSessionIds` 与
+  `pinSession` / `unpinSession`，不进入插件持久化信封；`useWorkspaces` 快照变化
+  即刷新。会话菜单「置顶会话 / 取消置顶」排在重命名之后，归档会话不显示该入口。
+  置顶行在所属工作区、未分类桶、仓库分组、平铺与 fileTreeUi 中前置，行尾显示
+  中性 pin 标记；工作区行显示 `pinnedCount` 计数（内置、fileTreeUi 与完整最近
+  面板同源），折叠后仍保留。默认额度仍是普通树 5 条、最近 / 顶置工作区块 3 条
+  （compact 区块的状态行照旧额外保留）：先保留全部 pinned 行，再用普通行补足；
+  因此 2 置顶 + 3 最近 = 5。`SessionNode.pinned` / `WorkspaceLeaf.pinnedCount`
+  是派生字段；归档、blank 行永不计作置顶，「显示其余」按 total − visible 计算。
+  宿主缺 pin 方法时动作 reject 并 console.warn，不伪装成功。
 - 顶部「视图选项」集成标记筛选：全部 / TODO / 收藏。按工作区内有效顶层
   会话的标记筛 workspace，排除归档、blank、subagent；保留目录祖先和原顺序，
   不改变展开状态，命中工作区仍展示其全部会话。与搜索叠加，置顶、仓库分组、
