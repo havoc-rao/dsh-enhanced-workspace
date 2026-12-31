@@ -148,8 +148,9 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   置顶行在所属工作区、未分类桶、仓库分组、平铺与 fileTreeUi 中前置，行尾显示
   中性 pin 标记；工作区行显示 `pinnedCount` 计数（内置、fileTreeUi 与完整最近
   面板同源），折叠后仍保留。默认额度仍是普通树 5 条、最近 / 顶置工作区块 3 条
-  （compact 区块的状态行照旧额外保留）：先保留全部 pinned 行，再用普通行补足；
-  因此 2 置顶 + 3 最近 = 5。`SessionNode.pinned` / `WorkspaceLeaf.pinnedCount`
+  （compact 区块的状态行照旧额外保留）：pinned 行不占这 X 个普通名额，先保留
+  全部 pinned 行，再照常保留 limit 条普通行；因此 2 置顶 + 3 最近 = 5。
+  `SessionNode.pinned` / `WorkspaceLeaf.pinnedCount`
   是派生字段；归档、blank 行永不计作置顶，「显示其余」按 total − visible 计算。
   宿主缺 pin 方法时动作 reject 并 console.warn，不伪装成功。
 - 顶部「视图选项」集成标记筛选：全部 / TODO / 收藏。按工作区内有效顶层

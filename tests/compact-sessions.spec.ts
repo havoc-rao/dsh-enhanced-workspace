@@ -112,7 +112,7 @@ describe('compactWorkspaceSessions', () => {
     expect(compactWorkspaceSessions(sessions, recent)).toEqual(sessions)
   })
 
-  it('keeps every pinned row and fills the remaining budget with ordinary rows', () => {
+  it('keeps every pinned row in addition to the full ordinary recent budget', () => {
     const pinned = [
       session('p1', { pinned: true }),
       session('p2', { pinned: true }),
@@ -121,34 +121,35 @@ describe('compactWorkspaceSessions', () => {
     const sessions = [...pinned, ...ordinary]
 
     expect(compactWorkspaceSessions(sessions, false).map(row => row.id)).toEqual([
-      'p1', 'p2', 'o0', 'o1', 'o2',
+      'p1', 'p2', 'o0', 'o1', 'o2', 'o3', 'o4',
     ])
     expect(compactWorkspaceSessions(sessions, true).map(row => row.id)).toEqual([
-      'p1', 'p2', 'o0',
+      'p1', 'p2', 'o0', 'o1', 'o2',
     ])
   })
 
-  it('keeps status-bearing ordinary rows beyond the pinned-filled budget in compact sections', () => {
+  it('keeps status-bearing ordinary rows beyond the recent budget in compact sections', () => {
     const pinned = [
       session('p1', { pinned: true }),
       session('p2', { pinned: true }),
     ]
     const ordinary = [
       session('o0'),
-      session('o1', { running: true }),
+      session('o1'),
       session('o2'),
+      session('o3', { running: true }),
     ]
     const sessions = [...pinned, ...ordinary]
 
     expect(compactWorkspaceSessions(sessions, true).map(row => row.id)).toEqual([
-      'p1', 'p2', 'o0', 'o1',
+      'p1', 'p2', 'o0', 'o1', 'o2', 'o3',
     ])
     expect(compactWorkspaceSessions(sessions, false).map(row => row.id)).toEqual([
-      'p1', 'p2', 'o0', 'o1', 'o2',
+      'p1', 'p2', 'o0', 'o1', 'o2', 'o3',
     ])
   })
 
-  it('shows every pinned row when the pin set exceeds the default budget', () => {
+  it('shows every pinned row in addition to the recent budget even when pins exceed it', () => {
     const pinned = Array.from({ length: 4 }, (_, index) => session(`p${index}`, { pinned: true }))
     const sessions = [...pinned, session('ordinary')]
 
@@ -156,7 +157,7 @@ describe('compactWorkspaceSessions', () => {
       'p0', 'p1', 'p2', 'p3', 'ordinary',
     ])
     expect(compactWorkspaceSessions(sessions, true).map(row => row.id)).toEqual([
-      'p0', 'p1', 'p2', 'p3',
+      'p0', 'p1', 'p2', 'p3', 'ordinary',
     ])
   })
 })

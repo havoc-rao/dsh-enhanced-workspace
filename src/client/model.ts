@@ -2261,8 +2261,9 @@ export function observeSessionActivity(
 /** Compact session names in a workspace: compact sections (recents and
  * pinned) use a three-row base plus every status-bearing session; ordinary
  * tree rows keep their five-row budget. Pinned rows are always kept and lead
- * the result; the remaining rows fill the default budget. Filtering the
- * original order avoids duplicates and status jumps. */
+ * the result WITHOUT consuming that base budget — pinning is an extra row,
+ * not a promotion within the recent quota. Filtering the original order
+ * avoids duplicates and status jumps. */
 export function compactWorkspaceSessions(
   sessions: readonly SessionNode[],
   compact: boolean,
@@ -2270,9 +2271,8 @@ export function compactWorkspaceSessions(
   const limit = compact ? 3 : 5
   const pinned = sessions.filter(session => session.pinned)
   const ordinary = sessions.filter(session => !session.pinned)
-  const ordinaryLimit = Math.max(0, limit - pinned.length)
   const shownOrdinary = ordinary.filter((session, index) =>
-    index < ordinaryLimit
+    index < limit
     || (compact && sessionStatusDot({ ...session, pendingInteraction: session.pendingInteraction }) !== undefined))
   return [...pinned, ...shownOrdinary]
 }
