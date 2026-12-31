@@ -35,6 +35,7 @@ import {
   deleteFolderIn,
   depthOf,
   deriveFlat,
+  deriveTabSessionStatus,
   deriveFolderForest,
   deriveRecentWorkspaces,
   dirActive,
@@ -632,6 +633,74 @@ describe('sessionStatusDot / dirActive', () => {
       summary('s5'), // pending interaction → waiting (outranks idle)
       summary('s6', { blank: true, running: true }), // not a visible session
     ], descendants, statuses)).toEqual({ warning: 1, ongoing: 3, done: 1 })
+  })
+})
+
+describe('deriveTabSessionStatus', () => {
+  it('splits live top-level tasks by tab and skips archived, blank and subagent rows', () => {
+    const workspace = (id: string, title: string, sessionIds: string[]): WorkspaceView => ({
+      workspaceId: W(id),
+      path: `/projects/${id}`,
+      title,
+      sessionIds: sessionIds.map(S),
+      createdAt: NOW,
+      updatedAt: NOW,
+    })
+    const chat = workspace('w-chat', 'default-workspace', ['c1', 'c2', 'c-arch', 'c-blank'])
+    const work = workspace('w-work', 'Work', ['w1', 'w2', 'w3', 'w4', 'w5', 'w-arch'])
+    const archived = workspace('w-archived', 'Archived', ['a1'])
+    const summary = (id: string, overrides: Partial<SessionSummary> = {}): SessionSummary => ({
+      id: S(id),
+      displayTitle: id,
+      running: false,
+      blank: false,
+      retainedBy: {},
+      updatedAt: 100,
+      ...overrides,
+    })
+    const list: SessionListState = {
+      ids: [S('c1'), S('c2'), S('c-arch'), S('c-blank'), S('w1'), S('w2'), S('w3'), S('w4'), S('w5'), S('w-arch'), S('a1'), S('u1'), S('sub')],
+      phase: 'ready',
+      projectionsBySession: {},
+      byId: {
+        c1: summary('c1', { running: true }),
+        c2: summary('c2'),
+        'c-arch': summary('c-arch'),
+        'c-blank': summary('c-blank', { blank: true, running: true }),
+        w1: summary('w1'),
+        w2: summary('w2'),
+        w3: summary('w3'),
+        w4: summary('w4'),
+        w5: summary('w5'),
+        'w-arch': summary('w-arch', { running: true }),
+        a1: summary('a1', { running: true }),
+        u1: summary('u1', { running: true }),
+        sub: summary('sub', { origin: 'subagent', parentId: S('w1'), running: true }),
+      } as Record<SessionId, SessionSummary>,
+    }
+    const statuses = new Map<SessionId, SessionStatusView>([
+      [S('c2'), { pendingInteraction: undefined, completionUnread: true }],
+      [S('c-arch'), { pendingInteraction: undefined, completionUnread: true }],
+      [S('w2'), { pendingInteraction: { kind: 'approval' }, completionUnread: false }],
+      [S('w3'), { pendingInteraction: undefined, completionUnread: true, completionFailed: true }],
+      [S('w4'), { pendingInteraction: undefined, completionUnread: true }],
+      [S('w-arch'), { pendingInteraction: undefined, completionUnread: true }],
+    ])
+
+    const counts = deriveTabSessionStatus(
+      [chat, work, archived],
+      list,
+      statuses,
+      new Set([S('c1'), S('c2'), S('c-arch'), S('c-blank')]),
+      new Set(['w-archived']),
+      [S('c-arch'), S('w-arch')],
+    )
+
+    // c1 running; c2 done; archived/blank chat rows ignored.
+    expect(counts.chat).toEqual({ ongoing: 1, done: 1 })
+    // w1 promoted by its running subagent; w2 waiting; w3 error; w4 done;
+    // w5 idle; ungrouped u1 counts; archived Workspace a1 and archived w-arch ignored.
+    expect(counts.workspace).toEqual({ warning: 1, ongoing: 2, error: 1, done: 1 })
   })
 })
 

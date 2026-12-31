@@ -3814,6 +3814,89 @@ describe('default workspace compatibility', () => {
     expect(indicator().style.width).toBe('42px')
   })
 
+  it('summarizes only the inactive tab and exposes the breakdown on hover/focus', async () => {
+    workspacesState = {
+      ...WORKSPACES_STATE,
+      items: [workspace('w-art', '绘画收集', ['s1', 's2', 's3']), defaultWorkspace(['s5', 's6'])],
+    }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1', 's2', 's3', 's5', 's6'],
+      byId: {
+        s1: { ...SESSIONS_BY_ID.s1!, running: true },
+        s2: SESSIONS_BY_ID.s2!,
+        s3: SESSIONS_BY_ID.s3!,
+        s5: { ...session('s5', '共享对话', 5000), running: true },
+        s6: session('s6', '工作会话', 6000),
+      },
+    }
+    statusState = new Map<SessionId, SessionStatus>([
+      ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+      ['s3' as SessionId, {
+        running: false,
+        pendingInteraction: { key: 'approval:s3', kind: 'approval', sessionId: 's3' as SessionId },
+        completionUnread: false,
+        completionFailed: false,
+      }],
+      ['s6' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+    ])
+    await renderBrowser()
+    const tabButtons = () => [...container.querySelectorAll<HTMLButtonElement>(`.${css.title} button`)]
+
+    // The active workspace tab stays clean; the hidden chat tab carries its two tasks.
+    let [workspacesTab, chatsTab] = tabButtons()
+    expect(workspacesTab!.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).toBeNull()
+    expect(workspacesTab!.getAttribute('aria-label')).toBe(zh.workspaces)
+    const chatPips = chatsTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status"]')!
+    expect(chatPips.dataset.scope).toBe('chat')
+    expect([...chatPips.querySelectorAll<HTMLElement>('[data-tab-status-pip]')]
+      .map(el => [el.dataset.tabStatusPip, el.textContent]))
+      .toEqual([['ongoing', '1'], ['done', '1']])
+    expect(chatsTab!.getAttribute('aria-label')).toBe('对话，运行中 1，已完成 1')
+    const chatPopover = chatsTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status-popover"]')!
+    expect(chatPopover.textContent).toContain('2 项任务')
+    expect(chatPopover.querySelectorAll('[data-tab-status-row]')).toHaveLength(2)
+    expect(chatPopover.textContent).toContain('点击标签切换到对话')
+
+    // Switching moves the pips to the now-hidden workspace tab.
+    click(chatsTab!)
+    ;[workspacesTab, chatsTab] = tabButtons()
+    expect(workspacesTab!.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).not.toBeNull()
+    expect(chatsTab!.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).toBeNull()
+    expect([...workspacesTab!.querySelectorAll<HTMLElement>('[data-tab-status-pip]')]
+      .map(el => [el.dataset.tabStatusPip, el.textContent]))
+      .toEqual([['warning', '1'], ['ongoing', '1'], ['done', '1']])
+    expect(workspacesTab!.getAttribute('aria-label')).toBe('工作区，待处理 1，运行中 1，已完成 1')
+    const workspacePopover = workspacesTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status-popover"]')!
+    expect(workspacePopover.textContent).toContain('3 项任务')
+    expect(workspacePopover.querySelectorAll('[data-tab-status-row]')).toHaveLength(3)
+
+    // The breakdown card is exposed by both hover and keyboard focus.
+    const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
+    expect(stylesheet).toMatch(/\.title button:hover > \.tabStatusPop,\s*\.title button:focus-visible > \.tabStatusPop/)
+  })
+
+  it('keeps the title row unchanged when the inactive tab has no live tasks', async () => {
+    workspacesState = {
+      ...WORKSPACES_STATE,
+      items: [workspace('w-art', '绘画收集', ['s1']), defaultWorkspace(['s2'])],
+    }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1', 's2'],
+      byId: { s1: SESSIONS_BY_ID.s1!, s2: SESSIONS_BY_ID.s2! },
+    }
+    statusState = new Map()
+    await renderBrowser()
+    const tabButtons = [...container.querySelectorAll<HTMLButtonElement>(`.${css.title} button`)]
+    expect(tabButtons).toHaveLength(2)
+    for (const button of tabButtons) {
+      expect(button.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).toBeNull()
+      expect(button.querySelector('[data-dsh-enhanced-workspace="tab-status-popover"]')).toBeNull()
+    }
+    expect(tabButtons.map(button => button.getAttribute('aria-label'))).toEqual([zh.workspaces, zh.chats])
+  })
+
   it('uses the existing default workspace for chats even before a work root is saved', async () => {
     workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace(['s1'])] }
     sessionsState = { ...SESSIONS_STATE, ids: ['s1'], byId: { s1: SESSIONS_BY_ID.s1 } }

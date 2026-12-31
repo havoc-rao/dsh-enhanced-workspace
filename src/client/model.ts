@@ -1636,6 +1636,74 @@ export function workspaceSessionStatus(
   return counts
 }
 
+/** Per-tab row-dot counts for the two sidebar scopes. */
+export interface TabSessionStatus {
+  readonly workspace: WorkspaceSessionStatus
+  readonly chat: WorkspaceSessionStatus
+}
+
+/**
+ * Bucket every live top-level session into its sidebar tab and row-dot state.
+ *
+ * The two scopes are mutually exclusive: sessions belonging to a chat
+ * Workspace (shared default area, work sessions, automatic default Workspace)
+ * land in `chat`; every other top-level session — including sessions outside
+ * every Workspace — lands in `workspace`. Archived Sessions, archived
+ * Workspaces (user or directory-missing), blank placeholders and
+ * subagent-origin rows never contribute; running descendants still promote
+ * their parent row through the same subagent index the row dots use.
+ *
+ * Counts deliberately ignore the active tab, search query, mark filter and
+ * archived-session visibility choice: they describe the tasks each tab owns,
+ * not the rows a transient filter happens to show. The same row-dot
+ * outranking applies (pending interaction > activity > completion reminder),
+ * and only unread completion reminders count as done / error.
+ * @param items - Workspace baseline (membership and archive facts).
+ * @param list - sessions list snapshot.
+ * @param statuses - per-session UI-status facts (pending + completion reminder).
+ * @param chatSessionIds - session ids owned by the chat tab.
+ * @param archivedWorkspaceIds - effective archived Workspace ids.
+ * @param archivedSessionIds - registry-global archived session ids.
+ * @returns per-tab counts, absent keys read 0.
+ */
+export function deriveTabSessionStatus(
+  items: readonly WorkspaceView[],
+  list: SessionListState,
+  statuses: SessionStatusTable,
+  chatSessionIds: ReadonlySet<string>,
+  archivedWorkspaceIds: ReadonlySet<string>,
+  archivedSessionIds: readonly string[],
+): TabSessionStatus {
+  const archivedSessions = new Set(archivedSessionIds)
+  const archivedWorkspaceSessions = new Set<SessionId>()
+  for (const item of items) {
+    if (!archivedWorkspaceIds.has(item.workspaceId)) continue
+    for (const id of item.sessionIds) archivedWorkspaceSessions.add(id)
+  }
+  const descendants = indexSubagentDescendants(list.byId)
+  const workspace: WorkspaceSessionStatus = {}
+  const chat: WorkspaceSessionStatus = {}
+  for (const id of list.ids) {
+    const session = list.byId[id]
+    if (session === undefined) continue
+    if (session.origin === 'subagent' || session.blank) continue
+    if (archivedSessions.has(id) || archivedWorkspaceSessions.has(id)) continue
+    const status = statuses.get(id)
+    const dot = sessionStatusDot({
+      pendingInteraction: pendingInteractionOf(status?.pendingInteraction),
+      running: session.running,
+      runningSubagentCount: descendants.get(id)?.runningCount ?? 0,
+      completed: status?.completionUnread === true,
+      failed: status?.completionFailed === true,
+      blank: session.blank,
+    })
+    if (dot === undefined) continue
+    const bucket = chatSessionIds.has(id) ? chat : workspace
+    bucket[dot] = (bucket[dot] ?? 0) + 1
+  }
+  return { workspace, chat }
+}
+
 /** One nonzero status bucket of the complete recents panel's workspace chips. */
 export interface WorkspaceStatusChip {
   kind: WorkspaceStatusChipKind

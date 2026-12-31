@@ -130,6 +130,7 @@ import {
   deriveFlat,
   deriveFolderForest,
   deriveRecentWorkspaces,
+  deriveTabSessionStatus,
   compactWorkspaceSessions,
   observeRecentRetention,
   dirActive,
@@ -163,6 +164,7 @@ import {
   type SessionNode,
   type SessionStatusTable,
   type WorkspaceLeaf,
+  type WorkspaceSessionStatus,
 } from './model.ts'
 import {
   aggregateWorkspaceTrees,
@@ -451,6 +453,85 @@ function ShowAllRecentsButton(props: {
   )
 }
 
+/** Fixed row order and localized short labels of the tab status hint. */
+const TAB_STATUS_ROWS = [
+  ['warning', 'tabStatusPending'],
+  ['ongoing', 'tabStatusRunning'],
+  ['error', 'tabStatusError'],
+  ['done', 'tabStatusDone'],
+] as const
+
+/**
+ * Accessible name of a header tab. The active tab keeps its plain label; the
+ * inactive tab carries the status summary of the tasks hidden behind it.
+ */
+function tabAriaLabel(
+  label: string,
+  counts: WorkspaceSessionStatus,
+  active: boolean,
+  t: EnhancedWorkspaceBrowserProps['t'],
+): string {
+  if (active) return label
+  const parts = TAB_STATUS_ROWS
+    .filter(([state]) => (counts[state] ?? 0) > 0)
+    .map(([state, labelKey]) => `${t(labelKey)} ${counts[state]}`)
+  return parts.length === 0 ? label : t('tabStatusAria', { name: label, statuses: parts.join(t('tabStatusListSeparator')) })
+}
+
+/**
+ * Inactive-tab status pips plus the hover/focus breakdown card. The active
+ * tab renders nothing here: its tasks are already visible in the list below,
+ * so only the tab the user cannot see carries a summary.
+ */
+function TabStatusHint(props: {
+  scope: 'workspace' | 'chat'
+  counts: WorkspaceSessionStatus
+  targetLabel: string
+  t: EnhancedWorkspaceBrowserProps['t']
+}): ReactNode {
+  const rows = TAB_STATUS_ROWS.filter(([state]) => (props.counts[state] ?? 0) > 0)
+  if (rows.length === 0) return null
+  const total = rows.reduce((sum, [state]) => sum + (props.counts[state] ?? 0), 0)
+  const totalLabel = props.t(total === 1 ? 'tabStatusTaskCountOne' : 'tabStatusTaskCountOther', { n: total })
+  return (
+    <>
+      <span
+        className={css.tabStatus}
+        data-dsh-enhanced-workspace="tab-status"
+        data-scope={props.scope}
+        aria-hidden="true"
+      >
+        {rows.map(([state]) => (
+          <span key={state} className={css.tabStatusPip} data-tab-status-pip={state}>
+            <StateDot state={state} size={state === 'ongoing' ? 11 : 10} />
+            <span className={css.tabStatusPipCount}>{props.counts[state] ?? 0}</span>
+          </span>
+        ))}
+      </span>
+      <span
+        className={css.tabStatusPop}
+        role="tooltip"
+        aria-hidden="true"
+        data-dsh-enhanced-workspace="tab-status-popover"
+        data-scope={props.scope}
+      >
+        <span className={css.tabStatusPopHead}>
+          <span>{props.targetLabel}</span>
+          <span className={css.tabStatusPopTotal}>{totalLabel}</span>
+        </span>
+        {rows.map(([state, labelKey]) => (
+          <span key={state} className={css.tabStatusPopRow} data-tab-status-row={state}>
+            <StateDot state={state} size={state === 'ongoing' ? 12 : 10} />
+            <span className={css.tabStatusPopLabel}>{props.t(labelKey)}</span>
+            <span className={css.tabStatusPopCount}>{props.counts[state] ?? 0}</span>
+          </span>
+        ))}
+        <span className={css.tabStatusPopFoot}>{props.t('tabStatusSwitchTo', { name: props.targetLabel })}</span>
+      </span>
+    </>
+  )
+}
+
 /** Immutable membership toggle for local expand arrays. */
 function toggled(list: readonly string[], key: string): string[] {
   return list.includes(key) ? list.filter(candidate => candidate !== key) : [...list, key]
@@ -613,6 +694,21 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const archivedList = useMemo(
     () => scopedWorkspaces(workspaces.items, archivedIds, 'archived'),
     [workspaces.items, archivedIds],
+  )
+  // Inactive-tab summary: live tasks owned by each tab, independent of the
+  // active tab, search query, mark filter and archived-session visibility.
+  // Archived Sessions / Workspaces, blank rows and subagent-origin rows are
+  // excluded by the derivation, matching the row dots' visibility rules.
+  const tabStatus = useMemo(
+    () => deriveTabSessionStatus(
+      workspaces.items,
+      sessions,
+      statuses,
+      chatScope.sessionIds,
+      archivedIds,
+      workspaces.archivedSessionIds,
+    ),
+    [workspaces.items, sessions, statuses, chatScope.sessionIds, archivedIds, workspaces.archivedSessionIds],
   )
   const scopedList = markFilter === 'archived' ? archivedList : activeList
   // The optional fileTreeUi v2 service snapshot (undefined = missing /
@@ -1835,18 +1931,27 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               ref={workspacesTabRef}
               type="button"
               aria-pressed={!chats}
+              aria-label={tabAriaLabel(t('workspaces'), tabStatus.workspace, !chats, t)}
+              data-dsh-enhanced-workspace="workspaces"
               onClick={() => { setChats(false); setSearchOpen(false) }}
             >
               {t('workspaces')}
+              {chats && (
+                <TabStatusHint scope="workspace" counts={tabStatus.workspace} targetLabel={t('workspaces')} t={t} />
+              )}
             </button>
             <button
               ref={chatsTabRef}
               type="button"
               aria-pressed={chats}
+              aria-label={tabAriaLabel(t('chats'), tabStatus.chat, chats, t)}
               data-dsh-enhanced-workspace="chats"
               onClick={() => { setChats(true); setSearchOpen(false) }}
             >
               {t('chats')}
+              {!chats && (
+                <TabStatusHint scope="chat" counts={tabStatus.chat} targetLabel={t('chats')} t={t} />
+              )}
             </button>
             {tabIndicator && (
               <span
