@@ -68,7 +68,7 @@
 .title {
   position: relative;
   display: flex;
-  gap: 10px;
+  gap: 6px;
   font-weight: 600;
 }
 
@@ -85,23 +85,23 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   transition: color 120ms ease;
 }
 .title button[aria-pressed='true'] {
   color: inherit;
 }
 
-/* Inactive-tab status pips: compact row-dot counts only on the tab whose
-   tasks are currently hidden. The active tab stays clean because its own
-   list is visible directly below. */
+/* Per-tab status pips: both tabs carry their own live summary, including the
+   tab currently on screen. Compact dots/counts keep the title row within the
+   narrow sidebar even with the four workspace action icons. */
 .tabStatus {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 3px;
   flex: none;
   color: var(--dsw-alias-label-tertiary, #8a8a8a);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 500;
   line-height: 1;
   letter-spacing: 0;
@@ -111,7 +111,21 @@
 .tabStatusPip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
+}
+.tabStatusDot {
+  display: inline-block;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--dsw-alias-state-warn-primary, #f59e0b);
+}
+.tabStatusDot[data-state='error'] {
+  background: var(--dsw-alias-state-error-primary, #e5484d);
+}
+.tabStatusDot[data-state='done'] {
+  background: var(--dsw-alias-state-success-primary, #1f9d55);
 }
 .tabStatusPipCount {
   color: var(--dsw-alias-label-secondary, #aaa);
@@ -232,7 +246,7 @@
 
 .headerActions {
   display: flex;
-  gap: 4px;
+  gap: 1px;
 }
 
 .iconButton {

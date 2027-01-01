@@ -461,17 +461,12 @@ const TAB_STATUS_ROWS = [
   ['done', 'tabStatusDone'],
 ] as const
 
-/**
- * Accessible name of a header tab. The active tab keeps its plain label; the
- * inactive tab carries the status summary of the tasks hidden behind it.
- */
+/** Accessible name of a header tab, including its live status summary. */
 function tabAriaLabel(
   label: string,
   counts: WorkspaceSessionStatus,
-  active: boolean,
   t: EnhancedWorkspaceBrowserProps['t'],
 ): string {
-  if (active) return label
   const parts = TAB_STATUS_ROWS
     .filter(([state]) => (counts[state] ?? 0) > 0)
     .map(([state, labelKey]) => `${t(labelKey)} ${counts[state]}`)
@@ -479,9 +474,8 @@ function tabAriaLabel(
 }
 
 /**
- * Inactive-tab status pips plus the hover/focus breakdown card. The active
- * tab renders nothing here: its tasks are already visible in the list below,
- * so only the tab the user cannot see carries a summary.
+ * Per-tab status pips plus the hover/focus breakdown card. Both tabs carry
+ * their own summary, including the tab currently on screen.
  */
 function TabStatusHint(props: {
   scope: 'workspace' | 'chat'
@@ -503,7 +497,9 @@ function TabStatusHint(props: {
       >
         {rows.map(([state]) => (
           <span key={state} className={css.tabStatusPip} data-tab-status-pip={state}>
-            <StateDot state={state} size={state === 'ongoing' ? 11 : 10} />
+            {state === 'ongoing'
+              ? <StateDot state="ongoing" size={11} />
+              : <span className={css.tabStatusDot} data-state={state} aria-hidden="true" />}
             <span className={css.tabStatusPipCount}>{props.counts[state] ?? 0}</span>
           </span>
         ))}
@@ -526,7 +522,7 @@ function TabStatusHint(props: {
             <span className={css.tabStatusPopCount}>{props.counts[state] ?? 0}</span>
           </span>
         ))}
-        <span className={css.tabStatusPopFoot}>{props.t('tabStatusSwitchTo', { name: props.targetLabel })}</span>
+        <span className={css.tabStatusPopFoot}>{props.t('tabStatusFootnote')}</span>
       </span>
     </>
   )
@@ -649,7 +645,14 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     const active = activeTab === 1 ? chatsTabRef.current : workspacesTabRef.current
     if (!container || !active) return
     const measure = () => {
-      const next = { left: active.offsetLeft, width: active.offsetWidth }
+      const label = active.querySelector<HTMLElement>('[data-tab-label]')
+      const labelWidth = label?.offsetWidth ?? 0
+      // With status pips inside the button, the shared bar still tracks only
+      // the tab label. jsdom has no layout (label width 0), so tests that stub
+      // the button geometry keep the whole-button fallback.
+      const next = label !== null && labelWidth > 0
+        ? { left: active.offsetLeft + label.offsetLeft, width: labelWidth }
+        : { left: active.offsetLeft, width: active.offsetWidth }
       setTabIndicator(previous => (
         previous && previous.left === next.left && previous.width === next.width ? previous : next
       ))
@@ -1931,27 +1934,23 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
               ref={workspacesTabRef}
               type="button"
               aria-pressed={!chats}
-              aria-label={tabAriaLabel(t('workspaces'), tabStatus.workspace, !chats, t)}
+              aria-label={tabAriaLabel(t('workspaces'), tabStatus.workspace, t)}
               data-dsh-enhanced-workspace="workspaces"
               onClick={() => { setChats(false); setSearchOpen(false) }}
             >
-              {t('workspaces')}
-              {chats && (
-                <TabStatusHint scope="workspace" counts={tabStatus.workspace} targetLabel={t('workspaces')} t={t} />
-              )}
+              <span data-tab-label="true">{t('workspaces')}</span>
+              <TabStatusHint scope="workspace" counts={tabStatus.workspace} targetLabel={t('workspaces')} t={t} />
             </button>
             <button
               ref={chatsTabRef}
               type="button"
               aria-pressed={chats}
-              aria-label={tabAriaLabel(t('chats'), tabStatus.chat, chats, t)}
+              aria-label={tabAriaLabel(t('chats'), tabStatus.chat, t)}
               data-dsh-enhanced-workspace="chats"
               onClick={() => { setChats(true); setSearchOpen(false) }}
             >
-              {t('chats')}
-              {!chats && (
-                <TabStatusHint scope="chat" counts={tabStatus.chat} targetLabel={t('chats')} t={t} />
-              )}
+              <span data-tab-label="true">{t('chats')}</span>
+              <TabStatusHint scope="chat" counts={tabStatus.chat} targetLabel={t('chats')} t={t} />
             </button>
             {tabIndicator && (
               <span

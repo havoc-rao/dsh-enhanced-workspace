@@ -3814,7 +3814,46 @@ describe('default workspace compatibility', () => {
     expect(indicator().style.width).toBe('42px')
   })
 
-  it('summarizes only the inactive tab and exposes the breakdown on hover/focus', async () => {
+  it('keeps the shared indicator on the tab label when status pips are present', async () => {
+    workspacesState = {
+      ...WORKSPACES_STATE,
+      items: [workspace('w-art', '绘画收集', ['s1']), defaultWorkspace(['s2'])],
+    }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1', 's2'],
+      byId: {
+        s1: { ...SESSIONS_BY_ID.s1!, running: true },
+        s2: SESSIONS_BY_ID.s2!,
+      },
+    }
+    statusState = new Map<SessionId, SessionStatus>([
+      ['s2' as SessionId, { running: false, pendingInteraction: undefined, completionUnread: true, completionFailed: false }],
+    ])
+    await renderBrowser()
+    const title = container.querySelector<HTMLElement>(`.${css.title}`)!
+    const [workspacesTab, chatsTab] = [...title.querySelectorAll<HTMLButtonElement>('button')]
+    const workspacesLabel = workspacesTab!.querySelector<HTMLElement>('[data-tab-label]')!
+    const chatsLabel = chatsTab!.querySelector<HTMLElement>('[data-tab-label]')!
+    Object.defineProperty(workspacesTab!, 'offsetLeft', { configurable: true, value: 0 })
+    Object.defineProperty(workspacesTab!, 'offsetWidth', { configurable: true, value: 80 })
+    Object.defineProperty(workspacesLabel, 'offsetLeft', { configurable: true, value: 0 })
+    Object.defineProperty(workspacesLabel, 'offsetWidth', { configurable: true, value: 39 })
+    Object.defineProperty(chatsTab!, 'offsetLeft', { configurable: true, value: 86 })
+    Object.defineProperty(chatsTab!, 'offsetWidth', { configurable: true, value: 62 })
+    Object.defineProperty(chatsLabel, 'offsetLeft', { configurable: true, value: 0 })
+    Object.defineProperty(chatsLabel, 'offsetWidth', { configurable: true, value: 26 })
+    const indicator = () => title.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="scope-indicator"]')!
+
+    click(chatsTab!)
+    expect(indicator().style.transform).toBe('translateX(86px)')
+    expect(indicator().style.width).toBe('26px')
+    click(workspacesTab!)
+    expect(indicator().style.transform).toBe('translateX(0px)')
+    expect(indicator().style.width).toBe('39px')
+  })
+
+  it('shows a status summary on both tabs and exposes each breakdown on hover/focus', async () => {
     workspacesState = {
       ...WORKSPACES_STATE,
       items: [workspace('w-art', '绘画收集', ['s1', 's2', 's3']), defaultWorkspace(['s5', 's6'])],
@@ -3843,10 +3882,18 @@ describe('default workspace compatibility', () => {
     await renderBrowser()
     const tabButtons = () => [...container.querySelectorAll<HTMLButtonElement>(`.${css.title} button`)]
 
-    // The active workspace tab stays clean; the hidden chat tab carries its two tasks.
+    // Both tabs summarize their own tasks, including the active workspace tab.
     let [workspacesTab, chatsTab] = tabButtons()
-    expect(workspacesTab!.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).toBeNull()
-    expect(workspacesTab!.getAttribute('aria-label')).toBe(zh.workspaces)
+    const workspacePips = workspacesTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status"]')!
+    expect(workspacePips.dataset.scope).toBe('workspace')
+    expect([...workspacePips.querySelectorAll<HTMLElement>('[data-tab-status-pip]')]
+      .map(el => [el.dataset.tabStatusPip, el.textContent]))
+      .toEqual([['warning', '1'], ['ongoing', '1'], ['done', '1']])
+    expect(workspacesTab!.getAttribute('aria-label')).toBe('工作区，待处理 1，运行中 1，已完成 1')
+    const workspacePopover = workspacesTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status-popover"]')!
+    expect(workspacePopover.textContent).toContain('3 项任务')
+    expect(workspacePopover.querySelectorAll('[data-tab-status-row]')).toHaveLength(3)
+
     const chatPips = chatsTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status"]')!
     expect(chatPips.dataset.scope).toBe('chat')
     expect([...chatPips.querySelectorAll<HTMLElement>('[data-tab-status-pip]')]
@@ -3856,27 +3903,28 @@ describe('default workspace compatibility', () => {
     const chatPopover = chatsTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status-popover"]')!
     expect(chatPopover.textContent).toContain('2 项任务')
     expect(chatPopover.querySelectorAll('[data-tab-status-row]')).toHaveLength(2)
-    expect(chatPopover.textContent).toContain('点击标签切换到对话')
+    expect(chatPopover.textContent).toContain(zh.tabStatusFootnote)
 
-    // Switching moves the pips to the now-hidden workspace tab.
+    // Switching tabs leaves both summaries in place.
     click(chatsTab!)
     ;[workspacesTab, chatsTab] = tabButtons()
     expect(workspacesTab!.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).not.toBeNull()
-    expect(chatsTab!.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).toBeNull()
+    expect(chatsTab!.querySelector('[data-dsh-enhanced-workspace="tab-status"]')).not.toBeNull()
     expect([...workspacesTab!.querySelectorAll<HTMLElement>('[data-tab-status-pip]')]
       .map(el => [el.dataset.tabStatusPip, el.textContent]))
       .toEqual([['warning', '1'], ['ongoing', '1'], ['done', '1']])
     expect(workspacesTab!.getAttribute('aria-label')).toBe('工作区，待处理 1，运行中 1，已完成 1')
-    const workspacePopover = workspacesTab!.querySelector<HTMLElement>('[data-dsh-enhanced-workspace="tab-status-popover"]')!
-    expect(workspacePopover.textContent).toContain('3 项任务')
-    expect(workspacePopover.querySelectorAll('[data-tab-status-row]')).toHaveLength(3)
+    expect([...chatsTab!.querySelectorAll<HTMLElement>('[data-tab-status-pip]')]
+      .map(el => [el.dataset.tabStatusPip, el.textContent]))
+      .toEqual([['ongoing', '1'], ['done', '1']])
+    expect(chatsTab!.getAttribute('aria-label')).toBe('对话，运行中 1，已完成 1')
 
     // The breakdown card is exposed by both hover and keyboard focus.
     const stylesheet = readFileSync('src/client/Browser.module.css', 'utf8')
     expect(stylesheet).toMatch(/\.title button:hover > \.tabStatusPop,\s*\.title button:focus-visible > \.tabStatusPop/)
   })
 
-  it('keeps the title row unchanged when the inactive tab has no live tasks', async () => {
+  it('keeps the title row unchanged when both tabs have no live tasks', async () => {
     workspacesState = {
       ...WORKSPACES_STATE,
       items: [workspace('w-art', '绘画收集', ['s1']), defaultWorkspace(['s2'])],
