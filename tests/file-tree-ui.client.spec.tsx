@@ -482,7 +482,7 @@ describe('Space cross-section drag (framework rows)', () => {
     expect(instance.getSnapshot().pinnedWorkspaceIds).toEqual(order)
     expect(section('pinned')!.querySelector('[role="treeitem"]')).toBe(notes)
     expect(instance.getSnapshot().folders).toBe(before)
-    expect(props.persistence.save).toHaveBeenCalledWith(expect.objectContaining({ pinnedWorkspaceIds: order }))
+    expect(props.persistence.save).toHaveBeenCalledWith(expect.objectContaining({ pinnedWorkspaceIds: order }), expect.any(Number))
   })
 
   it.each(['recents', 'all'] as const)('keeps the %s native source mounted and layout stable with empty and populated pins', async (sourceSection) => {

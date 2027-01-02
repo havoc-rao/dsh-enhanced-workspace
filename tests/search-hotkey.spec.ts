@@ -16,7 +16,7 @@ import { createShortcutGroupRegistrar, type GroupedShortcutCommand } from '../sr
 const t: WorkspaceSearchTranslate = key => `copy:${key}`
 
 /** One catalog row fixture; `keys` are the effective presentation. */
-function row(keys: readonly string[], id = WORKSPACE_SEARCH_COMMAND_ID): ShortcutCatalogEntry {
+function row(keys: readonly string[], id: ShortcutCatalogEntry['id'] = WORKSPACE_SEARCH_COMMAND_ID): ShortcutCatalogEntry {
   return {
     id: id as ShortcutCatalogEntry['id'], label: 'copy:shortcutFocusWorkspaceSearch', aliases: [],
     keys, aria: keys.length > 0 ? 'Control+Shift+F' : undefined, binding: null,
@@ -176,7 +176,7 @@ describe('workspace search shortcut hint source', () => {
     expect(workspaceSearchShortcutEntry([row(['⇧', '+', '⌘', '+', 'F'])])).toMatchObject({
       id: WORKSPACE_SEARCH_COMMAND_ID, keys: ['⇧', '+', '⌘', '+', 'F'],
     })
-    expect(workspaceSearchShortcutEntry([row(['K'], 'terminal.new')])).toBeUndefined()
+    expect(workspaceSearchShortcutEntry([row(['K'], 'terminal.new' as ShortcutCatalogEntry['id'])])).toBeUndefined()
   })
 
   it('stays empty before attach and notifies subscribers on attach, catalog edits and detach', () => {

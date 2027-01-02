@@ -33,6 +33,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
+import { StaleWorkspaceRevisionError } from './persistence.ts'
 import {
   IconArchiveOutlineRegular,
   IconBranchOutlineRegular,
@@ -549,7 +550,43 @@ const SUBWS_GROUP_KEY_PREFIX = 'tw:'
 
 // A slot can remount over the same store. Hydration belongs to that store's
 // action identity, not its React mount; weak keys do not retain disposed stores.
-const hydratedStores = new WeakSet<EnhancedWorkspaceBrowserProps['actions']>()
+interface StoreSyncState {
+  revision: number
+  lastSaved: string | null
+}
+
+interface LoadedSnapshot {
+  revision: number
+  envelope: EnhancedWorkspaceState | null
+}
+
+function normalizeLoaded(value: Awaited<ReturnType<EnhancedWorkspaceBrowserProps['persistence']['load']>>): LoadedSnapshot {
+  if (value !== null && typeof value === 'object' && 'revision' in value && 'envelope' in value) {
+    return value as LoadedSnapshot
+  }
+  return { revision: 0, envelope: value as EnhancedWorkspaceState | null }
+}
+
+/** Revision/save bookkeeping survives a remount of the same store identity. */
+const storeSync = new WeakMap<EnhancedWorkspaceBrowserProps['actions'], StoreSyncState>()
+
+/** Stable durable JSON (drops the runtime-only missing-workspace cache and sorts keys). */
+function durableJson(value: unknown): string {
+  const normalize = (input: unknown): unknown => {
+    if (Array.isArray(input)) return input.map(normalize)
+    if (input !== null && typeof input === 'object') {
+      const record = input as Record<string, unknown>
+      const out: Record<string, unknown> = {}
+      for (const key of Object.keys(record).sort()) {
+        if (key === 'missingWorkspaceIds') continue
+        out[key] = normalize(record[key])
+      }
+      return out
+    }
+    return input
+  }
+  return JSON.stringify(normalize(value))
+}
 
 /**
  * Open-search intent that must survive the shell's fold. DSH unmounts the
@@ -971,16 +1008,23 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
 
   // Read once per mount, independently of baseline arrival. Cancellation
   // detaches obsolete effects (including StrictMode's setup/cleanup replay).
+  const initialSync = storeSync.get(actions)
   const loadRef = useRef<ReturnType<typeof persistence.load> | null>(null)
-  const [loaded, setLoaded] = useState<{ envelope: Awaited<ReturnType<typeof persistence.load>> } | null>(null)
-  const [restoreStatus, setRestoreStatus] = useState<'unknown' | 'restored' | 'empty' | 'failed'>(() => hydratedStores.has(actions) ? 'restored' : 'unknown')
-  const hydratedRef = useRef(hydratedStores.has(actions))
+  const [loaded, setLoaded] = useState<LoadedSnapshot | null>(null)
+  const revisionRef = useRef(initialSync?.revision ?? 0)
+  const lastSavedRef = useRef<string | null>(initialSync?.lastSaved ?? null)
+  const [restoreStatus, setRestoreStatus] = useState<'unknown' | 'restored' | 'empty' | 'failed'>(() => initialSync === undefined ? 'unknown' : 'restored')
+  const hydratedRef = useRef(initialSync !== undefined)
+  const rememberSync = (next: Partial<StoreSyncState>): void => {
+    const current = storeSync.get(actions) ?? { revision: 0, lastSaved: null }
+    storeSync.set(actions, { ...current, ...next })
+  }
   useEffect(() => {
-    if (hydratedStores.has(actions)) return
+    if (hydratedRef.current) return
     let cancelled = false
     loadRef.current ??= Promise.resolve().then(() => persistence.load())
-    void loadRef.current.then(envelope => {
-      if (!cancelled) setLoaded({ envelope })
+    void loadRef.current.then(snapshot => {
+      if (!cancelled) setLoaded(normalizeLoaded(snapshot))
     }, error => {
       if (cancelled) return
       console.warn('dsh-enhanced-workspace: envelope load failed; writes disabled', error)
@@ -995,7 +1039,8 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     if (hydratedRef.current || loaded === null || workspaces.phase !== 'ready') return
     hydratedRef.current = true
     try {
-      if (loaded.envelope !== null) {
+      const snapshot = loaded
+      if (snapshot.envelope !== null) {
         // A tree edited while loading cannot safely replace the disk tree.
         // Keep the in-memory edit, but do not silently overwrite durable data.
         const root = state.folders[ROOT_FOLDER_ID]
@@ -1003,7 +1048,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
           || root.children.length !== 0) {
           throw new Error('tree changed before restore completed')
         }
-        actions.restoreEnvelope(loaded.envelope, workspaces.items.map(workspace => workspace.workspaceId))
+        actions.restoreEnvelope(snapshot.envelope, workspaces.items.map(workspace => workspace.workspaceId))
         // Hydration replaces the durable fields but keeps the runtime
         // availability account (the envelope never carries it). Re-run the
         // probe once so a verdict from before the load — a directory that
@@ -1012,9 +1057,13 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
         // effect one-shot and the probe never calls back into hydration, so
         // the bump cannot feed itself.
         setAvailabilityTick(value => value + 1)
+        lastSavedRef.current = durableJson(snapshot.envelope)
+      } else {
+        lastSavedRef.current = durableJson(state)
       }
-      hydratedStores.add(actions)
-      setRestoreStatus(loaded.envelope === null ? 'empty' : 'restored')
+      revisionRef.current = snapshot.revision
+      rememberSync({ revision: snapshot.revision, lastSaved: lastSavedRef.current })
+      setRestoreStatus(snapshot.envelope === null ? 'empty' : 'restored')
     } catch (error) {
       console.warn('dsh-enhanced-workspace: envelope restore failed; writes disabled', error)
       setRestoreStatus('failed')
@@ -1049,8 +1098,29 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // Failed reads never authorize a write, including a later edit or reconnect.
   useEffect(() => {
     if (!persistedReady || workspaces.phase !== 'ready') return
+    const snapshot = durableJson(state)
+    if (snapshot === lastSavedRef.current) return
     const save = (): void => {
-      void persistence.save(state).then(() => setSaveFailed(false), error => {
+      void persistence.save(state, revisionRef.current).then(result => {
+        if (result !== undefined) {
+          revisionRef.current = result.revision
+          lastSavedRef.current = durableJson(result.envelope)
+        } else {
+          lastSavedRef.current = snapshot
+        }
+        rememberSync({ revision: result !== undefined ? result.revision : revisionRef.current, lastSaved: lastSavedRef.current })
+        setSaveFailed(false)
+      }, error => {
+        if (error instanceof StaleWorkspaceRevisionError) {
+          revisionRef.current = error.revision
+          if (error.envelope !== null) {
+            actions.restoreEnvelope(error.envelope, workspaces.items.map(workspace => workspace.workspaceId))
+            lastSavedRef.current = durableJson(error.envelope)
+          }
+          rememberSync({ revision: error.revision, lastSaved: lastSavedRef.current })
+          setSaveFailed(false)
+          return
+        }
         setSaveFailed(true)
         console.warn('dsh-enhanced-workspace: envelope save failed', error)
       })
@@ -1071,7 +1141,38 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     }
     const timer = setTimeout(save, PERSIST_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [persistedReady, workspaces.phase === 'ready', state, persistence])
+  }, [persistedReady, workspaces.phase === 'ready', state, persistence, actions, workspaces.items])
+
+  // Host-side tool mutations bump the revision without touching this store.
+  // Long-poll the same revision and refresh the durable fields when another
+  // writer wins; transient browser state stays in the store.
+  useEffect(() => {
+    if (!persistedReady || workspaces.phase !== 'ready') return
+    const wait = persistence.wait
+    if (typeof wait !== 'function') return
+    let cancelled = false
+    const loop = async (): Promise<void> => {
+      while (!cancelled) {
+        try {
+          const snapshot = await wait.call(persistence, revisionRef.current)
+          if (cancelled) return
+          if (snapshot.revision <= revisionRef.current) continue
+          revisionRef.current = snapshot.revision
+          if (snapshot.envelope !== null) {
+            actions.restoreEnvelope(snapshot.envelope, workspaces.items.map(workspace => workspace.workspaceId))
+            lastSavedRef.current = durableJson(snapshot.envelope)
+          }
+          rememberSync({ revision: snapshot.revision, lastSaved: lastSavedRef.current })
+        } catch (error) {
+          if (cancelled) return
+          console.warn('dsh-enhanced-workspace: layout wait failed', error)
+          await new Promise(resolve => setTimeout(resolve, 3000))
+        }
+      }
+    }
+    void loop()
+    return () => { cancelled = true }
+  }, [persistedReady, workspaces.phase, workspaces.items, actions, persistence])
 
   // Passive recency stamps refresh on a new query send: the host bumps a
   // session's updatedAt on durable session activity (a send dominates), so a

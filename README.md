@@ -236,6 +236,50 @@ dsh plugin --profile <name> add dsh-enhanced-workspace
   连接与目标；取消不撤销已创建会话，但阻止后续导航。创建失败返回 failed，
   不打开旧会话；completed 表示创建完成且已交接导航，不承诺页面已加载。
 
+## 工作区整理工具（Tool Center）
+
+宿主半注册两个 Tool Center 工具组，全部 `host: 'independent'`，默认
+`on-demand`：
+
+- **工作区整理**（只读）：`workspace_layout_ls`、`workspace_sessions_list`、
+  `workspace_sessions_read`；
+- **工作区整理 · 执行**：`workspace_layout_edit`、`workspace_create`、
+  `workspace_move_sessions`、`workspace_move_code`。
+
+`workspace_layout_edit` 只改侧栏虚拟树（文件夹/工作区行），不碰磁盘、注册或
+会话归属。`workspace_create` 只新建真实目录并注册空工作区。真实写入拆成
+create / move sessions / move code 三个独立工具：目标工作区必须已存在，因此
+既可整理到刚创建的工作区，也可单独迁移到已有工作区；每个工具各自审批、
+各自回滚，没有跨工具一次性事务，也没有 plan 工具/planId。
+
+`workspace_create` / `workspace_move_sessions` / `workspace_move_code` 经
+宿主 `tools/pre-execute` 强制请求审批（会话 `approval=never` 时拒绝），审批
+摘要由宿主按本次调用参数预检生成。`workspace_move_sessions` 只改会话归属，
+**不改 cwd**；`workspace_move_code` 只移动真实目录。两者都不猜名称/目录，
+由当前模型结合会话摘录与用户确认后传入。
+
+真实写入要求插件配置 `workspaceRoots`（绝对路径或 `~` 开头的路径）；未配置时
+只读与虚拟排布仍可用，真实 mkdir/move 返回 `WORKSPACE_ROOTS_NOT_CONFIGURED`：
+
+```yaml
+- name: dsh-enhanced-workspace
+  config:
+    workspaceRoots:
+      - ~/Projects
+      - ~/Documents
+```
+
+排布信封现在由宿主 `LayoutService` 权威持有：浏览器通过 `layout/load` 读取
+`{revision, envelope}`，保存时提交 `{state, expectedRevision}`（CAS），过期
+保存被拒绝并回读当前快照；`layout/wait` 长轮询让已打开的侧栏在工具修改后
+刷新。旧整份 `save` 端点已拒绝。v1 的浏览器保存仍是整份 CAS，不是按操作提交
+的语义命令；并发编辑同一信封时浏览器侧可能被判过期后刷新。
+
+工具通过宿主 `ctx.tools.register` / `registerGroup` 注册；本仓库不引入
+`@deepseek-ai/dsh-tools` 类型（其 ambient session 声明会与客户端
+session-controller 的 `Context.sessions` 合并冲突），而是按宿主公开的
+ToolDefinition 结构直接注册，输出原始 JSON Schema。
+
 ## 开发
 
 ```sh
@@ -247,6 +291,20 @@ pnpm build && pnpm pack && pnpm test:mount
 
 ## Known Limitations
 
+- 工作区整理工具 v1 没有持久化 write journal / 宿主崩溃恢复：工具失败会在进程内
+  按逆序回滚，但宿主中途崩溃可能留下部分完成状态。三个真实写入工具之间也没有
+  跨工具原子事务，前一步成功不会因后一步失败自动回滚；模型必须如实汇报部分完成。
+- 真实路径写入受 `workspaceRoots` 白名单限制，未配置时 `workspace_create` /
+  `workspace_move_code` 不可用；`workspace_move_sessions` 只改归属、不改会话
+  `cwd`；`workspace_create` 只创建新工作区，不能把已有工作区作为新建目标。
+- 排布同步使用整份信封 CAS（`layout/save` + `expectedRevision`）而非逐操作语义
+  命令：工具/其他窗口修改后，浏览器侧并发保存可能被判过期并回读当前快照；瞬态
+  浏览器状态（搜索、选择）不受影响。
+- Tool Center 的按会话工具组选择不跨宿主重启/冷恢复持久化；共享 `loading`
+  策略由 Tool Center/Settings 管理。旧宿主没有 `registerGroup` 时退化为普通
+  注册，没有按需注入/工具组开关，但真实写入仍走强制审批与白名单。
+- 宿主半仍 `inject` `connection` 与 `tools`；没有浏览器连接服务的 headless
+  宿主不会加载本插件，整理工具也不可用。
 - 遮蔽形态下 workspace-logo 插件的行内 logo 槽位（`sidebar.workspaces.
   workspaceIcon/Menu/HoverIcon`）不可渲染（ui-slots 子槽位单声明者冲突）。
 - Hover 卡片两处与内置的差异：卡片宽度用 `HoverCard` 原语默认 244px（内置

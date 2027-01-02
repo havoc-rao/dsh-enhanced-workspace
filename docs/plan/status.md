@@ -17,6 +17,31 @@ store 信封经宿主半 `/enhanced-workspace` RPC 通道落盘
 另含 Host 平铺顺序最小移动集 reconcile）。仓库形态与门禁参照 DSH-better-sidebar（双通道 client bundle、
 purity gate、挂载冒烟、jsdom 组件 spec）。
 
+## 工作区整理工具（2027-01-02，已落地）
+
+设计见 `docs/plan/2027-01-02-workspace-organizer-tools-design.md`。
+
+- **Host 权威排布**：新增 `src/host/layout-service.ts`；浏览器改为
+  `layout/load` / `layout/save`（整份信封 + `expectedRevision` CAS）/
+  `layout/wait`，旧整份 `save` 拒绝；工具走 `LayoutService.mutate`。
+  浏览器侧过期保存回读当前快照，工具修改通过长轮询刷新侧栏。
+- **Tool Center 工具组**：`enhanced-workspace`（只读）与
+  `enhanced-workspace-write`，默认 `on-demand`，7 个工具：
+  `workspace_layout_ls` / `workspace_sessions_list` / `workspace_sessions_read` /
+  `workspace_layout_edit` / `workspace_create` / `workspace_move_sessions` /
+  `workspace_move_code`，全部 `host: 'independent'`。
+- **真实写入**：`workspace_create` 只建空工作区；`workspace_move_sessions`
+  只改归属不改 cwd；`workspace_move_code` 只移真实目录。三个工具各自经
+  `tools/pre-execute` 强制审批（宿主按参数预检生成摘要）、各自进程内回滚；
+  没有 plan 工具/planId、没有跨工具事务、没有持久化 journal/崩溃恢复。
+  真实写入需配置 `workspaceRoots` 白名单，未配置时只读/虚拟排布可用。
+- **验证**：`pnpm test` 916/916 通过（新增 `host-layout-service`、
+  `host-layout-rpc`、`host-workspace-tools` 及浏览器 revision 刷新用例）；
+  `pnpm typecheck` 的本仓库源码/测试无错误，但当前工作树链接的
+  `../dsh-command-palette` 有未提交改动导致 4 个 `exactOptionalPropertyTypes`
+  错误；`tsdown` 双通道 bundle 构建通过（`pnpm build` 的 tsc 阶段同样被该
+  外部链接包阻断）。
+
 ## 当前进度（2026-09-04）
 
 ### 已完成（里程碑摘要）

@@ -5,10 +5,12 @@ import type { EnhancedWorkspaceState } from './store.ts'
 import { isPersistedViewState } from './model.ts'
 import { GIT_PROBE_ENDPOINT, isGitProbeResultJSON, type GitProbeResultJSON } from '../shared/git.ts'
 import {
+  LAYOUT_LOAD_ENDPOINT,
+  LAYOUT_SAVE_ENDPOINT,
+  LAYOUT_WAIT_ENDPOINT,
   PERSISTENCE_CHANNEL,
   PERSISTENCE_LOAD_ENDPOINT,
   PERSISTENCE_LOCAL_FALLBACK_KEY,
-  PERSISTENCE_SAVE_ENDPOINT,
 } from '../shared/persistence.ts'
 import { AVAILABILITY_ENDPOINT, isAvailabilityResult } from '../shared/availability.ts'
 import {
@@ -133,26 +135,71 @@ function decodeCompatibility(state: EnhancedWorkspaceState): EnhancedWorkspaceSt
   }
 }
 
+/** A browser save lost the revision race against a tool or another window. */
+export class StaleWorkspaceRevisionError extends Error {
+  readonly revision: number
+  readonly envelope: EnhancedWorkspaceState | null
+
+  constructor(revision: number, envelope: EnhancedWorkspaceState | null) {
+    super('workspace layout changed on the Host; refresh required')
+    this.name = 'StaleWorkspaceRevisionError'
+    this.revision = revision
+    this.envelope = envelope
+  }
+}
+
+interface HostSnapshot {
+  revision: number
+  envelope: unknown
+}
+
+function parseSnapshot(value: unknown): HostSnapshot | undefined {
+  if (value === null || typeof value !== 'object') return undefined
+  const candidate = value as { revision?: unknown; envelope?: unknown }
+  if (typeof candidate.revision !== 'number' || !Number.isInteger(candidate.revision) || candidate.revision < 0) return undefined
+  if (candidate.envelope !== null && !isPersistedViewState(candidate.envelope)) return undefined
+  return { revision: candidate.revision, envelope: candidate.envelope }
+}
+
+function normalizeSnapshot(snapshot: HostSnapshot): { revision: number; envelope: EnhancedWorkspaceState | null } {
+  return {
+    revision: snapshot.revision,
+    envelope: snapshot.envelope === null
+      ? null
+      : decodeCompatibility(snapshot.envelope as EnhancedWorkspaceState),
+  }
+}
+
 export function createPersistence(getConnection: () => ConnectionHandle | undefined): EnhancedWorkspacePersistence {
   return {
     load: async () => {
       const connection = getConnection()
       if (connection === undefined) throw new Error('Connection unavailable during envelope load')
-      const result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_LOAD_ENDPOINT, {})
-      if (!result.ok) throw new Error(`Host envelope load rejected: ${result.error.message}`)
-      if (result.value !== null) {
-        if (!isPersistedViewState(result.value)) throw new TypeError('Invalid host workspace envelope')
-        return decodeCompatibility(result.value)
+      let result = await connection.rpc.call(PERSISTENCE_CHANNEL, LAYOUT_LOAD_ENDPOINT, {})
+      if (result.ok) {
+        const snapshot = parseSnapshot(result.value)
+        if (snapshot === undefined) throw new TypeError('Invalid host layout snapshot')
+        if (snapshot.envelope !== null) return normalizeSnapshot(snapshot)
+      } else {
+        // Old host half (HMR/update skew): it has no layout/* protocol. Read
+        // the legacy endpoint so the UI can still render; writes will fail
+        // closed with the revisioned protocol error until the Host upgrades.
+        result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_LOAD_ENDPOINT, {})
+        if (!result.ok) throw new Error(`Host envelope load rejected: ${result.error.message}`)
+        if (result.value !== null) {
+          if (!isPersistedViewState(result.value)) throw new TypeError('Invalid host workspace envelope')
+          return { revision: 0, envelope: decodeCompatibility(result.value) }
+        }
       }
       // A failed host read must never fall back to a potentially older tree
       // and later overwrite the authoritative file on reconnect.
       const raw = localStorage.getItem(PERSISTENCE_LOCAL_FALLBACK_KEY)
-      if (raw === null) return null
+      if (raw === null) return { revision: 0, envelope: null }
       const parsed: unknown = JSON.parse(raw)
       if (!isPersistedViewState(parsed)) throw new TypeError('Invalid fallback workspace envelope')
-      return decodeCompatibility(parsed)
+      return { revision: 0, envelope: decodeCompatibility(parsed) }
     },
-    save: async rawState => {
+    save: async (rawState, expectedRevision) => {
       // Do not let compatibility encoding turn malformed arrays into valid maps.
       if (!isPersistedViewState(rawState)) throw new TypeError('Invalid workspace envelope save')
       // The directory-missing archive is a cache of a live filesystem fact, not
@@ -162,32 +209,34 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
       let state = decodeCompatibility(durable as EnhancedWorkspaceState)
       const connection = getConnection()
       if (connection === undefined) throw new Error('Connection unavailable during envelope save')
-      let result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, { state })
-      // Client HMR does not reload the already-running Electron host module.
-      // Its exact-key validator rejects newer session fields. Encode membership
-      // in an existing opaque map only for that explicit validation rejection;
-      // never disguise transport/disk failures as a successful local save.
-      if (!result.ok && result.error.message === 'dsh-enhanced-workspace: envelope validation rejected the save') {
-        const { favoriteSessionIds, todoSessionIds, archivedFilter, workRoot, ...legacy } = state
-        if (favoriteSessionIds !== undefined || todoSessionIds !== undefined || archivedFilter !== undefined
-          || workRoot !== undefined) {
-          result = await connection.rpc.call(PERSISTENCE_CHANNEL, PERSISTENCE_SAVE_ENDPOINT, {
-            state: {
-              ...legacy,
-              groupExpansion: {
-                ...Object.fromEntries(Object.entries(legacy.groupExpansion).filter(([key]) => !isCompatibilityKey(key))),
-                ...Object.fromEntries((favoriteSessionIds ?? []).map(id => [FAVORITE_WIRE_PREFIX + id, true])),
-                ...Object.fromEntries((todoSessionIds ?? []).map(id => [TODO_WIRE_PREFIX + id, true])),
-                ...(archivedFilter === undefined || archivedFilter === 'default'
-                  ? {}
-                  : { [ARCHIVED_FILTER_WIRE_PREFIX + archivedFilter]: true }),
-                ...(workRoot === undefined ? {} : { [WORK_ROOT_WIRE_PREFIX + workRoot]: true }),
-              },
-            },
-          })
-        }
-      }
+      const result = await connection.rpc.call(PERSISTENCE_CHANNEL, LAYOUT_SAVE_ENDPOINT, {
+        state,
+        expectedRevision,
+      })
       if (!result.ok) throw new Error(`Host envelope save rejected: ${result.error.message}`)
+      const candidate = result.value as { applied?: unknown; revision?: unknown; envelope?: unknown } | null
+      if (candidate === null || typeof candidate !== 'object' || typeof candidate.revision !== 'number'
+        || !Number.isInteger(candidate.revision) || candidate.revision < 0
+        || !isPersistedViewState(candidate.envelope)) {
+        throw new TypeError('Invalid host layout save reply')
+      }
+      const envelope = decodeCompatibility(candidate.envelope)
+      if (candidate.applied !== true) {
+        throw new StaleWorkspaceRevisionError(candidate.revision, envelope)
+      }
+      return { revision: candidate.revision, envelope }
+    },
+    wait: async (sinceRevision, timeoutMs) => {
+      const connection = getConnection()
+      if (connection === undefined) throw new Error('Connection unavailable during layout wait')
+      const result = await connection.rpc.call(PERSISTENCE_CHANNEL, LAYOUT_WAIT_ENDPOINT, {
+        sinceRevision,
+        ...(timeoutMs === undefined ? {} : { timeoutMs }),
+      })
+      if (!result.ok) throw new Error(`Host layout wait rejected: ${result.error.message}`)
+      const snapshot = parseSnapshot(result.value)
+      if (snapshot === undefined) throw new TypeError('Invalid host layout wait reply')
+      return normalizeSnapshot(snapshot)
     },
   }
 }

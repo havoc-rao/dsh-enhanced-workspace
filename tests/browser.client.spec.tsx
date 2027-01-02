@@ -22,6 +22,7 @@ import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/cli
 // in file-tree-ui.client.spec.tsx).
 import type { FileTreeUiServiceV2 } from 'dsh-file-tree-ui/client-contract'
 import { EnhancedWorkspaceBrowser, GUIDE_STROKE_HOVER, guideBackground } from '../src/client/Browser.tsx'
+import { StaleWorkspaceRevisionError } from '../src/client/persistence.ts'
 import { SessionHoverContent, WorkspaceHoverContent, HoverCardSurfaceSync, HoverRowAnchorSync } from '../src/client/HoverCards.tsx'
 import {
   DIRECTORY_FLOW_SLOT,
@@ -743,7 +744,7 @@ describe('completion acknowledgement bulk actions', () => {
     await act(async () => {})
     expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({
       completionReadAtById: { s1: SESSIONS_BY_ID.s1!.updatedAt, s6: SESSIONS_BY_ID.s6!.updatedAt },
-    }))
+    }), expect.any(Number))
     openRowMenu('绘画收集')
     expect((menuItemByText(zh.markWorkspaceRead) as HTMLButtonElement).disabled).toBe(true)
     act(() => { document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
@@ -932,7 +933,7 @@ describe('session TODO tags', () => {
       expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
       expect(props.open).not.toHaveBeenCalled()
       await act(async () => {})
-      expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: [] }))
+      expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: [] }), expect.any(Number))
     })
   }
 
@@ -957,7 +958,7 @@ describe('session TODO tags', () => {
     expect(row().querySelector('[data-session-todo]')?.getAttribute('aria-label')).toBe(zh.sessionTodoReadHint)
     expect(props.open).not.toHaveBeenCalled()
     await act(async () => {})
-    expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: ['s1'] }))
+    expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: ['s1'] }), expect.any(Number))
     click(row())
     expect(props.open).toHaveBeenCalledWith('s1')
     expect(instance.getSnapshot().todoSessionIds).toEqual(['s1'])
@@ -971,7 +972,7 @@ describe('session TODO tags', () => {
     expect(row().querySelector('[data-session-favorite]')).not.toBeNull()
     expect(props.open).not.toHaveBeenCalled()
     await act(async () => {})
-    expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: [] }))
+    expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ todoSessionIds: [] }), expect.any(Number))
   })
 
   it('restores TODO tags after a fresh mount and reports failed saves', async () => {
@@ -1015,7 +1016,7 @@ describe('session favorites', () => {
       run()
       expect(instance.getSnapshot().favoriteSessionIds).toEqual([])
       await act(async () => {})
-      expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ favoriteSessionIds: [] }))
+      expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({ favoriteSessionIds: [] }), expect.any(Number))
     } finally { off() }
   })
 
@@ -3477,7 +3478,7 @@ describe('durable envelope persistence', () => {
     expect(persistence.save).toHaveBeenCalledWith(expect.objectContaining({
       groupBy: 'workspace',
       folders: expect.objectContaining({}),
-    }))
+    }), expect.any(Number))
   })
 
   it('never restores over a tree the current session already built', async () => {
@@ -3526,7 +3527,7 @@ describe('durable envelope persistence', () => {
     expect(persistence.load).toHaveBeenCalledTimes(1)
     expect(persistence.save).toHaveBeenLastCalledWith(expect.objectContaining({
       folders: expect.objectContaining({ [team]: expect.objectContaining({ children: [workspaceChild(W('w-art'))] }) }),
-    }))
+    }), expect.any(Number))
   })
 
   it('keeps writes and host reconciliation disabled after load fails, even after edits', async () => {
@@ -3568,7 +3569,7 @@ describe('durable envelope persistence', () => {
     expect(persistence.load).toHaveBeenCalledTimes(1)
     expect(persistence.save).toHaveBeenLastCalledWith(expect.objectContaining({
       folders: expect.objectContaining({ [team]: expect.objectContaining({ name: '重命名', children: [workspaceChild(W('w-art'))] }) }),
-    }))
+    }), expect.any(Number))
   })
 
   it('ignores a load that settles after the browser unmounts', async () => {
@@ -3613,6 +3614,50 @@ describe('durable envelope persistence', () => {
     // A steady state writes ONCE — the debounce coalesces.
     await act(async () => { await sleep(400) })
     expect(persistence.save).toHaveBeenCalledTimes(1)
+  })
+
+  it('refreshes the authoritative tree when a save loses the revision race', async () => {
+    const first = envelopeFor('团队')
+    const team = folderIdsOf(first.folders[ROOT_FOLDER_ID])[0]!
+    first.folders[ROOT_FOLDER_ID]!.children.unshift({ kind: 'workspace', id: W('w-docs') })
+    const host = structuredClone(first)
+    host.folders[team]!.name = 'Host 改名'
+    let staleArmed = false
+    const persistence = {
+      load: vi.fn(async () => ({ revision: 1, envelope: first })),
+      save: vi.fn(async (state: EnhancedWorkspaceState) => {
+        if (staleArmed) {
+          staleArmed = false
+          throw new StaleWorkspaceRevisionError(4, host)
+        }
+        return { revision: 3, envelope: state }
+      }),
+    }
+    await renderBrowser(persistence)
+    await act(async () => { await sleep(400) })
+    staleArmed = true
+    act(() => { instance.actions.renameFolder(team, '本地改名') })
+    await act(async () => { await sleep(400) })
+    expect(instance.getSnapshot().folders[team]?.name).toBe('Host 改名')
+    expect(container.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('reloads when the host revision advances while the sidebar is open', async () => {
+    const initial = envelopeFor('团队')
+    const team = folderIdsOf(initial.folders[ROOT_FOLDER_ID])[0]!
+    const updated = structuredClone(initial)
+    updated.folders[team]!.name = '远端改名'
+    let resolveWait!: (value: { revision: number; envelope: EnhancedWorkspaceState }) => void
+    const persistence = {
+      load: vi.fn(async () => ({ revision: 1, envelope: initial })),
+      save: vi.fn(async (state: EnhancedWorkspaceState) => ({ revision: 1, envelope: state })),
+      wait: vi.fn(() => new Promise<{ revision: number; envelope: EnhancedWorkspaceState }>(resolve => { resolveWait = resolve })),
+    }
+    await renderBrowser(persistence)
+    await act(async () => { await sleep(10) })
+    expect(resolveWait).toBeDefined()
+    await act(async () => { resolveWait({ revision: 2, envelope: updated }) })
+    expect(instance.getSnapshot().folders[team]?.name).toBe('远端改名')
   })
 })
 

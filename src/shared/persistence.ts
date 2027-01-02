@@ -16,5 +16,10 @@ export const PERSISTENCE_LOAD_ENDPOINT = 'load'
 /** Channel-relative endpoint writing the client's envelope wholesale. */
 export const PERSISTENCE_SAVE_ENDPOINT = 'save'
 
+/** Revisioned host-authoritative layout endpoints (new client/host protocol). */
+export const LAYOUT_LOAD_ENDPOINT = 'layout/load'
+export const LAYOUT_SAVE_ENDPOINT = 'layout/save'
+export const LAYOUT_WAIT_ENDPOINT = 'layout/wait'
+
 /** Legacy localStorage key (the pre-host-store persistence); fallback only now. */
 export const PERSISTENCE_LOCAL_FALLBACK_KEY = 'dsh.enhanced-workspace.v1'

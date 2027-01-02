@@ -42,6 +42,9 @@ import {
   PERSISTENCE_CHANNEL,
   PERSISTENCE_LOAD_ENDPOINT,
   PERSISTENCE_SAVE_ENDPOINT,
+  LAYOUT_LOAD_ENDPOINT,
+  LAYOUT_SAVE_ENDPOINT,
+  LAYOUT_WAIT_ENDPOINT,
 } from './shared/persistence.ts'
 import { GIT_PROBE_ENDPOINT } from './shared/git.ts'
 import { AVAILABILITY_ENDPOINT } from './shared/availability.ts'
@@ -53,15 +56,9 @@ import {
   serializeGitRepoIndex,
 } from './host/git.ts'
 import {
-  envelopeByteSize,
-  envelopeFilePath,
-  MAX_ENVELOPE_BYTES,
-  readEnvelopeFile,
   resolveDshHome,
-  validateEnvelope,
-  writeEnvelopeFile,
-  type PersistedEnvelope,
 } from './host/storage.ts'
+import { LayoutService } from './host/layout-service.ts'
 import { ApprovalStatusSource } from './host/approval-status.ts'
 import { APPROVAL_PENDING_ENDPOINT } from './shared/approval-status.ts'
 import { prepareWorkSessionDirectory } from './host/work-session.ts'
@@ -78,17 +75,13 @@ import {
   isPaletteUsageId,
 } from './shared/palette-usage.ts'
 import { createPaletteUsageFile, paletteUsageFilePath } from './host/palette-usage.ts'
+import { registerWorkspaceTools } from './host/workspace-tools.ts'
 
 /** Cordis plugin name (the cordis.patch.yml row references the package name). */
 export const name = 'dsh-enhanced-workspace'
 
 /** Services required before applying: the Connection transport that mounts RPC channels. */
-export const inject = ['connection']
-
-/** One decoded `/enhanced-workspace` request payload (load carries none). */
-interface SaveEnvelopePayload {
-  state?: unknown
-}
+export const inject = ['connection', 'tools']
 
 /**
  * Plugin body: register the persistence channel for the browser half. Every
@@ -104,11 +97,28 @@ interface SaveEnvelopePayload {
  *   amber waiting dot stable.
  * @param ctx - cordis context (with the injected `connection` service).
  */
-export function apply(ctx: Context): void {
+function readWorkspaceRoots(value: unknown): unknown {
+  if (value !== null && typeof value === 'object' && typeof (value as { get?: unknown }).get === 'function') {
+    return (value as { get: () => unknown }).get()
+  }
+  return value
+}
+
+export function apply(ctx: Context, config?: { workspaceRoots?: unknown }): void {
   const connection = ctx.get('connection') as HostConnectionHandle | undefined
   if (connection === undefined) {
     ctx.logger.warn('dsh-enhanced-workspace: no Connection service; durable envelope persistence disabled')
     return
+  }
+  const layout = new LayoutService()
+  const registerTools = (): (() => void) => registerWorkspaceTools(ctx, {
+    layout,
+    workspaceRoots: () => readWorkspaceRoots(config?.workspaceRoots),
+  })
+  if (typeof ctx.effect === 'function') {
+    ctx.effect(registerTools, 'dsh-enhanced-workspace: organizer tools')
+  } else {
+    registerTools()
   }
   // Workspace usage history is Host-owned and separate from the view-state
   // envelope. One store instance serializes read-modify-write requests.
@@ -128,11 +138,9 @@ export function apply(ctx: Context): void {
   const remove = connection.rpc.handle(
     PERSISTENCE_CHANNEL,
     async (endpoint, payload) => {
-      const file = envelopeFilePath(resolveDshHome())
       if (endpoint === PERSISTENCE_LOAD_ENDPOINT) {
         try {
-          const envelope = await readEnvelopeFile(file)
-          return { ok: true, value: envelope } as const
+          return { ok: true, value: (await layout.snapshot()).envelope } as const
         } catch (error) {
           return {
             ok: false,
@@ -145,38 +153,59 @@ export function apply(ctx: Context): void {
         }
       }
       if (endpoint === PERSISTENCE_SAVE_ENDPOINT) {
-        const candidate = (payload as SaveEnvelopePayload | null | undefined)?.state
-        if (!validateEnvelope(candidate)) {
-          return {
-            ok: false,
-            error: {
-              code: 'internal',
-              message: 'dsh-enhanced-workspace: envelope validation rejected the save',
-              details: {},
-            },
-          } as const
-        }
-        if (envelopeByteSize(candidate) > MAX_ENVELOPE_BYTES) {
-          return {
-            ok: false,
-            error: {
-              code: 'internal',
-              message: `dsh-enhanced-workspace: envelope exceeds the ${MAX_ENVELOPE_BYTES}-byte cap`,
-              details: {},
-            },
-          } as const
-        }
+        return {
+          ok: false,
+          error: {
+            code: 'internal',
+            message: 'dsh-enhanced-workspace: legacy envelope save is disabled; refresh the client to use the revisioned layout protocol',
+            details: {},
+          },
+        } as const
+      }
+      if (endpoint === LAYOUT_LOAD_ENDPOINT) {
         try {
-          await writeEnvelopeFile(file, candidate as PersistedEnvelope)
-          return { ok: true, value: null } as const
+          return { ok: true, value: await layout.snapshot() } as const
         } catch (error) {
           return {
             ok: false,
-            error: {
-              code: 'internal',
-              message: `dsh-enhanced-workspace: envelope write failed: ${String(error)}`,
-              details: {},
-            },
+            error: { code: 'internal', message: `dsh-enhanced-workspace: layout load failed: ${String(error)}`, details: {} },
+          } as const
+        }
+      }
+      if (endpoint === LAYOUT_SAVE_ENDPOINT) {
+        const request = payload as { state?: unknown; expectedRevision?: unknown } | null | undefined
+        if (typeof request?.expectedRevision !== 'number' || !Number.isInteger(request.expectedRevision) || request.expectedRevision < 0) {
+          return {
+            ok: false,
+            error: { code: 'internal', message: 'dsh-enhanced-workspace: layout/save expects { state, expectedRevision }', details: {} },
+          } as const
+        }
+        try {
+          return { ok: true, value: await layout.saveFromClient(request.state, request.expectedRevision) } as const
+        } catch (error) {
+          return {
+            ok: false,
+            error: { code: 'internal', message: `dsh-enhanced-workspace: layout save failed: ${String(error)}`, details: {} },
+          } as const
+        }
+      }
+      if (endpoint === LAYOUT_WAIT_ENDPOINT) {
+        const request = payload as { sinceRevision?: unknown; timeoutMs?: unknown } | null | undefined
+        if (typeof request?.sinceRevision !== 'number' || !Number.isInteger(request.sinceRevision) || request.sinceRevision < 0) {
+          return {
+            ok: false,
+            error: { code: 'internal', message: 'dsh-enhanced-workspace: layout/wait expects { sinceRevision, timeoutMs? }', details: {} },
+          } as const
+        }
+        const timeoutMs = typeof request.timeoutMs === 'number' && Number.isFinite(request.timeoutMs)
+          ? Math.min(30_000, Math.max(1, Math.floor(request.timeoutMs)))
+          : 20_000
+        try {
+          return { ok: true, value: await layout.wait(request.sinceRevision, timeoutMs) } as const
+        } catch (error) {
+          return {
+            ok: false,
+            error: { code: 'internal', message: `dsh-enhanced-workspace: layout wait failed: ${String(error)}`, details: {} },
           } as const
         }
       }

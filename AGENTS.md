@@ -99,8 +99,10 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   可选 `devtunnelWorkspaceIcon` v1 客户端服务提供，服务不可用回退 server。
   不占官方 workspaceIcon，不给虚拟分组标记，不以连接状态/Git 猜身份。
   契约见 `docs/workspace-icon-badge.md`。
-- 目录树为插件本地权威，跨标签页并发编辑 last-writer-wins；Host 平铺顺序
-  reconcile（`ctx.workspaces.insertBefore`）失败仅 console.warn。
+- 目录树由宿主 `LayoutService` 权威持有：浏览器通过 `layout/save` 带
+  `expectedRevision` 做整份 CAS 保存，过期回读当前快照；工具走同一服务的
+  `mutate`。Host 平铺顺序 reconcile（`ctx.workspaces.insertBefore`）失败仅
+  console.warn。
 - 多选（⌘/Ctrl+点击）+ 整组拖拽：选中态是瞬态视图状态（不持久化），
   目录收起时自动修剪不可见行；组解析在 `drag.ts` 纯函数层
   （`resolveGroupDrop` 逐源解析 + 自锚/环/深度预跳过，组内违规成员单独
@@ -286,3 +288,19 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `TabStatusHint` 的浮层为 `aria-hidden`，Tab 的 `aria-label` 携带完整状态
   摘要；`data-dsh-enhanced-workspace="tab-status"` / `"tab-status-popover"`
   是稳定测试标记。
+- 工作区整理工具（Tool Center）：宿主 `LayoutService` 是排布信封唯一写入者，
+  浏览器用 `layout/load` / `layout/save`（整份信封 + `expectedRevision` CAS）/
+  `layout/wait`，旧 `save` 拒绝；工具通过 `LayoutService.mutate` 改同一信封。
+  工具组 id `enhanced-workspace`（只读）与 `enhanced-workspace-write`，工具名
+  `workspace_layout_ls` / `workspace_sessions_list` / `workspace_sessions_read` /
+  `workspace_layout_edit` / `workspace_create` / `workspace_move_sessions` /
+  `workspace_move_code`，全部 `host: 'independent'`、默认 `on-demand`。
+  真实写入需配置 `workspaceRoots`（默认空即禁用）；`workspace_create` 只建
+  空工作区；move 两个工具可目标已有工作区；`workspace_move_sessions` 只改
+  归属不改 `cwd`；三个真实写入工具各自审批、各自进程内回滚，没有跨工具事务、
+  没有 plan 工具/planId、没有持久化 write journal/崩溃恢复。工具定义按宿主
+  ToolDefinition 结构直接注册，不引入 `@deepseek-ai/dsh-tools` 类型，避免其
+  ambient session 声明与客户端 `Context.sessions` 合并冲突。宿主半仍
+  `inject` `connection` + `tools`，无连接服务的 headless 宿主不加载本插件。
+  设计见
+  `docs/plan/2027-01-02-workspace-organizer-tools-design.md`。

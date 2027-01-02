@@ -336,10 +336,22 @@ declare module '@deepseek-ai/dsh-client-ui-slots/client' {
  * a localStorage fallback; the browser never touches storage directly.
  */
 export interface EnhancedWorkspacePersistence {
-  /** Load the stored envelope; null only when storage is confirmed empty; failures reject. */
-  load(): Promise<EnhancedWorkspaceState | null>
-  /** Store the current envelope wholesale (the caller owns debouncing). */
-  save(state: EnhancedWorkspaceState): Promise<void>
+  /**
+   * Load the authoritative snapshot. The raw legacy envelope shape is accepted
+   * for older Host halves/tests and normalized by the browser.
+   */
+  load(): Promise<
+    | { revision: number; envelope: EnhancedWorkspaceState | null }
+    | EnhancedWorkspaceState
+    | null
+  >
+  /** Store the current envelope with optimistic concurrency; a stale revision rejects without writing. */
+  save(
+    state: EnhancedWorkspaceState,
+    expectedRevision: number,
+  ): Promise<{ revision: number; envelope: EnhancedWorkspaceState } | void>
+  /** Wait for a revision newer than `sinceRevision` (or a timeout), then return the snapshot. */
+  wait?(sinceRevision: number, timeoutMs?: number): Promise<{ revision: number; envelope: EnhancedWorkspaceState | null }>
 }
 
 /**
