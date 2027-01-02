@@ -148,6 +148,21 @@ export class StaleWorkspaceRevisionError extends Error {
   }
 }
 
+/** The connected Host half predates the revisioned layout protocol. */
+export class LayoutProtocolUnavailableError extends Error {
+  readonly endpoint: string
+
+  constructor(endpoint: string, message: string) {
+    super(message)
+    this.name = 'LayoutProtocolUnavailableError'
+    this.endpoint = endpoint
+  }
+}
+
+function isUnknownEndpoint(message: string): boolean {
+  return /unknown endpoint/i.test(message)
+}
+
 interface HostSnapshot {
   revision: number
   envelope: unknown
@@ -213,7 +228,12 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
         state,
         expectedRevision,
       })
-      if (!result.ok) throw new Error(`Host envelope save rejected: ${result.error.message}`)
+      if (!result.ok) {
+        if (isUnknownEndpoint(result.error.message)) {
+          throw new LayoutProtocolUnavailableError('layout/save', `Host half does not support layout/save; restart DSH to load the updated plugin (${result.error.message})`)
+        }
+        throw new Error(`Host envelope save rejected: ${result.error.message}`)
+      }
       const candidate = result.value as { applied?: unknown; revision?: unknown; envelope?: unknown } | null
       if (candidate === null || typeof candidate !== 'object' || typeof candidate.revision !== 'number'
         || !Number.isInteger(candidate.revision) || candidate.revision < 0
@@ -233,7 +253,12 @@ export function createPersistence(getConnection: () => ConnectionHandle | undefi
         sinceRevision,
         ...(timeoutMs === undefined ? {} : { timeoutMs }),
       })
-      if (!result.ok) throw new Error(`Host layout wait rejected: ${result.error.message}`)
+      if (!result.ok) {
+        if (isUnknownEndpoint(result.error.message)) {
+          throw new LayoutProtocolUnavailableError('layout/wait', 'Host half does not support layout/wait; restart DSH to load the updated plugin')
+        }
+        throw new Error(`Host layout wait rejected: ${result.error.message}`)
+      }
       const snapshot = parseSnapshot(result.value)
       if (snapshot === undefined) throw new TypeError('Invalid host layout wait reply')
       return normalizeSnapshot(snapshot)

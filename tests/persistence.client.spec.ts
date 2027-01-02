@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
-import { createPersistence, StaleWorkspaceRevisionError } from '../src/client/persistence.ts'
+import { createPersistence, LayoutProtocolUnavailableError, StaleWorkspaceRevisionError } from '../src/client/persistence.ts'
 import { createEnhancedWorkspaceStore } from '../src/client/store.ts'
 import { PERSISTENCE_LOCAL_FALLBACK_KEY } from '../src/shared/persistence.ts'
 
@@ -125,6 +125,20 @@ describe('layout wait', () => {
   it('rejects malformed wait replies', async () => {
     const call = vi.fn(async () => ({ ok: true, value: { revision: 1 } }))
     await expect(createPersistence(() => handle(call)).wait!(0)).rejects.toThrow('Invalid host layout wait reply')
+  })
+
+  it('identifies an older Host half that has no layout/wait endpoint', async () => {
+    const call = vi.fn(async () => ({ ok: false, error: { message: 'dsh-enhanced-workspace: unknown endpoint "layout/wait"' } }))
+    const error = await createPersistence(() => handle(call)).wait!(0).catch(caught => caught)
+    expect(error).toBeInstanceOf(LayoutProtocolUnavailableError)
+    expect((error as LayoutProtocolUnavailableError).endpoint).toBe('layout/wait')
+  })
+
+  it('identifies an older Host half on save as well', async () => {
+    const call = vi.fn(async () => ({ ok: false, error: { message: 'dsh-enhanced-workspace: unknown endpoint "layout/save"' } }))
+    const error = await createPersistence(() => handle(call)).save(envelope(), 0).catch(caught => caught)
+    expect(error).toBeInstanceOf(LayoutProtocolUnavailableError)
+    expect((error as LayoutProtocolUnavailableError).endpoint).toBe('layout/save')
   })
 })
 

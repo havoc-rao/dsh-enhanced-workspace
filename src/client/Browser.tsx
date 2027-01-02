@@ -33,7 +33,7 @@
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type DragEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
-import { StaleWorkspaceRevisionError } from './persistence.ts'
+import { LayoutProtocolUnavailableError, StaleWorkspaceRevisionError } from './persistence.ts'
 import {
   IconArchiveOutlineRegular,
   IconBranchOutlineRegular,
@@ -1013,6 +1013,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   const [loaded, setLoaded] = useState<LoadedSnapshot | null>(null)
   const revisionRef = useRef(initialSync?.revision ?? 0)
   const lastSavedRef = useRef<string | null>(initialSync?.lastSaved ?? null)
+  const waitUnavailableRef = useRef(false)
   const [restoreStatus, setRestoreStatus] = useState<'unknown' | 'restored' | 'empty' | 'failed'>(() => initialSync === undefined ? 'unknown' : 'restored')
   const hydratedRef = useRef(initialSync !== undefined)
   const rememberSync = (next: Partial<StoreSyncState>): void => {
@@ -1148,6 +1149,7 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
   // writer wins; transient browser state stays in the store.
   useEffect(() => {
     if (!persistedReady || workspaces.phase !== 'ready') return
+    if (waitUnavailableRef.current) return
     const wait = persistence.wait
     if (typeof wait !== 'function') return
     let cancelled = false
@@ -1165,6 +1167,11 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
           rememberSync({ revision: snapshot.revision, lastSaved: lastSavedRef.current })
         } catch (error) {
           if (cancelled) return
+          if (error instanceof LayoutProtocolUnavailableError) {
+            waitUnavailableRef.current = true
+            console.warn('dsh-enhanced-workspace: Host half is older than the client bundle; restart DSH to enable layout refresh and organizer tools')
+            return
+          }
           console.warn('dsh-enhanced-workspace: layout wait failed', error)
           await new Promise(resolve => setTimeout(resolve, 3000))
         }
