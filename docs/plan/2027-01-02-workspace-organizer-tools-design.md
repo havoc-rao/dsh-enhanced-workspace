@@ -96,14 +96,13 @@ flowchart LR
 
 多个工具串联（例如先 create、再 move_code、再 move_sessions）时没有跨工具事务：每一步独立审批、独立回滚；模型必须如实汇报部分完成状态。
 
-虚拟侧栏移动是单步、可逆、无文件影响的动作，单独给 `workspace_layout_edit`，不强制审批；它仍在写工具组里，需要用户开启写组。
+虚拟侧栏移动是单步、可逆、无文件影响的动作，单独给 `workspace_layout_edit`，不强制审批；它仍在同一个工具组里，需要用户开启该组。
 
 ### 3.3 权限分层
 
 | 层 | 默认 | 作用 |
 | --- | --- | --- |
-| 读工具组 | `on-demand` | 用户按会话在 Tool Center 中开启后才能查看 |
-| 写工具组 | `on-demand` | 用户按会话单独开启；可被共享策略设为 `disabled` 硬关闭 |
+| `enhanced-workspace` 工具组 | `on-demand` | 用户按会话在 Tool Center 中开启后才能查看/使用；可被共享策略设为 `disabled` 硬关闭 |
 | `workspace_create` / `workspace_move_sessions` / `workspace_move_code` 审批 | 强制询问 | 走宿主 `tools/pre-execute` 的 ask → 宿主审批服务；无审批通道或策略为 `never` 时拒绝 |
 | 路径白名单 | 默认未配置 | 未配置真实工作区根目录时，只允许虚拟排布，真实 mkdir/move 直接拒绝 |
 
@@ -115,28 +114,27 @@ flowchart LR
 
 | 组 id | label | description | loading | 工具 |
 | --- | --- | --- | --- | --- |
-| `enhanced-workspace` | 工作区整理 | 查看工作区排布与会话上下文（只读） | `on-demand` | `workspace_layout_ls`、`workspace_sessions_list`、`workspace_sessions_read` |
-| `enhanced-workspace-write` | 工作区整理 · 执行 | 修改侧栏排布、创建真实工作区、移动会话归属与代码目录（真实写入需审批） | `on-demand` | `workspace_layout_edit`、`workspace_create`、`workspace_move_sessions`、`workspace_move_code` |
+| `enhanced-workspace` | 工作区整理 | 查看工作区排布与会话上下文，或创建/整理真实工作区（真实写入需审批） | `on-demand` | `workspace_layout_ls`、`workspace_sessions_list`、`workspace_sessions_read`、`workspace_layout_edit`、`workspace_create`、`workspace_move_sessions`、`workspace_move_code` |
 
 要点：
 
-- 组 id 不带 `plugin:`；宿主会显示为 `plugin:enhanced-workspace` / `plugin:enhanced-workspace-write`。这两个 id 发布后不要改，它们是共享策略键。
+- 组 id 不带 `plugin:`；宿主会显示为 `plugin:enhanced-workspace`。这个 id 发布后不要改，它是共享策略键；只读/真实写入不拆组，真实写入仍逐工具审批。
 - 工具名统一使用 `workspace_` 前缀；组 id 仍用 `enhanced-workspace*` 区分本插件。宿主 scope 内重名会由 `registerGroup` 原子拒绝，发布前需检查内置工具与其他插件的命名冲突；工具名发布后不要改名。
 - 所有工具声明 `host: 'independent'`。它们不绑定当前会话的执行主机，操作的是 DSH Host 本机的工作区；会话开始后才开启工具组时，必须能通过 `tool_invoke` 动态调用。
 - 不使用 `available(scope)`。这些工具不是“某个工作区专用”，而是跨工作区的宿主级整理工具；缺失能力应在执行时返回明确错误，而不是让 Tool Center 误显示“当前工作区不可用”。
 - 不写 `when` 条件，不注入自定义系统提示；动态模式下的工具说明必须自包含。
-- 不依赖 `dsh-tool-center`；只把 `@deepseek-ai/dsh-tools` 声明为 peer dependency，用 `defineTool` 和 `registerGroup` 的类型与运行时 API。
+- 不依赖 `dsh-tool-center`；不引入 `@deepseek-ai/dsh-tools` 类型（其 ambient session 声明会与客户端 `Context.sessions` 合并冲突），按宿主公开的 ToolDefinition 结构直接注册原始 JSON Schema。
 - 通过 `ctx.effect` 注册组并返回原子 disposer；卸载/重载整组注销。
 
 ### 4.2 旧宿主降级
 
 运行时探测 `typeof ctx.tools.registerGroup === 'function'`：
 
-- 有 `registerGroup`：注册两个组，获得按需注入、Tool Center 分组、写组开关；
+- 有 `registerGroup`：注册一个组，获得按需注入与 Tool Center 分组；
 - 没有：按普通 `ctx.tools.register` 逐个注册（仍是 `host: 'independent'`），保留审批与工具功能，但没有 Tool Center 分组/按需开关。此时安全兜底是真实写入工具的强制审批，以及默认未配置路径白名单；
 - 某个工具注册失败：回退路径要清理已注册项，避免半组残留；组路径由宿主原子拒绝整组。
 
-`tools` 服务通过可选注入/运行时探测获得；没有 `tools` 时插件仍可作为侧栏插件运行。工具注册不依赖浏览器 Connection，headless Host 也应能注册；只有 RPC 端点依赖 Connection。
+`tools` 服务通过可选注入/运行时探测获得；没有 `tools` 时跳过工具注册并 warn。v1 宿主入口仍 `inject` `connection` + `tools`；没有连接服务的 headless 宿主不加载本插件。
 
 ### 4.3 审批
 
@@ -729,14 +727,13 @@ config:
 ### Slice 1：只读工具
 
 - `workspace_layout_ls`、`workspace_sessions_list`、`workspace_sessions_read`；
-- 读工具组注册与旧宿主 fallback（写组在 Slice 2 加入）；
+- 工具组注册与旧宿主 fallback；
 - Tool Center GUI 验证：组可见、按需开关、首次请求前 native、会话开始后 dynamic、`tool_invoke` 可调用。
 
 ### Slice 2：虚拟排布与新建
 
 - `workspace_layout_edit`；
 - `workspace_create` 的空工作区路径：新建目录、注册工作区、放入侧栏，以及预检、审批、回滚；
-- 写工具组注册；
 - 路径白名单与安全测试。
 
 ### Slice 3：会话与目录整理
@@ -762,14 +759,14 @@ config:
 - `workspace_move_sessions`：成功、已在目标跳过、每步失败注入、回滚；活动会话、归档会话、子会话、目标工作区不存在/归档；detach/attach 失败恢复原归属与原 index；目标顺序；
 - 三工具串联：create → move_code → move_sessions 的端到端成功；中途某步失败时，此前成功步骤保留且结果如实报告；
 - 审批：三个真实写入工具各自独立；无通道/拒绝/`never` 不执行；审批 reason 来自宿主对本次参数的无副作用预检；一个工具获批不授权下一个；参数校验和 Guard 仍生效；
-- 动态调用：会话中途开启工具组后经 `tool_invoke` 调用成功；写组关闭时拒绝；`when`/审批/Guard 不被绕过；
+- 动态调用：会话中途开启工具组后经 `tool_invoke` 调用成功；工具组关闭时拒绝；`when`/审批/Guard 不被绕过；
 - 客户端回归：revision 协议迁移后的组件 spec、保存失败提示、revision 刷新。
 
 ### 12.2 Tool Center 手工验收
 
-- 设置页出现两个工具组及 label/description；
+- 设置页出现一个工具组及 label/description；
 - 会话「工具」Tab 可切换；首次请求前开启走 native，会话开始后开启走 dynamic；
-- 读组/写组分别开启；写组关闭时 `workspace_create` / `workspace_move_sessions` / `workspace_move_code` / `layout_edit` 不可调用；
+- 工具组开启后 7 个工具可用；未开启时 7 个工具都不可调用；
 - `workspace_create`、`workspace_move_sessions`、`workspace_move_code` 分别触发审批，审批理由包含准确路径/数量/会话；拒绝后无任何变化；
 - 共享策略设 `disabled` 后旧授权令牌/调用被拒绝；
 - 宿主重启/冷恢复后按会话选择需要重新开启（文档说明）；
@@ -781,5 +778,5 @@ config:
 
 1. **v1 只改会话归属，不改 `cwd`**。如果希望“归入新工作区后继续对话就在新工作区里跑”，需要单独设计 cwd 迁移（live session 的 `workingDirectory.set`、冷会话的持久化迁移、失败回滚和活动会话限制），不建议塞进第一版。
 2. **真实路径必须显式配置 `workspaceRoots` 白名单**。不默认放开整个 home；未配置时只读与虚拟排布可用，真实写入不可用。
-3. **两个工具组默认 `on-demand`**。读工具与写工具分开；`workspace_create` / `workspace_move_sessions` / `workspace_move_code` 另有强制审批。高安全 profile 可把写组共享策略设为 `disabled`。
+3. **单个工具组 `enhanced-workspace` 默认 `on-demand`**。`workspace_create` / `workspace_move_sessions` / `workspace_move_code` 另有强制审批。高安全 profile 可把该组共享策略设为 `disabled`。
 4. **真实写入拆成 `workspace_create`、`workspace_move_sessions`、`workspace_move_code`**。完整整理流程分三次调用、各自审批、各自回滚，不提供跨工具一次性事务；若之后确实需要“一次批准、全有或全无”，再单独设计组合工具，而不是把它们重新塞回 `workspace_create`。

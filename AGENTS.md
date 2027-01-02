@@ -291,7 +291,7 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
 - 工作区整理工具（Tool Center）：宿主 `LayoutService` 是排布信封唯一写入者，
   浏览器用 `layout/load` / `layout/save`（整份信封 + `expectedRevision` CAS）/
   `layout/wait`，旧 `save` 拒绝；工具通过 `LayoutService.mutate` 改同一信封。
-  工具组 id `enhanced-workspace`（只读）与 `enhanced-workspace-write`，工具名
+  单个工具组 id `enhanced-workspace`（默认 `on-demand`），工具名
   `workspace_layout_ls` / `workspace_sessions_list` / `workspace_sessions_read` /
   `workspace_layout_edit` / `workspace_create` / `workspace_move_sessions` /
   `workspace_move_code`，全部 `host: 'independent'`、默认 `on-demand`。

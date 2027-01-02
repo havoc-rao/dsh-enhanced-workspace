@@ -68,7 +68,6 @@ export interface WorkspaceToolDeps {
 }
 
 const READ_GROUP_ID = 'enhanced-workspace'
-const WRITE_GROUP_ID = 'enhanced-workspace-write'
 const WRITE_TOOL_NAMES = new Set([
   'workspace_create',
   'workspace_move_sessions',
@@ -1372,16 +1371,9 @@ export function registerWorkspaceTools(ctx: Context, deps: WorkspaceToolDeps): (
       disposers.push(service.registerGroup({
         id: READ_GROUP_ID,
         label: '工作区整理',
-        description: '查看工作区排布与会话上下文（只读）',
+        description: '查看工作区排布与会话上下文，或创建/整理真实工作区（真实写入需审批）',
         loading: 'on-demand',
-        tools: readTools,
-      }))
-      disposers.push(service.registerGroup({
-        id: WRITE_GROUP_ID,
-        label: '工作区整理 · 执行',
-        description: '修改侧栏排布、创建真实工作区、移动会话归属与代码目录（真实写入需审批）',
-        loading: 'on-demand',
-        tools: writeTools,
+        tools: [...readTools, ...writeTools],
       }))
     } else {
       for (const tool of [...readTools, ...writeTools]) {

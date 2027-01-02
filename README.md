@@ -238,13 +238,10 @@ dsh plugin --profile <name> add dsh-enhanced-workspace
 
 ## 工作区整理工具（Tool Center）
 
-宿主半注册两个 Tool Center 工具组，全部 `host: 'independent'`，默认
-`on-demand`：
-
-- **工作区整理**（只读）：`workspace_layout_ls`、`workspace_sessions_list`、
-  `workspace_sessions_read`；
-- **工作区整理 · 执行**：`workspace_layout_edit`、`workspace_create`、
-  `workspace_move_sessions`、`workspace_move_code`。
+宿主半注册一个 Tool Center 工具组 **工作区整理**，全部 `host: 'independent'`，
+默认 `on-demand`，包含 7 个工具：`workspace_layout_ls`、
+`workspace_sessions_list`、`workspace_sessions_read`、`workspace_layout_edit`、
+`workspace_create`、`workspace_move_sessions`、`workspace_move_code`。
 
 `workspace_layout_edit` 只改侧栏虚拟树（文件夹/工作区行），不碰磁盘、注册或
 会话归属。`workspace_create` 只新建真实目录并注册空工作区。真实写入拆成

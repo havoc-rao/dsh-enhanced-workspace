@@ -25,8 +25,7 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   `layout/load` / `layout/save`（整份信封 + `expectedRevision` CAS）/
   `layout/wait`，旧整份 `save` 拒绝；工具走 `LayoutService.mutate`。
   浏览器侧过期保存回读当前快照，工具修改通过长轮询刷新侧栏。
-- **Tool Center 工具组**：`enhanced-workspace`（只读）与
-  `enhanced-workspace-write`，默认 `on-demand`，7 个工具：
+- **Tool Center 工具组**：单个 `enhanced-workspace`，默认 `on-demand`，7 个工具：
   `workspace_layout_ls` / `workspace_sessions_list` / `workspace_sessions_read` /
   `workspace_layout_edit` / `workspace_create` / `workspace_move_sessions` /
   `workspace_move_code`，全部 `host: 'independent'`。

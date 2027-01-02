@@ -202,9 +202,9 @@ async function execute(h: Harness, name: string, args: Record<string, unknown>):
 }
 
 describe('tool registration', () => {
-  it('registers two on-demand groups and seven independent tools', async () => {
+  it('registers one on-demand group with seven independent tools', async () => {
     const h = await harness()
-    expect(h.groups.map(group => group.id)).toEqual(['enhanced-workspace', 'enhanced-workspace-write'])
+    expect(h.groups.map(group => group.id)).toEqual(['enhanced-workspace'])
     expect(h.groups.every(group => group.loading === 'on-demand')).toBe(true)
     expect(h.groups.flatMap(group => group.tools.map((item: any) => item.name))).toEqual([
       'workspace_layout_ls',

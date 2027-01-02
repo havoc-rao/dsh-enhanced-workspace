@@ -48,7 +48,7 @@ describe('host layout RPC', () => {
     try {
       apply(ctx as never)
       expect(handler).toBeDefined()
-      expect(groups).toHaveLength(2)
+      expect(groups).toHaveLength(1)
       expect(await handler!('layout/load', {})).toEqual({
         ok: true,
         value: { revision: 0, envelope: null },
