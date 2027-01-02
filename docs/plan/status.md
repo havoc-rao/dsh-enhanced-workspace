@@ -30,7 +30,9 @@ purity gate、挂载冒烟、jsdom 组件 spec）。
   `workspace_layout_edit` / `workspace_create` / `workspace_move_sessions` /
   `workspace_move_code`，全部 `host: 'independent'`。
 - **真实写入**：`workspace_create` 只建空工作区；`workspace_move_sessions`
-  只改归属不改 cwd；`workspace_move_code` 只移真实目录。三个工具各自经
+  同时迁移归属与 cwd 到目标工作区主目录（live/冷会话分别走
+  `workingDirectory.set` / `sessionPersistence.relocate`，已在目标但 cwd
+  仍旧的会话也会修正）；`workspace_move_code` 只移真实目录。三个工具各自经
   `tools/pre-execute` 强制审批（宿主按参数预检生成摘要）、各自进程内回滚；
   没有 plan 工具/planId、没有跨工具事务、没有持久化 journal/崩溃恢复。
   真实写入需配置 `workspaceRoots` 白名单，未配置时只读/虚拟排布可用。

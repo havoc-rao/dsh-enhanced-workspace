@@ -108,9 +108,9 @@ class MockQuery implements SessionQueryLike {
   titles = new Map<string, { title: string; updatedAt?: number }>()
   surfaces = new Map<string, { session: SessionRecordLike['header']; events: readonly { type: string; data: unknown }[] }>()
 
-  addSession(id: string, options: { cwd?: string; title?: string; origin?: string; updatedAt?: number; events?: readonly { type: string; data: unknown }[] } = {}): void {
+  addSession(id: string, options: { cwd?: string; title?: string; origin?: string; updatedAt?: number; live?: boolean; events?: readonly { type: string; data: unknown }[] } = {}): void {
     const header = { id, ...(options.cwd === undefined ? {} : { cwd: options.cwd }), ...(options.origin === undefined ? {} : { origin: options.origin }), createdAt: 1 }
-    this.records.push({ header, live: false, persisted: true })
+    this.records.push({ header, live: options.live === true, persisted: true })
     if (options.title !== undefined) this.titles.set(id, { title: options.title, ...(options.updatedAt === undefined ? {} : { updatedAt: options.updatedAt }) })
     if (options.events !== undefined) this.surfaces.set(id, { session: header, events: options.events })
   }
@@ -135,6 +135,50 @@ class MockQuery implements SessionQueryLike {
     if (surface === undefined) throw new Error(`no surface: ${sessionId}`)
     return surface
   }
+
+  relocate(sessionId: string, cwd: string): void {
+    const record = this.records.find(item => item.header.id === sessionId)
+    if (record === undefined) throw new Error(`unknown session: ${sessionId}`)
+    ;(record.header as { cwd?: string }).cwd = cwd
+  }
+}
+
+class MockAgents {
+  private readonly agents = new Map<string, { id: string; session: { id: string } }>()
+
+  add(id: string): void {
+    this.agents.set(id, { id, session: { id } })
+  }
+
+  get(id: string): { id: string; session: { id: string } } | undefined {
+    return this.agents.get(id)
+  }
+}
+
+class MockWorkingDirectory {
+  readonly defaultDirectory = '/default'
+  private readonly cwds = new Map<string, string>()
+
+  constructor(private readonly query: MockQuery) {}
+
+  get(session: { id: string }): string {
+    return this.cwds.get(session.id)
+      ?? this.query.records.find(record => record.header.id === session.id)?.header.cwd
+      ?? this.defaultDirectory
+  }
+
+  async set(agent: { id: string; session?: { id: string } }, path: string): Promise<string> {
+    this.cwds.set(agent.session?.id ?? agent.id, path)
+    return path
+  }
+}
+
+class MockSessionPersistence {
+  constructor(private readonly query: MockQuery) {}
+
+  async relocate(id: string, cwd: string): Promise<void> {
+    this.query.relocate(id, cwd)
+  }
 }
 
 interface Harness {
@@ -142,6 +186,9 @@ interface Harness {
   layout: LayoutService
   registry: MockRegistry
   query: MockQuery
+  agents: MockAgents
+  workingDirectory: MockWorkingDirectory
+  persistence: MockSessionPersistence
   ctx: any
   deps: { layout: LayoutService; workspaceRoots: () => unknown }
   tools: ReturnType<typeof createWorkspaceToolDefinitions>
@@ -161,6 +208,9 @@ async function harness(options: { roots?: string[]; withRegisterOnly?: boolean }
   roots.push(root, state)
   const registry = new MockRegistry()
   const query = new MockQuery()
+  const agents = new MockAgents()
+  const workingDirectory = new MockWorkingDirectory(query)
+  const persistence = new MockSessionPersistence(query)
   const layout = new LayoutService(join(state, 'layout.json'))
   const groups: any[] = []
   const flatTools: any[] = []
@@ -175,6 +225,9 @@ async function harness(options: { roots?: string[]; withRegisterOnly?: boolean }
     get: (name: string) => {
       if (name === 'workspaceRegistry') return registry
       if (name === 'sessionQuery') return query
+      if (name === 'agents') return agents
+      if (name === 'workingDirectory') return workingDirectory
+      if (name === 'sessionPersistence') return persistence
       if (name === 'tools') return toolsService
       return undefined
     },
@@ -188,7 +241,7 @@ async function harness(options: { roots?: string[]; withRegisterOnly?: boolean }
   const deps = { layout, workspaceRoots: () => options.roots ?? [root] }
   const tools = createWorkspaceToolDefinitions(ctx as never, deps)
   registerWorkspaceTools(ctx as never, deps)
-  return { root, layout, registry, query, ctx, deps, tools, listener: listeners.get('tools/pre-execute'), groups, flatTools }
+  return { root, layout, registry, query, agents, workingDirectory, persistence, ctx, deps, tools, listener: listeners.get('tools/pre-execute'), groups, flatTools }
 }
 
 function tool(tools: Harness['tools'], name: string) {
@@ -303,12 +356,16 @@ describe('workspace_create', () => {
 })
 
 describe('workspace_move_sessions', () => {
-  it('moves ownership only, preserves order, and skips sessions already in the target', async () => {
+  it('moves ownership and cwd, preserves order, and still migrates cwd for sessions already in the target', async () => {
     const h = await harness()
-    const source = h.registry.addWorkspace(join(h.root, 'source'), '来源', ['s1', 's2'])
-    const target = h.registry.addWorkspace(join(h.root, 'target'), '目标', ['s3'])
+    await mkdir(join(h.root, 'source'), { recursive: true })
+    await mkdir(join(h.root, 'target'), { recursive: true })
+    const sourceDir = await realpath(join(h.root, 'source'))
+    const targetDir = await realpath(join(h.root, 'target'))
+    const source = h.registry.addWorkspace(sourceDir, '来源', ['s1', 's2'])
+    const target = h.registry.addWorkspace(targetDir, '目标', ['s3'])
     for (const id of ['s1', 's2', 's3']) {
-      h.query.addSession(id, { cwd: join(h.root, 'source'), title: id })
+      h.query.addSession(id, { cwd: sourceDir, title: id })
     }
     const result = await execute(h, 'workspace_move_sessions', {
       targetWorkspaceId: target.id,
@@ -317,15 +374,18 @@ describe('workspace_move_sessions', () => {
     expect(result.status).toBe('applied')
     expect(result.movedSessionIds).toEqual(['s1', 's2'])
     expect(result.skippedSessionIds).toEqual(['s3'])
+    expect(result.cwdMigratedSessionIds).toEqual(['s1', 's2', 's3'])
     expect(target.sessionIds.slice(0, 2)).toEqual(['s1', 's2'])
     expect(source.sessionIds).toEqual([])
-    expect(h.query.records.map(record => record.header.cwd)).toEqual([join(h.root, 'source'), join(h.root, 'source'), join(h.root, 'source')])
+    expect(h.query.records.map(record => record.header.cwd)).toEqual([targetDir, targetDir, targetDir])
   })
 
   it('returns noop when every session is already in the target', async () => {
     const h = await harness()
-    const target = h.registry.addWorkspace(join(h.root, 'target'), '目标', ['s1'])
-    h.query.addSession('s1', { title: 's1' })
+    await mkdir(join(h.root, 'target'), { recursive: true })
+    const targetDir = await realpath(join(h.root, 'target'))
+    const target = h.registry.addWorkspace(targetDir, '目标', ['s1'])
+    h.query.addSession('s1', { title: 's1', cwd: targetDir })
     const result = await execute(h, 'workspace_move_sessions', { targetWorkspaceId: target.id, sessionIds: ['s1'] })
     expect(result.status).toBe('noop')
     expect(result.movedSessionIds).toEqual([])
@@ -333,11 +393,15 @@ describe('workspace_move_sessions', () => {
 
   it('rolls back ownership and order when a later attach fails', async () => {
     const h = await harness()
-    const source = h.registry.addWorkspace(join(h.root, 'source'), '来源', ['s1', 's2'])
-    const target = h.registry.addWorkspace(join(h.root, 'target'), '目标', [])
+    await mkdir(join(h.root, 'source'), { recursive: true })
+    await mkdir(join(h.root, 'target'), { recursive: true })
+    const sourceDir = await realpath(join(h.root, 'source'))
+    const targetDir = await realpath(join(h.root, 'target'))
+    const source = h.registry.addWorkspace(sourceDir, '来源', ['s1', 's2'])
+    const target = h.registry.addWorkspace(targetDir, '目标', [])
     target.failAttachFor.add('s2')
-    h.query.addSession('s1', { title: 's1' })
-    h.query.addSession('s2', { title: 's2' })
+    h.query.addSession('s1', { title: 's1', cwd: sourceDir })
+    h.query.addSession('s2', { title: 's2', cwd: sourceDir })
     const result = await execute(h, 'workspace_move_sessions', {
       targetWorkspaceId: target.id,
       sessionIds: ['s1', 's2'],
@@ -345,15 +409,47 @@ describe('workspace_move_sessions', () => {
     expect(result.status).toBe('rolled_back')
     expect(source.sessionIds).toEqual(['s1', 's2'])
     expect(target.sessionIds).toEqual([])
+    expect(h.query.records.map(record => record.header.cwd)).toEqual([sourceDir, sourceDir])
   })
 
   it('rejects a running session', async () => {
     const h = await harness()
-    const target = h.registry.addWorkspace(join(h.root, 'target'), '目标', [])
+    await mkdir(join(h.root, 'target'), { recursive: true })
+    const targetDir = await realpath(join(h.root, 'target'))
+    const target = h.registry.addWorkspace(targetDir, '目标', [])
     h.query.addSession('s1', { title: 's1' })
     h.ctx.waterfall = async () => [{ kind: 'turn', items: ['running'] }]
     await expect(execute(h, 'workspace_move_sessions', { targetWorkspaceId: target.id, sessionIds: ['s1'] }))
       .rejects.toThrow(/SESSION_ACTIVE/)
+  })
+
+  it('migrates cwd for a session that is already in the target workspace', async () => {
+    const h = await harness()
+    await mkdir(join(h.root, 'target'), { recursive: true })
+    const targetDir = await realpath(join(h.root, 'target'))
+    const target = h.registry.addWorkspace(targetDir, '目标', ['s1'])
+    h.query.addSession('s1', { title: 's1', cwd: join(h.root, 'legacy') })
+    const result = await execute(h, 'workspace_move_sessions', { targetWorkspaceId: target.id, sessionIds: ['s1'] })
+    expect(result).toMatchObject({
+      status: 'applied',
+      movedSessionIds: [],
+      skippedSessionIds: ['s1'],
+      cwdMigratedSessionIds: ['s1'],
+    })
+    expect(h.query.records[0]!.header.cwd).toBe(targetDir)
+  })
+
+  it('uses the live working-directory service for a live session', async () => {
+    const h = await harness()
+    await mkdir(join(h.root, 'target'), { recursive: true })
+    const targetDir = await realpath(join(h.root, 'target'))
+    const target = h.registry.addWorkspace(targetDir, '目标', [])
+    h.query.addSession('s1', { title: 's1', cwd: join(h.root, 'legacy'), live: true })
+    h.agents.add('s1')
+    const result = await execute(h, 'workspace_move_sessions', { targetWorkspaceId: target.id, sessionIds: ['s1'] })
+    expect(result.status).toBe('applied')
+    expect(h.workingDirectory.get({ id: 's1' })).toBe(targetDir)
+    expect(h.query.records[0]!.header.cwd).toBe(join(h.root, 'legacy'))
   })
 })
 
@@ -450,8 +546,10 @@ describe('approval pre-execute policy', () => {
       signal: new AbortController().signal,
     }, next)
     expect(invalid).toEqual({ kind: 'allow' })
-    const target = h.registry.addWorkspace(join(h.root, 'target'), '目标', ['s1'])
-    h.query.addSession('s1', { title: 's1' })
+    await mkdir(join(h.root, 'target'), { recursive: true })
+    const targetDir = await realpath(join(h.root, 'target'))
+    const target = h.registry.addWorkspace(targetDir, '目标', ['s1'])
+    h.query.addSession('s1', { title: 's1', cwd: targetDir })
     const noop = await h.listener!({
       name: 'workspace_move_sessions',
       arguments: { targetWorkspaceId: target.id, sessionIds: ['s1'] },

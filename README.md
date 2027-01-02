@@ -251,8 +251,10 @@ create / move sessions / move code 三个独立工具：目标工作区必须已
 
 `workspace_create` / `workspace_move_sessions` / `workspace_move_code` 经
 宿主 `tools/pre-execute` 强制请求审批（会话 `approval=never` 时拒绝），审批
-摘要由宿主按本次调用参数预检生成。`workspace_move_sessions` 只改会话归属，
-**不改 cwd**；`workspace_move_code` 只移动真实目录。两者都不猜名称/目录，
+摘要由宿主按本次调用参数预检生成。`workspace_move_sessions` 同时迁移会话归属
+和 cwd 到目标工作区主目录（live 用 `workingDirectory.set`，冷会话用
+`sessionPersistence.relocate`；已在目标工作区但 cwd 仍指向旧目录的会话也会
+被修正）；`workspace_move_code` 只移动真实目录，不改 cwd。两者都不猜名称/目录，
 由当前模型结合会话摘录与用户确认后传入。
 
 真实写入要求插件配置 `workspaceRoots`（绝对路径或 `~` 开头的路径）；未配置时
@@ -292,8 +294,9 @@ pnpm build && pnpm pack && pnpm test:mount
   按逆序回滚，但宿主中途崩溃可能留下部分完成状态。三个真实写入工具之间也没有
   跨工具原子事务，前一步成功不会因后一步失败自动回滚；模型必须如实汇报部分完成。
 - 真实路径写入受 `workspaceRoots` 白名单限制，未配置时 `workspace_create` /
-  `workspace_move_code` 不可用；`workspace_move_sessions` 只改归属、不改会话
-  `cwd`；`workspace_create` 只创建新工作区，不能把已有工作区作为新建目标。
+  `workspace_move_code` 不可用；`workspace_move_sessions` 需要目标工作区主目录
+  可用，并把所选会话（含已在目标工作区但 cwd 仍旧的会话）的 cwd 迁到目标主目录；
+  `workspace_create` 只创建新工作区，不能把已有工作区作为新建目标。
 - 排布同步使用整份信封 CAS（`layout/save` + `expectedRevision`）而非逐操作语义
   命令：工具/其他窗口修改后，浏览器侧并发保存可能被判过期并回读当前快照；瞬态
   浏览器状态（搜索、选择）不受影响。

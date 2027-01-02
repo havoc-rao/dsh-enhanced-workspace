@@ -19,12 +19,12 @@
 | 虚拟排布 | 插件信封里的文件夹、工作区行位置、展开状态、会话排序 | 本插件 Host | `workspace_layout_*` |
 | 工作区注册 | DSH 的 Workspace 记录、真实主目录、会话归属 | `ctx.workspaceRegistry` | 新建、会话 detach/attach |
 | 磁盘目录 | 真实的文件夹、文件、git 工作树 | 操作系统 | 新建目录、同盘 rename |
-| 会话运行目录 | 会话 header 的 `cwd`、模型工具实际运行位置 | DSH Session / 工作目录服务 | **v1 不改** |
+| 会话运行目录 | 会话 header 的 `cwd`、模型工具实际运行位置 | DSH Session / 工作目录服务 | `workspace_move_sessions` 迁移到目标工作区主目录；`layout_edit` / `move_code` 不改 |
 
 两个容易混淆的点，设计里按“分开处理、明确告知”的原则：
 
 - **侧栏的“文件夹”不是磁盘目录**。它是插件信封里的虚拟分组，可以移动、重命名，但不会移动任何文件。
-- **会话“归属”不等于会话“运行目录”**。`workspaceRegistry.attachSession` 只改变会话归哪个工作区，不改变会话的 `cwd`。把 chat 归入新工作区后，继续对话仍在原来的目录里运行；v1 只做归属，不静默改 `cwd`。
+- **会话“归属”与“运行目录”是两套记录，但 `workspace_move_sessions` 会同时迁移它们**：`attachSession` 改归属，live 会话用 `workingDirectory.set`、冷会话用 `sessionPersistence.relocate` 把 cwd 改到目标工作区主目录。`workspace_layout_edit` 和 `workspace_move_code` 不改 cwd。
 
 ### 1.1 不做什么（v1）
 
@@ -32,7 +32,7 @@
 - 不做通用文件管理器：不读写文件内容、不复制、不递归删除、不下载、不执行 git 命令。
 - 不把“已注册工作区的整个主目录”当普通目录 rename；那属于工作区迁移，应走宿主 `workspaceRegistry.relocate`，不在本套工具 v1 内。
 - 不删除工作区、会话或虚拟文件夹。
-- 不迁移会话 `cwd`，不改变会话的模型、权限、置顶、收藏、TODO、归档状态。
+- `workspace_move_sessions` 迁移会话 cwd 到目标工作区主目录；`workspace_layout_edit` / `workspace_move_code` 不改 cwd。不改变会话的模型、权限、置顶、收藏、TODO、归档状态。
 - 不支持跨文件系统移动（拒绝 `EXDEV`），不做“复制后删除”的降级。
 - 不把 subagent / side / rewind 来源的会话当作可整理对象。
 - 不自动推断“关键代码目录”；模型根据会话上下文和现有文件工具选择目录，工具负责校验和执行。
@@ -85,7 +85,7 @@ flowchart LR
 真实目录、工作区注册、会话归属这些跨平面操作，不单独提供“只生成方案”的工具。模型在对话里用只读工具查清现状，用自然语言说明打算做什么，得到用户同意后直接调用执行工具；**执行工具的调用参数就是方案本身**。
 
 1. 模型调用只读工具（`layout_ls` / `sessions_list` / `sessions_read`）查现状；
-2. 模型在对话中说明：工作区名、真实路径、侧栏位置、要移动的目录、要归属的会话、`cwd` 不变等；
+2. 模型在对话中说明：工作区名、真实路径、侧栏位置、要移动的目录、要归属的会话、cwd 将迁移到目标工作区主目录等；
 3. 用户同意后，模型调用对应写工具（`workspace_create` / `workspace_move_sessions` / `workspace_move_code`）；
 4. 宿主在 `tools/pre-execute` 中对本次调用参数做一次无副作用的预检，生成审批摘要并请求用户批准；
 5. 批准后 `execute` 重新校验并执行；失败按逆操作回滚。
@@ -346,7 +346,7 @@ type ChildRef = { kind: 'folder' | 'workspace'; id: string }
 | --- | --- |
 | 在侧栏新建/重命名虚拟文件夹，移动虚拟文件夹或工作区行 | `workspace_layout_edit` |
 | 在磁盘新建真实目录并注册空工作区，决定它的初始侧栏位置 | `workspace_create` |
-| 把已有会话的归属迁移到目标工作区 | `workspace_move_sessions` |
+| 把已有会话的归属和 cwd 迁移到目标工作区主目录 | `workspace_move_sessions` |
 | 把已有代码目录移入目标工作区主目录 | `workspace_move_code` |
 
 四者不重叠：`workspace_layout_edit` 从不创建真实目录、不改变工作区注册、不改变会话归属；`workspace_create` 只建空工作区，不移动已有目录或会话；两个 `move_*` 只操作已有目标工作区，不负责建工作区或搬动虚拟文件夹/工作区行。
@@ -400,7 +400,7 @@ type ChildRef = { kind: 'folder' | 'workspace'; id: string }
 
 ### 5.6 `workspace_move_sessions`（写，真实）
 
-**用途**：把所选顶层会话的归属迁移到目标工作区；只改归属，不改 `cwd`。目标可以是刚由 `workspace_create` 创建的工作区，也可以是已有工作区。
+**用途**：把所选顶层会话的归属迁移到目标工作区，并把 cwd 迁移到目标工作区主目录。目标可以是刚由 `workspace_create` 创建的工作区，也可以是已有工作区。
 
 参数：
 
@@ -417,8 +417,10 @@ type ChildRef = { kind: 'folder' | 'workspace'; id: string }
 {
   status: 'applied' | 'noop' | 'rolled_back' | 'partial' | 'needs_recovery'
   targetWorkspaceId?: string
+  targetDirectory?: string
   movedSessionIds?: string[]
   skippedSessionIds?: string[]
+  cwdMigratedSessionIds?: string[]
   revision?: number
   warnings?: string[]
   error?: { code: string; message: string; details?: unknown }
@@ -428,16 +430,18 @@ type ChildRef = { kind: 'folder' | 'workspace'; id: string }
 语义：
 
 - 模型先说明目标工作区和会话，用户同意后调用；`tools/pre-execute` 预检并请求审批，`execute` 重新校验后执行。
-- 目标工作区必须存在且未归档；不存在/已归档返回 `WORKSPACE_NOT_FOUND` / `WORKSPACE_ARCHIVED`。
+- 目标工作区必须存在、未归档且主目录可用；不存在/已归档/主目录缺失返回 `WORKSPACE_NOT_FOUND` / `WORKSPACE_ARCHIVED` / `TARGET_WORKSPACE_UNAVAILABLE`。
 - 会话必须是顶层、非归档、当前没有运行中工作（turn / subagent / job / reminder）的会话；subagent / side / rewind 来源拒绝。
-- 会话归属用 `workspaceRegistry.detachSession` / `attachSession`；只改归属，不改 `cwd`，不改置顶/收藏/TODO/归档状态。
+- 会话归属用 `workspaceRegistry.detachSession` / `attachSession`；不改置顶/收藏/TODO/归档状态。
+- cwd 迁移：live 会话用 `ctx.workingDirectory.set(agent, targetMain)`，冷会话用 `ctx.sessionPersistence.relocate(id, targetMain)`；目标主目录必须真实存在。
+- 已在目标工作区的会话跳过归属迁移（列入 `skippedSessionIds`），但仍检查 cwd；若其 cwd 不在目标主目录内，仍会迁移并列入 `cwdMigratedSessionIds`。这用于修复“归属已在目标、cwd 仍指向旧目录”的会话。
 - 新工作区里的初始顺序按传入 `sessionIds` 顺序建立；最终显示顺序仍受侧栏 `orderBy` 和置顶影响。
-- 已在目标工作区的会话跳过并列入 `skippedSessionIds`；若全部已在该工作区，预检不发起审批，`execute` 返回 `status: 'noop'`、`movedSessionIds: []` 与跳过列表。
-- 审批摘要包含目标工作区标题/路径、会话标题/数量、“只改归属、cwd 不变”、源工作区信息和跳过项。
+- 只有“没有归属迁移且所有所选会话 cwd 都已在目标主目录内”才返回 `status: 'noop'`；否则预检请求审批并执行需要的归属/cwd 变更。
+- 审批摘要包含目标工作区标题/路径、会话标题/数量、归属变更、cwd 迁移目标、源工作区信息和跳过项。
 - 任一步失败按 §7.4 逆序回滚；开始变更后即使调用方取消，也要运行到提交或回滚完成再 settle。
 - 本工具不撤销此前 `workspace_create` / `workspace_move_code` 的成功结果；跨工具部分完成由模型如实汇报，用户可重试失败步骤。
 
-**模型可见描述要点**：把一个或多个会话归属到目标工作区；只改归属，不改 cwd；目标工作区必须已存在；会话必须空闲、顶层、未归档；已在目标工作区的会话跳过，全部已在那里时返回 noop；用户同意后调用；调用需要宿主审批；失败会回滚本次迁移。
+**模型可见描述要点**：把一个或多个会话归属到目标工作区，并把 cwd 迁移到目标工作区主目录；目标工作区必须已存在、未归档且主目录可用；会话必须空闲、顶层、未归档；已在目标工作区的会话跳过归属但仍检查/迁移 cwd；只有归属和 cwd 都无需变更时才返回 noop；用户同意后调用；调用需要宿主审批；失败会回滚本次归属与 cwd 迁移。
 
 ### 5.7 `workspace_move_code`（写，真实）
 
@@ -508,11 +512,11 @@ type ChildRef = { kind: 'folder' | 'workspace'; id: string }
    - 工作区标题和真实目录；
    - 侧栏放在哪个文件夹、哪个位置；
    - 哪些现有代码目录要移入新工作区；
-   - 会话只改归属、不改 cwd 的后果。
+   - 会话归属和 cwd 都会迁到新工作区主目录（cwd 迁移会改变后续工具的运行目录）。
 5. 用户确认后，模型先 `workspace_create({ title, parentDirectory, directoryName, placement })` → 宿主审批 → 返回新工作区 id 和真实路径。
 6. 模型 `workspace_move_code({ targetWorkspaceId, directories })` → 宿主审批 → 把代码目录移入新工作区。
-7. 模型 `workspace_move_sessions({ targetWorkspaceId, sessionIds })` → 宿主审批 → 把会话归属到新工作区。
-8. 成功返回移动的目录、会话 id 和布局 revision。会话现在归新工作区，但继续对话仍使用各自原 cwd。
+7. 模型 `workspace_move_sessions({ targetWorkspaceId, sessionIds })` → 宿主审批 → 把会话归属和 cwd 迁到新工作区主目录。
+8. 成功返回移动的目录、会话 id、cwd 迁移 id 和布局 revision。会话现在归新工作区，继续对话使用新工作区主目录。
 
 三个真实写入工具各自审批、各自回滚；不是一次跨工具原子事务。若第 6 步失败，第 5 步创建的工作区保留、会话尚未移动；若第 7 步失败，已移入的代码目录保留。模型要如实汇报已完成到哪一步，并让用户决定重试或后续处理。
 
@@ -582,12 +586,13 @@ layout/wait    -> { sinceRevision, timeoutMs? } -> { revision, envelope } // 长
 
 **`workspace_move_sessions`**
 
-1. 逐个把所选会话从原工作区 detach，再 attach 到目标工作区；记录原归属和原顺序；
-2. 在暂存的布局信封里写入目标工作区的会话顺序；
-3. 原子提交布局信封（提交点）。
+1. 对不在目标工作区的所选会话逐个 detach，再 attach 到目标工作区；记录原归属和原顺序；已在目标工作区的会话跳过归属变更；
+2. 对所有需要迁移 cwd 的所选会话（包括已跳过归属的会话）迁移 cwd：live 用 `workingDirectory.set`，冷用 `sessionPersistence.relocate`；记录旧 cwd；
+3. 有归属变更时，在暂存的布局信封里写入目标工作区的会话顺序，并原子提交布局信封（提交点）。
 
 回滚逆操作（只针对本次工具调用）：
 
+- cwd：按记录的旧 cwd 逆序恢复（live 用 `workingDirectory.set`，冷用 `sessionPersistence.relocate`）；
 - 会话：从目标工作区 detach，按原归属和原 index 重新 attach / `insertSessionBefore`；
 - 工作区：`workspaceRegistry.delete(newId)`（只删本次创建的新注册，保留目录和会话日志）；
 - 文件：按记录把已移动目录 rename 回原路径，仅移除自己创建且为空的目录；
@@ -639,9 +644,11 @@ config:
 
 - 顶层会话、非归档、非 subagent/side/rewind；
 - 无运行中的 turn / subagent / job / reminder；
-- 目标工作区存在且未归档；
+- 目标工作区存在、未归档且主目录可用；
 - 归属迁移用 detach + attach，失败恢复原归属与原顺序；
-- 不改 `cwd`，不改置顶/收藏/TODO/归档；
+- cwd 迁移：live 用 `workingDirectory.set`，冷用 `sessionPersistence.relocate`，失败恢复旧 cwd；
+- 已在目标工作区的会话跳过归属迁移，但仍检查/迁移 cwd；
+- 不改置顶/收藏/TODO/归档；
 - 归档会话不参与，避免在侧栏不可见的地方移动；
 - 已在目标工作区的会话跳过，不重复迁移。
 
@@ -694,7 +701,7 @@ config:
 | `SOURCE_NOT_FOUND` / `SOURCE_NOT_DIRECTORY` / `SOURCE_IS_SYMLINK` | 源目录不可用 | 重新确认目录 |
 | `CROSS_DEVICE_MOVE` | 源和目标不同文件系统 | 换目标盘或手动迁移 |
 | `WORKSPACE_ROOT_IMMUTABLE` | 源是/含已注册工作区主目录 | 不做普通移动；说明需用工作区迁移 |
-| `SESSION_CWD_PROTECTED` | 源内含会话 cwd | 换目录；v1 不改 cwd |
+| `SESSION_CWD_PROTECTED` | `workspace_move_code` 的源内含会话 cwd | 换目录；move_code 不改 cwd，move_sessions 才迁移 cwd |
 | `SESSION_ACTIVE` / `SESSION_ARCHIVED` / `SESSION_INELIGIBLE` | 会话活动/归档/子会话等 | 等待、取消归档或换会话 |
 | `FOLDER_NOT_FOUND` / `FOLDER_CYCLE` / `FOLDER_DEPTH_EXCEEDED` / `FOLDER_NAME_CONFLICT` | 虚拟排布校验失败 | 重新 `ls` 并修正 |
 | `APPROVAL_REQUIRED` / `APPROVAL_REJECTED` | 审批不可用或被拒 | 告知用户，不重试绕过 |
@@ -739,7 +746,7 @@ config:
 ### Slice 3：会话与目录整理
 
 - `workspace_move_code` 的目录移动、校验与回滚；
-- `workspace_move_sessions` 的会话归属迁移、顺序恢复与回滚；
+- `workspace_move_sessions` 的会话归属迁移、cwd 迁移（live/冷）、顺序恢复与回滚；
 - 三工具串联流程与部分完成报告；
 - （后续）持久化 write journal、宿主崩溃恢复；
 - 端到端演练与文档更新（README / AGENTS 已知限制 / status）。
@@ -756,7 +763,7 @@ config:
 - 预检：无副作用；参数非法不发起审批；审批后状态变化返回 `STATE_CHANGED`；
 - `workspace_create`：成功、每步失败注入、回滚、已存在目标、白名单外、符号链接、非空目录不删；
 - `workspace_move_code`：成功、每步失败注入、回滚；源含工作区根、源含会话 cwd、跨设备、目标工作区不可用、目录重叠；
-- `workspace_move_sessions`：成功、已在目标跳过、每步失败注入、回滚；活动会话、归档会话、子会话、目标工作区不存在/归档；detach/attach 失败恢复原归属与原 index；目标顺序；
+- `workspace_move_sessions`：成功、已在目标跳过归属但仍迁移 cwd、cwd 已在目标时 noop、每步失败注入、回滚；活动会话、归档会话、子会话、目标工作区不存在/归档/主目录缺失；detach/attach 失败恢复原归属与原 index；live `workingDirectory.set` 与冷 `sessionPersistence.relocate`；cwd 失败恢复旧 cwd；
 - 三工具串联：create → move_code → move_sessions 的端到端成功；中途某步失败时，此前成功步骤保留且结果如实报告；
 - 审批：三个真实写入工具各自独立；无通道/拒绝/`never` 不执行；审批 reason 来自宿主对本次参数的无副作用预检；一个工具获批不授权下一个；参数校验和 Guard 仍生效；
 - 动态调用：会话中途开启工具组后经 `tool_invoke` 调用成功；工具组关闭时拒绝；`when`/审批/Guard 不被绕过；
@@ -776,7 +783,7 @@ config:
 
 以下按“推荐默认”写入本稿，用户可在实现前调整：
 
-1. **v1 只改会话归属，不改 `cwd`**。如果希望“归入新工作区后继续对话就在新工作区里跑”，需要单独设计 cwd 迁移（live session 的 `workingDirectory.set`、冷会话的持久化迁移、失败回滚和活动会话限制），不建议塞进第一版。
+1. **`workspace_move_sessions` 同时迁移归属与 `cwd`**：live 会话用 `workingDirectory.set`，冷会话用 `sessionPersistence.relocate`；目标工作区主目录必须可用，失败回滚旧归属与旧 cwd。`workspace_layout_edit` / `workspace_move_code` 不改 cwd。
 2. **真实路径必须显式配置 `workspaceRoots` 白名单**。不默认放开整个 home；未配置时只读与虚拟排布可用，真实写入不可用。
 3. **单个工具组 `enhanced-workspace` 默认 `on-demand`**。`workspace_create` / `workspace_move_sessions` / `workspace_move_code` 另有强制审批。高安全 profile 可把该组共享策略设为 `disabled`。
 4. **真实写入拆成 `workspace_create`、`workspace_move_sessions`、`workspace_move_code`**。完整整理流程分三次调用、各自审批、各自回滚，不提供跨工具一次性事务；若之后确实需要“一次批准、全有或全无”，再单独设计组合工具，而不是把它们重新塞回 `workspace_create`。

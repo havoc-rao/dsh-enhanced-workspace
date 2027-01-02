@@ -296,8 +296,9 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   `workspace_layout_edit` / `workspace_create` / `workspace_move_sessions` /
   `workspace_move_code`，全部 `host: 'independent'`、默认 `on-demand`。
   真实写入需配置 `workspaceRoots`（默认空即禁用）；`workspace_create` 只建
-  空工作区；move 两个工具可目标已有工作区；`workspace_move_sessions` 只改
-  归属不改 `cwd`；三个真实写入工具各自审批、各自进程内回滚，没有跨工具事务、
+  空工作区；move 两个工具可目标已有工作区；`workspace_move_sessions` 同时迁移
+  归属与 `cwd`（live `workingDirectory.set` / 冷 `sessionPersistence.relocate`，
+  已在目标工作区但 cwd 仍旧的会话也会修正；目标主目录必须可用）；三个真实写入工具各自审批、各自进程内回滚，没有跨工具事务、
   没有 plan 工具/planId、没有持久化 write journal/崩溃恢复。工具定义按宿主
   ToolDefinition 结构直接注册，不引入 `@deepseek-ai/dsh-tools` 类型，避免其
   ambient session 声明与客户端 `Context.sessions` 合并冲突。宿主半仍

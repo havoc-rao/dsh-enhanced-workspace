@@ -239,6 +239,67 @@ function requireQuery(ctx: Context): SessionQueryLike {
   return query
 }
 
+interface AgentLike {
+  readonly id: string
+  readonly session?: { readonly id: string }
+}
+
+interface AgentsLike {
+  get(id: string): AgentLike | undefined
+}
+
+interface WorkingDirectoryLike {
+  get(session: { readonly id: string }): string
+  set(agent: AgentLike, path: string, signal?: AbortSignal): Promise<string>
+  readonly defaultDirectory?: string
+}
+
+interface SessionPersistenceLike {
+  relocate(id: string, cwd: string): Promise<unknown>
+}
+
+function agentsOf(ctx: Context): AgentsLike | undefined {
+  return ctx.get('agents' as never) as unknown as AgentsLike | undefined
+}
+
+function workingDirectoryOf(ctx: Context): WorkingDirectoryLike | undefined {
+  return ctx.get('workingDirectory' as never) as unknown as WorkingDirectoryLike | undefined
+}
+
+function sessionPersistenceOf(ctx: Context): SessionPersistenceLike | undefined {
+  return ctx.get('sessionPersistence' as never) as unknown as SessionPersistenceLike | undefined
+}
+
+/** Effective cwd for a session: the live working-directory projection wins over the stored header. */
+function effectiveSessionCwd(ctx: Context, record: SessionRecordLike): string | undefined {
+  if (record.live) {
+    const agent = agentsOf(ctx)?.get(record.header.id)
+    const workingDirectory = workingDirectoryOf(ctx)
+    if (agent !== undefined && workingDirectory !== undefined) {
+      try {
+        const cwd = workingDirectory.get(agent.session ?? { id: record.header.id })
+        if (typeof cwd === 'string' && cwd !== '') return cwd
+      } catch {
+        // Fall back to the stored header below.
+      }
+    }
+  }
+  return record.header.cwd
+}
+
+async function targetDirectory(path: string): Promise<string> {
+  let canonical: string
+  try {
+    canonical = await realpath(path)
+    const info = await stat(canonical)
+    if (!info.isDirectory()) fail('TARGET_WORKSPACE_UNAVAILABLE', `target workspace main directory is not a directory: ${path}`)
+  } catch (error) {
+    if (error instanceof WorkspaceToolError) throw error
+    fail('TARGET_WORKSPACE_UNAVAILABLE', `target workspace main directory is unavailable: ${path}`)
+  }
+  return canonical
+}
+
 function layoutOp(error: unknown): never {
   if (error instanceof LayoutOpError) fail(error.code, error.message)
   throw error
@@ -294,8 +355,8 @@ async function assertSessionIdle(ctx: Context, sessionId: string): Promise<void>
   }
 }
 
-function allSessionCwds(records: readonly SessionRecordLike[]): string[] {
-  return records.map(record => record.header.cwd).filter((cwd): cwd is string => typeof cwd === 'string' && cwd !== '')
+function allSessionCwds(ctx: Context, records: readonly SessionRecordLike[]): string[] {
+  return records.map(record => effectiveSessionCwd(ctx, record)).filter((cwd): cwd is string => typeof cwd === 'string' && cwd !== '')
 }
 
 function workspaceMainDirectories(registry: WorkspaceRegistryLike): string[] {
@@ -518,7 +579,7 @@ async function sessionsList(args: Record<string, unknown>, ctx: Context, deps: W
       title: titleText,
       scope: inChat ? 'chat' : 'workspace',
       ...(workspace === undefined ? {} : { workspaceId: workspace.id, workspaceTitle: workspace.title }),
-      ...(record.header.cwd === undefined ? {} : { cwd: record.header.cwd }),
+      ...(effectiveSessionCwd(ctx, record) === undefined ? {} : { cwd: effectiveSessionCwd(ctx, record) }),
       updatedAt: title?.updatedAt ?? record.header.createdAt,
       live: record.live,
       archived: isArchived,
@@ -578,7 +639,7 @@ async function sessionsRead(args: Record<string, unknown>, ctx: Context, deps: W
       id,
       title: titleOf(id, titles),
       ...(workspace === undefined ? {} : { workspaceId: workspace.id }),
-      ...(record.header.cwd === undefined ? {} : { cwd: record.header.cwd }),
+      ...(effectiveSessionCwd(ctx, record) === undefined ? {} : { cwd: effectiveSessionCwd(ctx, record) }),
       scope: chatIds.has(id) ? 'chat' : 'workspace',
       live: record.live,
       ...(title?.updatedAt === undefined ? {} : { updatedAt: title.updatedAt }),
@@ -708,9 +769,12 @@ interface MoveSessionEntry {
 interface MoveSessionsValidation {
   target: WorkspaceLike
   targetId: string
+  targetMain: string
   toMove: string[]
   skipped: string[]
+  cwdTargets: string[]
   entries: MoveSessionEntry[]
+  records: Map<string, SessionRecordLike>
   warnings: string[]
   approvalSummary: string
 }
@@ -744,6 +808,25 @@ async function validateMoveSessions(
   const targetIds = new Set(target.sessionIds)
   const skipped = sessionIds.filter(id => targetIds.has(id))
   const toMove = sessionIds.filter(id => !targetIds.has(id))
+  const targetMainRaw = workspaceDirectory(registry, target)
+  if (targetMainRaw === undefined) {
+    fail('TARGET_WORKSPACE_UNAVAILABLE', `target workspace '${targetId}' has no main directory`)
+  }
+  const targetMain = await targetDirectory(targetMainRaw)
+  const cwdTargets = sessionIds.filter((id) => {
+    const record = recordMap.get(id)
+    if (record === undefined) return false
+    const cwd = effectiveSessionCwd(ctx, record)
+    return cwd === undefined || !isInside(targetMain, cwd, true)
+  })
+  const liveCwdTargets = cwdTargets.filter(id => recordMap.get(id)?.live === true)
+  const coldCwdTargets = cwdTargets.filter(id => recordMap.get(id)?.live !== true)
+  if (liveCwdTargets.length > 0 && (agentsOf(ctx) === undefined || workingDirectoryOf(ctx) === undefined)) {
+    fail('CAPABILITY_UNAVAILABLE', 'live-session cwd migration requires agents and workingDirectory services')
+  }
+  if (coldCwdTargets.length > 0 && sessionPersistenceOf(ctx) === undefined) {
+    fail('CAPABILITY_UNAVAILABLE', 'cold-session cwd migration requires sessionPersistence')
+  }
   const entries: MoveSessionEntry[] = []
   for (const id of toMove) {
     let oldOwner: WorkspaceLike | undefined
@@ -764,18 +847,24 @@ async function validateMoveSessions(
         : {}),
     })
   }
-  const titles = await readTitles(query, toMove, signal)
+  const titles = await readTitles(query, [...new Set([...toMove, ...cwdTargets])], signal)
   const warnings: string[] = []
-  if (skipped.length > 0) warnings.push(`sessions already in the target workspace are skipped: ${skipped.join(', ')}`)
-  const approvalSummary = toMove.length === 0
+  if (skipped.length > 0) warnings.push(`sessions already in the target workspace skip ownership move (cwd is still checked): ${skipped.join(', ')}`)
+  const approvalSummary = toMove.length === 0 && cwdTargets.length === 0
     ? ''
     : [
-      `把 ${toMove.length} 个会话归属到工作区「${target.title}」（${target.id}）：`,
-      ...toMove.map(id => `  - ${titleOf(id, titles)} (${id})`),
-      '只改归属，cwd 不变；置顶/收藏/TODO/归档状态不变。',
+      ...(toMove.length === 0 ? [] : [
+        `把 ${toMove.length} 个会话归属到工作区「${target.title}」（${target.id}）：`,
+        ...toMove.map(id => `  - ${titleOf(id, titles)} (${id})`),
+      ]),
+      ...(cwdTargets.length === 0 ? [] : [
+        `把 ${cwdTargets.length} 个会话的 cwd 迁移到工作区主目录 ${targetMain}：`,
+        ...cwdTargets.map(id => `  - ${titleOf(id, titles)} (${id})`),
+      ]),
+      '置顶/收藏/TODO/归档状态不变；正在运行的会话不会被迁移。',
       ...warnings.map(warning => `警告：${warning}`),
     ].join('\n')
-  return { target, targetId, toMove, skipped, entries, warnings, approvalSummary }
+  return { target, targetId, targetMain, toMove, skipped, cwdTargets, entries, records: recordMap, warnings, approvalSummary }
 }
 
 async function rollbackSessionMoves(
@@ -827,6 +916,70 @@ async function rollbackSessionMoves(
   return complete
 }
 
+interface SessionCwdChange {
+  id: string
+  oldCwd: string
+  live: boolean
+  agent?: AgentLike
+}
+
+async function migrateSessionCwd(
+  ctx: Context,
+  record: SessionRecordLike,
+  targetMain: string,
+  fallbackOldCwd: string | undefined,
+  signal?: AbortSignal,
+): Promise<SessionCwdChange | undefined> {
+  const workingDirectory = workingDirectoryOf(ctx)
+  const oldCwd = effectiveSessionCwd(ctx, record)
+    ?? workingDirectory?.defaultDirectory
+    ?? fallbackOldCwd
+    ?? targetMain
+  if (oldCwd === targetMain || isInside(targetMain, oldCwd, true)) return undefined
+  if (record.live) {
+    const agents = agentsOf(ctx)
+    if (agents === undefined || workingDirectory === undefined) {
+      fail('CAPABILITY_UNAVAILABLE', 'live-session cwd migration requires agents and workingDirectory services')
+    }
+    const agent = agents.get(record.header.id)
+    if (agent === undefined) fail('SESSION_NOT_LIVE', `live session '${record.header.id}' has no live Agent`)
+    await workingDirectory.set(agent, targetMain, signal)
+    return { id: record.header.id, oldCwd, live: true, agent }
+  }
+  const persistence = sessionPersistenceOf(ctx)
+  if (persistence === undefined) fail('CAPABILITY_UNAVAILABLE', 'cold-session cwd migration requires sessionPersistence')
+  await persistence.relocate(record.header.id, targetMain)
+  return { id: record.header.id, oldCwd, live: false }
+}
+
+async function rollbackSessionCwds(ctx: Context, changes: readonly SessionCwdChange[]): Promise<boolean> {
+  let complete = true
+  for (const change of [...changes].reverse()) {
+    try {
+      if (change.live) {
+        const workingDirectory = workingDirectoryOf(ctx)
+        const agents = agentsOf(ctx)
+        const agent = change.agent ?? agents?.get(change.id)
+        if (workingDirectory === undefined || agent === undefined) {
+          complete = false
+          continue
+        }
+        await workingDirectory.set(agent, change.oldCwd)
+      } else {
+        const persistence = sessionPersistenceOf(ctx)
+        if (persistence === undefined) {
+          complete = false
+          continue
+        }
+        await persistence.relocate(change.id, change.oldCwd)
+      }
+    } catch {
+      complete = false
+    }
+  }
+  return complete
+}
+
 async function executeMoveSessions(
   args: Record<string, unknown>,
   ctx: Context,
@@ -836,11 +989,13 @@ async function executeMoveSessions(
   const validation = await validateMoveSessions(args, ctx, deps, signal)
   const registry = requireRegistry(ctx)
   const target = validation.target
-  if (validation.toMove.length === 0) {
+  if (validation.toMove.length === 0 && validation.cwdTargets.length === 0) {
     return json({
       status: 'noop',
       targetWorkspaceId: validation.targetId,
+      targetDirectory: validation.targetMain,
       movedSessionIds: [],
+      cwdMigratedSessionIds: [],
       skippedSessionIds: validation.skipped,
       revision: await deps.layout.currentRevision(),
       warnings: validation.warnings,
@@ -848,7 +1003,14 @@ async function executeMoveSessions(
   }
   const attached: string[] = []
   const detached: MoveSessionEntry[] = []
+  const cwdChanges: SessionCwdChange[] = []
   try {
+    const targetMain = validation.targetMain
+    const fallbackCwdById = new Map<string, string | undefined>()
+    for (const id of validation.cwdTargets) {
+      const owner = registry.list().find(workspace => workspace.sessionIds.includes(id))
+      fallbackCwdById.set(id, owner === undefined ? undefined : workspaceDirectory(registry, owner))
+    }
     for (const entry of validation.entries) {
       if (entry.oldOwnerId === undefined) continue
       const owner = registry.get(entry.oldOwnerId)
@@ -860,26 +1022,40 @@ async function executeMoveSessions(
       await target.attachSession(entry.id)
       attached.push(entry.id)
     }
+    for (const id of validation.cwdTargets) {
+      const record = validation.records.get(id)
+      if (record === undefined) fail('SESSION_NOT_FOUND', `session '${id}' disappeared`)
+      const change = await migrateSessionCwd(ctx, record, targetMain, fallbackCwdById.get(id), signal)
+      if (change !== undefined) cwdChanges.push(change)
+    }
     const movedSet = new Set(validation.toMove)
-    const result = await deps.layout.mutate((draft) => {
-      for (const [account, order] of Object.entries(draft.sessionOrderByAccount)) {
-        if (account === validation.targetId) continue
-        draft.sessionOrderByAccount[account] = order.filter(id => !movedSet.has(id))
-      }
-      const targetAfter = registry.get(validation.targetId)
-      draft.sessionOrderByAccount[validation.targetId] = [...(targetAfter?.sessionIds ?? validation.toMove)]
-    })
+    let revision = await deps.layout.currentRevision()
+    if (validation.toMove.length > 0) {
+      const result = await deps.layout.mutate((draft) => {
+        for (const [account, order] of Object.entries(draft.sessionOrderByAccount)) {
+          if (account === validation.targetId) continue
+          draft.sessionOrderByAccount[account] = order.filter(id => !movedSet.has(id))
+        }
+        const targetAfter = registry.get(validation.targetId)
+        draft.sessionOrderByAccount[validation.targetId] = [...(targetAfter?.sessionIds ?? validation.toMove)]
+      })
+      revision = result.revision
+    }
     return json({
       status: 'applied',
       targetWorkspaceId: validation.targetId,
+      targetDirectory: validation.targetMain,
       movedSessionIds: validation.toMove,
+      cwdMigratedSessionIds: cwdChanges.map(change => change.id),
       skippedSessionIds: validation.skipped,
-      revision: result.revision,
+      revision,
       warnings: validation.warnings,
     })
   } catch (error) {
     const parts = toolErrorParts(error)
-    const complete = await rollbackSessionMoves(registry, target, detached, attached)
+    const cwdComplete = await rollbackSessionCwds(ctx, cwdChanges)
+    const movesComplete = await rollbackSessionMoves(registry, target, detached, attached)
+    const complete = cwdComplete && movesComplete
     return json({
       status: complete ? 'rolled_back' : 'partial',
       targetWorkspaceId: validation.targetId,
@@ -946,7 +1122,7 @@ async function validateMoveCode(
   const workspaceDirs = await canonicalWorkspaceMainDirectories(registry)
   const records = await query.listSessions(signal)
   const cwds: string[] = []
-  for (const cwd of allSessionCwds(records)) {
+  for (const cwd of allSessionCwds(ctx, records)) {
     cwds.push(await canonicalizePotentialPath(cwd))
   }
   const entries: MoveCodeEntry[] = []
@@ -1137,7 +1313,7 @@ async function approvalFor(
     }
     if (name === 'workspace_move_sessions') {
       const validation = await validateMoveSessions(args, ctx, deps, signal)
-      if (validation.toMove.length === 0) return { ask: false }
+      if (validation.toMove.length === 0 && validation.cwdTargets.length === 0) return { ask: false }
       return { ask: true, reason: validation.approvalSummary.slice(0, 2000) }
     }
     if (name === 'workspace_move_code') {
@@ -1295,7 +1471,7 @@ export function createWorkspaceToolDefinitions(ctx: Context, deps: WorkspaceTool
     }),
     defineLocalTool({
       name: 'workspace_move_sessions',
-      description: '把一个或多个顶层会话的归属迁移到目标工作区；只改归属，不改 cwd、置顶、收藏、TODO 或归档状态。目标工作区必须已存在且未归档；会话必须空闲、顶层、未归档。已在目标工作区的会话跳过，全部已在目标时返回 noop。先向用户说明目标工作区和会话，用户同意后再调用；调用需要宿主审批。失败会回滚本次迁移。',
+      description: '把一个或多个顶层会话的归属迁移到目标工作区，并把会话 cwd 迁移到目标工作区的主目录；不改置顶、收藏、TODO 或归档状态。目标工作区必须已存在、未归档且主目录可用；会话必须空闲、顶层、未归档。已在目标工作区的会话跳过，全部已在目标时返回 noop。先向用户说明目标工作区、会话和 cwd 变化，用户同意后再调用；调用需要宿主审批。失败会回滚本次归属与 cwd 迁移。',
       parameters: {
         targetWorkspaceId: { type: 'string', required: true },
         sessionIds: { type: 'array', required: true, items: { type: 'string' }, description: '1–20 个会话 id，顺序即目标工作区中的初始归属顺序' },
