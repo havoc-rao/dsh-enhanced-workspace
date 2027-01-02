@@ -257,6 +257,11 @@ create / move sessions / move code 三个独立工具：目标工作区必须已
 被修正）；`workspace_move_code` 只移动真实目录，不改 cwd。两者都不猜名称/目录，
 由当前模型结合会话摘录与用户确认后传入。
 
+live 会话的 cwd 迁移会追加 `workspace-root/change` 事件；客户端文件面板、Git
+分组与搜索统一读取 `workingDirectory` 投影（回退 header）。DSH-better-terminal
+已适配该事件：live 会话的工作区会重新解析，旧 PTY 绑定被清理/重建，新终端在
+新工作区打开。
+
 真实写入要求插件配置 `workspaceRoots`（绝对路径或 `~` 开头的路径）；未配置时
 只读与虚拟排布仍可用，真实 mkdir/move 返回 `WORKSPACE_ROOTS_NOT_CONFIGURED`：
 

@@ -19,6 +19,7 @@
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceId } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { GitProbeResultJSON, GitTreeInfoJSON } from '../shared/git.ts'
+import { sessionWorkingDirectory } from './model.ts'
 
 /** Normalize a path for binding lookups (browser-safe, no node:path). */
 export function normalizeProbePath(p: string): string {
@@ -30,13 +31,14 @@ export function normalizeProbePath(p: string): string {
  * sessions survive workspace removal and must not keep remote paths alive. */
 export function collectRegisteredGitPaths(
   workspaces: readonly { readonly path: string; readonly sessionIds: readonly string[] }[],
-  sessions: Readonly<Record<string, { readonly cwd?: string }>>,
+  sessions: Readonly<Record<string, { readonly cwd?: string; readonly projectionValues?: unknown }>>,
 ): string[] {
   const paths = new Set<string>()
   for (const workspace of workspaces) {
     if (workspace.path !== '') paths.add(workspace.path)
     for (const id of workspace.sessionIds) {
-      const cwd = sessions[id]?.cwd
+      const summary = sessions[id]
+      const cwd = summary === undefined ? undefined : sessionWorkingDirectory(summary)
       if (cwd !== undefined && cwd !== '') paths.add(cwd)
     }
   }

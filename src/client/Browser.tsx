@@ -158,6 +158,8 @@ import {
   UNGROUPED_KEY,
   isWorkAreaFolderId,
   deriveChatScope,
+  chatTimeBucket,
+  sessionWorkingDirectory,
   workSessionLocationOf,
   type FolderNode,
   type FolderRowNode,
@@ -1266,7 +1268,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
       if (gitIndex) {
         const tree = treeOfCwd(gitIndex, workspace.path)
         if (tree) actions.setGroupExpanded(`${REPO_GROUP_KEY_PREFIX}${tree.repoKey}`, true)
-        const members = workspace.sessionIds.flatMap(id => sessions.byId[id] ? [sessions.byId[id]!] : [])
+        const members = workspace.sessionIds.flatMap((id) => {
+          const summary = sessions.byId[id]
+          if (summary === undefined) return []
+          const cwd = sessionWorkingDirectory(summary)
+          return [cwd === undefined ? { id: summary.id } : { id: summary.id, cwd }]
+        })
         for (const group of deriveSubworkspaceGroups(workspace.path, members, gitIndex)) {
           if (!group.sessionIds.includes(sessionId as SessionId)) continue
           for (const rowKey of [workspaceId, recentKey]) {
@@ -1868,7 +1875,12 @@ export function EnhancedWorkspaceBrowser(props: EnhancedWorkspaceBrowserProps): 
     if (gitIndex !== null && gitIndex !== undefined) {
       const tree = treeOfCwd(gitIndex, workspace.path)
       if (tree !== undefined) actions.setGroupExpanded(`${REPO_GROUP_KEY_PREFIX}${tree.repoKey}`, true)
-      const members = workspace.sessionIds.flatMap(id => sessions.byId[id] ? [sessions.byId[id]!] : [])
+      const members = workspace.sessionIds.flatMap((id) => {
+        const summary = sessions.byId[id]
+        if (summary === undefined) return []
+        const cwd = sessionWorkingDirectory(summary)
+        return [cwd === undefined ? { id: summary.id } : { id: summary.id, cwd }]
+      })
       for (const group of deriveSubworkspaceGroups(workspace.path, members, gitIndex)) {
         for (const rowKey of [workspaceId, recentKey]) {
           actions.setGroupExpanded(`${SUBWS_GROUP_KEY_PREFIX}${rowKey}:${group.key}`, true)
@@ -2580,7 +2592,8 @@ function GroupedView(props: {
       for (const id of workspace.sessionIds) {
         const summary = sessionList.byId[id]
         if (summary === undefined) continue
-        list.push(summary.cwd === undefined ? { id } : { id, cwd: summary.cwd })
+        const cwd = sessionWorkingDirectory(summary)
+        list.push(cwd === undefined ? { id } : { id, cwd })
       }
       map.set(workspace.workspaceId, list)
     }
@@ -4374,17 +4387,21 @@ function FlatList(props: {
   }
   const workIds = props.workIds
   if (workIds) {
-    const today = new Date(now)
-    const yesterday = new Date(now)
-    yesterday.setDate(today.getDate() - 1)
-    const day = (stamp: number) => new Date(stamp).toDateString()
+    const bucketOf = (stamp: number) => chatTimeBucket(stamp, now)
+    const bucketLabel = (bucket: ReturnType<typeof bucketOf>): string => {
+      switch (bucket) {
+        case 'today': return seat.t('chatDateToday')
+        case 'yesterday': return seat.t('chatDateYesterday')
+        case 'last7': return seat.t('chatDateLast7')
+        case 'last30': return seat.t('chatDateLast30')
+        case 'earlier': return seat.t('chatDateEarlier')
+      }
+    }
     return <div className={`${css.flatList} ${css.chatList}`}>
       {props.rows.map((session, index) => {
-        const date = day(session.updatedAt)
-        const label = date === today.toDateString() ? seat.t('recentsPanelToday')
-          : date === yesterday.toDateString() ? seat.t('recentsPanelYesterday') : new Date(session.updatedAt).toLocaleDateString()
+        const bucket = bucketOf(session.updatedAt)
         return <div key={session.id}>
-          {(index === 0 || date !== day(props.rows[index - 1]!.updatedAt)) && <div className={css.chatDate}>{label}</div>}
+          {(index === 0 || bucket !== bucketOf(props.rows[index - 1]!.updatedAt)) && <div className={css.chatDate}>{bucketLabel(bucket)}</div>}
           <SessionRow session={session} seat={seat} onOpen={seat.onOpen} now={now} workChat={workIds.has(session.id)} />
         </div>
       })}
@@ -4480,9 +4497,10 @@ function RepoForestView(props: {
       const summary = sessions.byId[id]
       if (summary === undefined) return [{ id } as { id: SessionId; title?: string; cwd?: string }]
       if (!sessionVisible(summary, currentSession, archivedSessions, archivedFilter)) return []
-      return [summary.cwd === undefined
+      const cwd = sessionWorkingDirectory(summary)
+      return [cwd === undefined
         ? { id, title: summary.displayTitle }
-        : { id, title: summary.displayTitle, cwd: summary.cwd }]
+        : { id, title: summary.displayTitle, cwd }]
     }) ?? []
   const visibleRepos = repos
     .map(repo => ({
@@ -4708,6 +4726,7 @@ function sessionLeafOf(
       ? ordered.map((summary): SessionNode => {
         const status = statuses.get(summary.id)
         const pendingInteraction = pendingInteractionOf(status?.pendingInteraction)
+        const cwd = sessionWorkingDirectory(summary)
         return {
           id: summary.id,
           current: summary.id === current,
@@ -4723,7 +4742,7 @@ function sessionLeafOf(
           updatedAt: summary.updatedAt,
           recentInputs: [],
           recentOutputs: [],
-          ...(summary.cwd === undefined ? {} : { cwd: summary.cwd }),
+          ...(cwd === undefined ? {} : { cwd }),
           ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
         }
       })
@@ -5880,9 +5899,10 @@ function ServiceGroupedView(props: {
           const summary = sessions.byId[id]
           if (summary === undefined) return [{ id } as { id: SessionId; title?: string; cwd?: string }]
           if (!sessionVisible(summary, currentSession, archivedSessions, archivedFilter)) return []
-          return [summary.cwd === undefined
+          const cwd = sessionWorkingDirectory(summary)
+          return [cwd === undefined
             ? { id, title: summary.displayTitle }
-            : { id, title: summary.displayTitle, cwd: summary.cwd }]
+            : { id, title: summary.displayTitle, cwd }]
         }) ?? []
       const visibleRepos = repos
         .map(repo => ({

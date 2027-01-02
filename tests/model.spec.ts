@@ -35,6 +35,7 @@ import {
   deleteFolderIn,
   depthOf,
   deriveFlat,
+  chatTimeBucket,
   deriveTabSessionStatus,
   deriveFolderForest,
   deriveRecentWorkspaces,
@@ -58,6 +59,7 @@ import {
   sessionPendingInteractionsOf,
   sessionStatusDot,
   sessionStatusTableOf,
+  sessionWorkingDirectory,
   treeOrder,
   UNGROUPED_KEY,
   isWorkAreaFolderId,
@@ -83,6 +85,46 @@ const W = (id: string): WorkspaceId => id as WorkspaceId
 const S = (id: string): SessionId => id as SessionId
 
 const NOW = '2026-09-04T00:00:00.000Z'
+
+describe('sessionWorkingDirectory', () => {
+  it('prefers the workingDirectory projection over the immutable header cwd', () => {
+    expect(sessionWorkingDirectory({ cwd: '/old', projectionValues: { workingDirectory: '/new' } })).toBe('/new')
+    expect(sessionWorkingDirectory({ cwd: '/old' })).toBe('/old')
+    expect(sessionWorkingDirectory({ cwd: '/old', projectionValues: { workingDirectory: null } })).toBe('/old')
+    expect(sessionWorkingDirectory({ cwd: '/old', projectionValues: { workingDirectory: '' } })).toBe('/old')
+  })
+
+  it('flows the projected cwd into derived session rows', () => {
+    const id = S('moved')
+    const summary = {
+      id,
+      displayTitle: 'Moved',
+      running: false,
+      blank: false,
+      retainedBy: {},
+      updatedAt: 100,
+      cwd: '/old',
+      projectionValues: { workingDirectory: '/new' },
+    } as SessionSummary
+    const sessions: SessionListState = { ids: [id], phase: 'ready', projectionsBySession: {}, byId: { [id]: summary } }
+    expect(deriveFlat(sessions, [])[0]?.cwd).toBe('/new')
+  })
+})
+
+describe('chatTimeBucket', () => {
+  const now = new Date(2026, 11, 17, 12, 0, 0).getTime()
+
+  it('buckets local calendar days into today/yesterday/last7/last30/earlier', () => {
+    expect(chatTimeBucket(new Date(2026, 11, 17, 0, 0, 0).getTime(), now)).toBe('today')
+    expect(chatTimeBucket(new Date(2026, 11, 16, 23, 59, 59).getTime(), now)).toBe('yesterday')
+    expect(chatTimeBucket(new Date(2026, 11, 15, 0, 0, 0).getTime(), now)).toBe('last7')
+    expect(chatTimeBucket(new Date(2026, 11, 11, 0, 0, 0).getTime(), now)).toBe('last7')
+    expect(chatTimeBucket(new Date(2026, 11, 10, 23, 59, 59).getTime(), now)).toBe('last30')
+    expect(chatTimeBucket(new Date(2026, 10, 18, 0, 0, 0).getTime(), now)).toBe('last30')
+    expect(chatTimeBucket(new Date(2026, 10, 17, 23, 59, 59).getTime(), now)).toBe('earlier')
+    expect(chatTimeBucket(now + 60_000, now)).toBe('today')
+  })
+})
 
 function folder(id: string, name: string, parent: FolderId | null, folderIds: string[] = [], workspaceIds: string[] = []): FolderRecord {
   return {

@@ -4015,6 +4015,27 @@ describe('default workspace compatibility', () => {
     expect(stylesheet).toMatch(/\.chatList \.sessionRow\s*\{\s*padding-left:\s*6px;\s*\}/)
   })
 
+  it('groups chat history into today, yesterday, last 7 days, last 30 days, and earlier', async () => {
+    const DAY = 86_400_000
+    const aged = {
+      s1: session('s1', '今日对话', 0),
+      s2: session('s2', '昨日对话', DAY),
+      s3: session('s3', '七天内对话', 3 * DAY),
+      s4: session('s4', '三十天内对话', 10 * DAY),
+      s5: session('s5', '更早对话', 40 * DAY),
+    }
+    workspacesState = { ...WORKSPACES_STATE, items: [defaultWorkspace(['s1', 's2', 's3', 's4', 's5'])] }
+    sessionsState = {
+      ...SESSIONS_STATE,
+      ids: ['s1', 's2', 's3', 's4', 's5'],
+      byId: aged,
+    }
+    await renderBrowser()
+    click(container.querySelector('[data-dsh-enhanced-workspace="chats"]')!)
+    expect([...container.querySelectorAll(`.${css.chatDate}`)].map(label => label.textContent))
+      .toEqual([zh.chatDateToday, zh.chatDateYesterday, zh.chatDateLast7, zh.chatDateLast30, zh.chatDateEarlier])
+  })
+
   it('isolates chat search and routes Cmd+N to shared chat, not the active project', async () => {
     workspacesState = { ...WORKSPACES_STATE, items: [workspace('project', 'Example', ['s1']), defaultWorkspace(['s2'])] }
     await renderBrowser()

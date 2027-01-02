@@ -394,6 +394,28 @@ describe('git-worktree browser layer', () => {
     expect(sessionListBox?.style.backgroundImage).toContain('transparent 8px')
   })
 
+  it('uses the projected working directory so a moved live session stays directly under its workspace', async () => {
+    await renderBrowser()
+    const moved = {
+      ...SESSIONS_STATE,
+      byId: {
+        ...SESSIONS_BY_ID,
+        sc1: {
+          ...SESSIONS_BY_ID.sc1!,
+          cwd: '/elsewhere',
+          projectionValues: { workingDirectory: MAIN },
+        } as SessionSummary,
+      },
+    }
+    latestProps = { ...latestProps, useSessions: selector => selector(moved as never) }
+    await rerender()
+    await act(async () => { rowsByLabel('acme')[0]!.click() })
+    await rerender()
+    expect(container.querySelectorAll('[class*="subwsRow"]')).toHaveLength(0)
+    expect(text()).toContain('初始化脚手架')
+    expect(text()).toContain('hotfix 排查')
+  })
+
   it('renders repo groups and flattens no-git workspaces without a registration group', async () => {
     await renderBrowser()
     await act(async () => { instance.actions.setGroupBy('repo') })

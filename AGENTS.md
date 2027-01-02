@@ -303,5 +303,12 @@ pnpm test:mount          # 挂载冒烟：真实 DSH 无头渲染（需 PATH 上
   ToolDefinition 结构直接注册，不引入 `@deepseek-ai/dsh-tools` 类型，避免其
   ambient session 声明与客户端 `Context.sessions` 合并冲突。宿主半仍
   `inject` `connection` + `tools`，无连接服务的 headless 宿主不加载本插件。
+  客户端读取会话目录一律走 `sessionWorkingDirectory`：优先
+  `projectionValues.workingDirectory`（live 会话迁移只追加
+  `workspace-root/change`，header `cwd` 保持原项目不变），缺失时回退
+  header `cwd`（冷会话 `relocate` 改写 header）；子工作区分组、仓库分组、
+  搜索与 probe 范围都不得直接读 `summary.cwd`。
+  DSH-better-terminal 已适配 live `workspace-root/change`：重新解析工作区并
+  清理/重建旧 PTY 绑定；本插件不直接改终端插件状态，只通过 cwd 迁移事件联动。
   设计见
   `docs/plan/2027-01-02-workspace-organizer-tools-design.md`。

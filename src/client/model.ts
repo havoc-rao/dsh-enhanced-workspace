@@ -1537,6 +1537,22 @@ function projectionSessionStats(
   return (values as unknown as { sessionStats?: SessionStatsProjection }).sessionStats
 }
 
+/**
+ * Effective local working directory of a session summary: the
+ * `workingDirectory` projection value (updated by `workspace-root/change`
+ * when a live session is moved) wins over the immutable original `cwd`
+ * recorded in the session header.
+ * @param session - session summary (or any object carrying its cwd fields).
+ * @returns the projected working directory, else the header cwd.
+ */
+export function sessionWorkingDirectory(
+  session: { readonly cwd?: string; readonly projectionValues?: unknown },
+): string | undefined {
+  const projected = (session.projectionValues as { workingDirectory?: unknown } | undefined)?.workingDirectory
+  if (typeof projected === 'string' && projected !== '') return projected
+  return session.cwd
+}
+
 function sessionNode(
   session: SessionSummary,
   descendants: ReadonlyMap<SessionId, { runningCount: number }>,
@@ -1546,6 +1562,7 @@ function sessionNode(
   pinned = false,
 ): SessionNode {
   const stats = projectionSessionStats(session.projectionValues)
+  const cwd = sessionWorkingDirectory(session)
   const status = statuses.get(session.id)
   const pendingInteraction = pendingInteractionOf(status?.pendingInteraction)
   return {
@@ -1566,7 +1583,7 @@ function sessionNode(
     updatedAt: session.updatedAt,
     recentInputs: stats?.recentInputs ?? [],
     recentOutputs: stats?.recentOutputs ?? [],
-    ...(session.cwd === undefined ? {} : { cwd: session.cwd }),
+    ...(cwd === undefined ? {} : { cwd }),
     ...(pendingInteraction === undefined ? {} : { pendingInteraction }),
   }
 }
@@ -2467,6 +2484,31 @@ export type RecentsTimeBucket = 'today' | 'yesterday' | 'week' | 'earlier'
 
 /** Fixed display order of the recents panel's calendar buckets. */
 export const RECENTS_TIME_BUCKETS: readonly RecentsTimeBucket[] = ['today', 'yesterday', 'week', 'earlier']
+
+/** Calendar bucket of a chat session's last update in the sidebar's chat tab. */
+export type ChatTimeBucket = 'today' | 'yesterday' | 'last7' | 'last30' | 'earlier'
+
+/**
+ * Bucket a chat session by local calendar day relative to `now`: today,
+ * yesterday, the last 7 days (2–6 days ago, sharing the recents panel's
+ * 7-day window after the today/yesterday split), the last 30 days
+ * (7–29 days ago), or earlier. Future stamps stay in today's bucket.
+ * @param updatedAt - epoch ms of the session's last update.
+ * @param now - current epoch ms (injected for pure rendering).
+ * @returns the bucket for the stamp.
+ */
+export function chatTimeBucket(updatedAt: number, now: number): ChatTimeBucket {
+  const today = new Date(now)
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const startOfYesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1).getTime()
+  const startOfLast7 = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6).getTime()
+  const startOfLast30 = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 29).getTime()
+  if (updatedAt >= startOfToday) return 'today'
+  if (updatedAt >= startOfYesterday) return 'yesterday'
+  if (updatedAt >= startOfLast7) return 'last7'
+  if (updatedAt >= startOfLast30) return 'last30'
+  return 'earlier'
+}
 
 /**
  * Bucket a recency score by local calendar day relative to `now`: today,

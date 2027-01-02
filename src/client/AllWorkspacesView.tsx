@@ -33,6 +33,7 @@ import {
   deriveWorkspaceLeaf,
   filterFlatByQuery,
   filterForestByQuery,
+  sessionWorkingDirectory,
   sessionVisible,
   type ArchivedFilter,
   type FolderNode,
@@ -102,7 +103,7 @@ function workspaceMatchesQuery(
     if (summary === undefined || summary.blank || !sessionVisible(summary, current, archived, archivedFilter)) continue
     if (summary.displayTitle.toLowerCase().includes(q)) return true
     if (gitIndex !== null) {
-      const tree = treeOfCwd(gitIndex, summary.cwd)
+      const tree = treeOfCwd(gitIndex, sessionWorkingDirectory(summary))
       if (tree?.branch?.toLowerCase().includes(q) === true || tree?.detached?.toLowerCase().includes(q) === true) return true
     }
   }

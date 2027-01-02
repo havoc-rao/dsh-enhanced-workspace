@@ -503,6 +503,22 @@ describe('workspace_move_code', () => {
       directories: [{ source: workspaceDir, target: 'nested' }],
     })).rejects.toThrow(/WORKSPACE_ROOT_IMMUTABLE/)
   })
+
+  it('protects a live session effective cwd from the workingDirectory projection', async () => {
+    const h = await harness()
+    const workspaceDir = join(h.root, 'workspace')
+    const sourceDir = join(h.root, 'legacy', 'service')
+    await mkdir(workspaceDir, { recursive: true })
+    await mkdir(sourceDir, { recursive: true })
+    const target = h.registry.addWorkspace(workspaceDir, '目标')
+    h.query.addSession('s1', { title: 's1', cwd: join(h.root, 'elsewhere'), live: true })
+    h.agents.add('s1')
+    await h.workingDirectory.set({ id: 's1', session: { id: 's1' } }, join(sourceDir, 'nested'))
+    await expect(execute(h, 'workspace_move_code', {
+      targetWorkspaceId: target.id,
+      directories: [{ source: sourceDir }],
+    })).rejects.toThrow(/SESSION_CWD_PROTECTED/)
+  })
 })
 
 describe('session read tools', () => {
@@ -525,6 +541,15 @@ describe('session read tools', () => {
       { role: 'user', text: '帮我整理画布', truncated: false },
       { role: 'assistant', text: '好的，先看目录', truncated: false },
     ])
+  })
+
+  it('lists the live session effective cwd from the workingDirectory projection', async () => {
+    const h = await harness()
+    h.query.addSession('s1', { title: 's1', cwd: '/old-header', live: true })
+    h.agents.add('s1')
+    await h.workingDirectory.set({ id: 's1', session: { id: 's1' } }, '/new-projected')
+    const listed = await execute(h, 'workspace_sessions_list', { scope: 'all' })
+    expect(listed.items[0].cwd).toBe('/new-projected')
   })
 })
 
